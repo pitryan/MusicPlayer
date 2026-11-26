@@ -5,7 +5,7 @@ using MusicPlayer.ViewModels;
 
 namespace MusicPlayer.Controls;
 
-/// <summary>Pilihan perangkat output dan exclusive mode. Dipakai di halaman Settings.</summary>
+/// <summary>Pilihan perangkat output, exclusive mode, dan ReplayGain. Dipakai di halaman Settings.</summary>
 public sealed partial class AudioSettingsPanel : UserControl
 {
     // True selama daftar output sedang diisi dari kode, bukan dipilih pengguna
