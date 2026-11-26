@@ -150,7 +150,7 @@ public static class PlaylistFiles
     }
 
     // "AC/DC: Best?" menjadi "AC_DC_ Best_", karena nama file tidak boleh memuat karakter itu
-    private static string SafeFileName(string name)
+    internal static string SafeFileName(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
         string safe = new(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
