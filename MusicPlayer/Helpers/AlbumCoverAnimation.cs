@@ -66,10 +66,19 @@ public static class AlbumCoverAnimation
     /// <summary>Halaman album ditutup dengan Back ke grid Albums: cover-nya disiapkan untuk terbang ke kotak album itu.</summary>
     public static void PrepareBack(UIElement cover, AlbumSummary album)
     {
-        if (!Animations.Enabled)
+        // Beberapa Back beruntun (menu Albums diklik lagi dari halaman yang lebih dalam): halaman detail ini dilewati tanpa pernah
+        // tampil, jadi cover-nya belum ada di layar dan PrepareToAnimate menolaknya. Grid Albums tampil tanpa animasi.
+        if (!Animations.Enabled || cover is FrameworkElement { IsLoaded: false })
             return;
-        _returning = album;
-        Service.PrepareToAnimate(BackKey, cover);
+        try
+        {
+            Service.PrepareToAnimate(BackKey, cover);
+            _returning = album;
+        }
+        catch (ArgumentException)
+        {
+            // "The source element is not in the element tree": sama seperti di atas, cukup tanpa animasi
+        }
     }
 
     /// <summary>
