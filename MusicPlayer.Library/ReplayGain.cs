@@ -65,7 +65,8 @@ public static class ReplayGain
     {
         (double? gain, double? peak, bool fromAlbum) = mode switch
         {
-            ReplayGainMode.Album when tags.AlbumGain is not null => (tags.AlbumGain, tags.AlbumPeak, true),
+            // Tanpa album peak, peak lagu ini sendiri tetap mencegah clipping
+            ReplayGainMode.Album when tags.AlbumGain is not null => (tags.AlbumGain, tags.AlbumPeak ?? tags.TrackPeak, true),
             ReplayGainMode.Album or ReplayGainMode.Track => (tags.TrackGain, tags.TrackPeak, false),
             _ => ((double?)null, (double?)null, false),
         };

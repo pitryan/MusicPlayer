@@ -238,7 +238,7 @@ public sealed class PcmOutputProvider : IWaveProvider
 
                     // Per bacaan, bukan sekali untuk seluruh buffer: buffer ini bisa berisi akhir lagu sebelumnya
                     float gain = volume * _sourceGain;
-                    if (gain != 1f)
+                    if (gain != 1f && _outBytes >= 2) // PCM 8-bit (unsigned, hanya di shared mode) tidak pernah diubah
                         ApplyGain(buffer.Slice(total, read), gain);
                     total += read;
                 }

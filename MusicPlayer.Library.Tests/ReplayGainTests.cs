@@ -84,6 +84,15 @@ public sealed class ReplayGainTests : IDisposable
     }
 
     [Fact]
+    public void Album_WithoutAlbumPeak_IsLimitedByTheTrackPeak()
+    {
+        var choice = ReplayGain.Choose(new ReplayGainTags(6, 0.8, 6, null), ReplayGainMode.Album)!;
+
+        Assert.True(choice.FromAlbum);
+        Assert.Equal(1.25f, choice.Factor, 3);
+    }
+
+    [Fact]
     public void PositiveGain_WithoutPeak_IsCapped()
     {
         var choice = ReplayGain.Choose(new ReplayGainTags(40, null, null, null), ReplayGainMode.Track)!;

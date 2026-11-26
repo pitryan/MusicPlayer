@@ -618,12 +618,18 @@ public sealed class PlaybackService : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ReplayGainModeIndex));
 
             _engine.RefreshGain(); // lagu berikutnya yang sudah disiapkan ikut dibatalkan, lalu disiapkan lagi di bawah
-            if (_engine.ExclusiveFormat is not null && OutputModeText.StartsWith("Exclusive mode", StringComparison.Ordinal))
-                OutputModeText = ExclusiveModeText();
             if (CurrentTrack is { } track && QualityVisibility == Visibility.Visible)
-                ReplayGainText = DescribeReplayGain(track);
+                RefreshReplayGainInfo(track);
             QueueNextCheck();
         }
+    }
+
+    /// <summary>Baris ReplayGain dan label "Exclusive mode · …" di popup kualitas, untuk gain lagu yang terbuka sekarang.</summary>
+    private void RefreshReplayGainInfo(Track track)
+    {
+        if (_engine.ExclusiveFormat is not null && OutputModeText.StartsWith("Exclusive mode", StringComparison.Ordinal))
+            OutputModeText = ExclusiveModeText();
+        ReplayGainText = DescribeReplayGain(track);
     }
 
     /// <summary><see cref="ReplayGainMode"/> sebagai nomor pilihan di ComboBox Settings (Off, Track, Album).</summary>
@@ -1389,6 +1395,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         ShowTrack(track, keepHistory);
         StatusText = "";
         ShowTrackQuality(track); // keterangan output diperbarui saat perangkatnya dibuka lagi
+        RefreshReplayGainInfo(track); // kecuali ReplayGain, yang sudah milik lagu ini
         RefreshPosition();
         return true;
     }
