@@ -342,6 +342,82 @@ public sealed class DeviceCopyTests : IDisposable
         Assert.Equal(3, header[3]);
     }
 
+    [Fact]
+    public void GenericFileNameOnAnotherAlbum_IsNotTheSameSong()
+    {
+        string path = Path.Combine(_library, "Album B", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Wav(30));
+        Tag(path, "Song B", "Artist B", "Album B");
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string other = Path.Combine(_device, "Japan", "Album A", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllBytes(other, Wav(30));
+        Tag(other, "Song A", "Artist A", "Album A");
+
+        Assert.Equal(1, DeviceCopy.Plan([track], [_library], _device, Scan()).SongsToCopy);
+    }
+
+    [Fact]
+    public void LibraryFolderOnTheDevice_IsNeverWritten()
+    {
+        // Folder library kedua berada di perangkat: lagunya yang identik tidak boleh dicatat sebagai salinan, lalu ditimpa
+        string onDevice = Path.Combine(_device, "Japan");
+        var pc = Song(Path.Combine(_library, "a.flac"), "A", "B", "C");
+        string there = Path.Combine(onDevice, "a.flac");
+        Directory.CreateDirectory(onDevice);
+        File.Copy(pc.FilePath, there);
+        File.SetLastWriteTimeUtc(there, File.GetLastWriteTimeUtc(pc.FilePath));
+        File.WriteAllText(Path.ChangeExtension(pc.FilePath, ".lrc"), "[00:01.00]x");
+
+        var manifest = Scan();
+        var plan = DeviceCopy.Plan([pc], [_library, onDevice], _device, manifest);
+
+        Assert.Empty(manifest.Copies);
+        Assert.Empty(plan.ToCopy);
+    }
+
+    [Fact]
+    public void LyricsSharedByTwoSongs_AreCopiedOnce()
+    {
+        var flac = Song(Path.Combine(_library, "a.flac"), "A", "B", "C");
+        string mp3Path = Path.Combine(_library, "a.mp3");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Tags", "silence.mp3"), mp3Path);
+        var mp3 = TagReader.Read(mp3Path, FileStamp.From(new FileInfo(mp3Path)), out _);
+        File.WriteAllText(Path.Combine(_library, "a.lrc"), "[00:01.00]x");
+
+        var plan = DeviceCopy.Plan([flac, mp3], [_library], _device, Scan());
+
+        Assert.Single(plan.ToCopy, i => !i.IsSong);
+    }
+
+    [Fact]
+    public void OnlyTemporaryMusicFiles_AreCleanedUp()
+    {
+        string document = Path.Combine(_device, "Docs", "report.copying.docx");
+        Directory.CreateDirectory(Path.GetDirectoryName(document)!);
+        File.WriteAllText(document, "x");
+
+        Scan();
+
+        Assert.True(File.Exists(document));
+    }
+
+    [Fact]
+    public async Task TimeShiftOnTheDevice_KeepsTheCopyAsOurs()
+    {
+        // FAT32 menyimpan waktu lokal: setelah pergantian zona waktu, waktu ubah semua file bergeser satu jam
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C");
+        var manifest = Scan();
+        await DeviceCopy.CopyAsync(DeviceCopy.Plan([track], [_library], _device, manifest), manifest, null, null, CancellationToken.None);
+        manifest.Save(_device);
+
+        string copy = Path.Combine(_device, "Japan", "a.flac");
+        File.SetLastWriteTimeUtc(copy, File.GetLastWriteTimeUtc(copy).AddHours(1));
+
+        Assert.NotEmpty(Scan().Copies);
+    }
+
     [Theory]
     [InlineData(500, 500, false, false)]
     [InlineData(500, 445, false, false)]

@@ -197,7 +197,11 @@ public static class DeviceCopy
             {
                 if (known.Size == info.Length && known.ModifiedUtcTicks == info.LastWriteTimeUtc.Ticks)
                     continue;
-                manifest.Copies.Remove(relative); // diganti atau diubah di luar aplikasi ini: bukan salinan kita lagi
+
+                // Diganti atau diubah di luar aplikasi ini: bukan salinan kita lagi. Hanya ukurannya yang dibandingkan: FAT32
+                // menyimpan waktu lokal, jadi pergantian zona waktu menggeser waktu ubah semua file tanpa ada yang berubah.
+                if (known.Size != info.Length)
+                    manifest.Copies.Remove(relative);
             }
 
             var track = TagReader.Read(path, FileStamp.From(info), out _);
@@ -211,8 +215,10 @@ public static class DeviceCopy
             manifest.Copies.Remove(gone);
     }
 
+    // Hanya file sementara buatan CopyAsync: lagu dan .lrc. "Laporan.copying.docx" milik pengguna tidak disentuh.
     private static bool IsTemporary(string path) =>
-        Path.GetFileNameWithoutExtension(path).EndsWith(TemporaryMarker, StringComparison.OrdinalIgnoreCase);
+        Path.GetFileNameWithoutExtension(path).EndsWith(TemporaryMarker, StringComparison.OrdinalIgnoreCase)
+        && (AudioFiles.IsAudioFile(path) || Path.GetExtension(path).Equals(".lrc", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Membandingkan lagu-lagu ini dengan isi perangkat (catatan dari <see cref="RefreshIndex"/>), berurutan dan tanpa
@@ -229,6 +235,9 @@ public static class DeviceCopy
             .GroupBy(c => c.Value.Source, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var normalizedLibrary = libraryFolders.Select(LibraryPaths.NormalizeFolder).ToList();
+
+        // Folder library bisa berada di perangkat itu sendiri (misalnya H:\Music): file di sana milik library, tidak pernah ditulis
+        bool InLibrary(string path) => normalizedLibrary.Any(f => LibraryPaths.IsUnder(path, f));
 
         var toCopy = new List<DeviceCopyItem>();
         var playlist = new List<DevicePlaylistEntry>();
@@ -269,7 +278,7 @@ public static class DeviceCopy
                     AddLyricsIfMissing(track, copyPath, overwrite: true);
                     onDevice++;
                 }
-                else if (destinations.Add(copyPath))
+                else if (!InLibrary(copyPath) && destinations.Add(copyPath))
                 {
                     // Lagu aslinya berubah: salinannya diganti di tempat yang sama
                     AddCopy(track, source, copyPath, overwrite: true);
@@ -287,7 +296,7 @@ public static class DeviceCopy
             {
                 string matchPath = root + match;
                 var file = manifest.Files[match];
-                if (string.Equals(match, relative, StringComparison.OrdinalIgnoreCase) && file.Size == source.Length
+                if (!InLibrary(matchPath) && string.Equals(match, relative, StringComparison.OrdinalIgnoreCase) && file.Size == source.Length
                     && Math.Abs(file.ModifiedUtcTicks - source.LastWriteTimeUtc.Ticks) <= TimeTolerance)
                     manifest.Copies[match] = new DeviceCopyRecord(track.FilePath, source.Length, source.LastWriteTimeUtc.Ticks);
 
@@ -299,8 +308,7 @@ public static class DeviceCopy
 
             // Lagu baru. Tempatnya tidak boleh berisi file lain (bukan salinan kita), tidak boleh dipakai dua lagu playlist ini
             // (dua folder library dengan nama sama), dan tidak boleh berada di dalam library.
-            if (File.Exists(destination) || !destinations.Add(destination)
-                || normalizedLibrary.Any(f => LibraryPaths.IsUnder(destination, f)))
+            if (File.Exists(destination) || InLibrary(destination) || !destinations.Add(destination))
             {
                 conflicts.Add(destination);
                 continue;
@@ -318,7 +326,7 @@ public static class DeviceCopy
 
             string lyrics = Path.ChangeExtension(track.FilePath, ".lrc");
             string lyricsCopy = Path.ChangeExtension(destination, ".lrc");
-            if (File.Exists(lyrics) && (overwrite || !File.Exists(lyricsCopy)))
+            if (File.Exists(lyrics) && (overwrite || !File.Exists(lyricsCopy)) && !InLibrary(lyricsCopy) && destinations.Add(lyricsCopy))
                 toCopy.Add(new DeviceCopyItem(lyrics, lyricsCopy, new FileInfo(lyrics).Length, IsSong: false, overwrite));
         }
 
@@ -330,6 +338,8 @@ public static class DeviceCopy
             if (!File.Exists(lyrics))
                 return;
             string lyricsCopy = Path.ChangeExtension(devicePath, ".lrc");
+            if (InLibrary(lyricsCopy))
+                return;
             var from = new FileInfo(lyrics);
             var there = new FileInfo(lyricsCopy);
             if (there.Exists && (!overwrite || (there.Length == from.Length && SameTime(there.LastWriteTimeUtc, from.LastWriteTimeUtc))))
@@ -346,8 +356,8 @@ public static class DeviceCopy
 
     /// <summary>
     /// Lagu yang sama di perangkat, dikenali dengan salah satu dari dua cara:
-    /// 1. Nama file sama dan durasinya praktis sama (<see cref="SameFileDuration"/>), apa pun tag-nya: lagu yang tag-nya diedit
-    ///    di PC setelah disalin, dan file tanpa tag seperti WAV.
+    /// 1. Nama file sama dan durasinya praktis sama (<see cref="SameFileDuration"/>), dan tempatnya, nama folder induknya, atau
+    ///    salah satu tag-nya sama: lagu yang tag-nya diedit di PC setelah disalin, dan file tanpa tag seperti WAV.
     /// 2. Judul sama, lalu artis dan album sama dengan durasi hampir sama (<see cref="DurationTolerance"/>), atau artis atau
     ///    album saja yang sama dengan durasi praktis identik (<see cref="SameFileDuration"/>, misalnya lagu single yang juga
     ///    ada di album): lagu yang disalin dengan nama file lain. Versi cover, dan judul umum seperti "Intro" di album lain dari
@@ -359,11 +369,24 @@ public static class DeviceCopy
         double seconds = track.Duration.TotalSeconds;
         var matches = new List<string>();
 
-        if (device.ByFileName.TryGetValue(Path.GetFileName(track.FilePath), out var sameName))
-            matches.AddRange(sameName.Where(c => Math.Abs(c.Value.Seconds - seconds) <= SameFileDuration).Select(c => c.Key));
-
         string title = Normalize(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
         string artist = Normalize(track.Artist), album = Normalize(track.Album);
+
+        // Nama file umum ("01.flac", "Track 1.wav") ada di banyak album: selain nama dan durasinya, tempatnya, folder
+        // induknya, atau salah satu tag-nya juga harus sama
+        string parent = Path.GetFileName(Path.GetDirectoryName(track.FilePath) ?? "");
+        if (device.ByFileName.TryGetValue(Path.GetFileName(track.FilePath), out var sameName))
+        {
+            matches.AddRange(sameName
+                .Where(c => Math.Abs(c.Value.Seconds - seconds) <= SameFileDuration
+                            && (string.Equals(c.Key, preferred, StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(Path.GetFileName(Path.GetDirectoryName(c.Key)), parent, StringComparison.OrdinalIgnoreCase)
+                                || (title.Length > 0 && Normalize(c.Value.Title) == title)
+                                || (artist.Length > 0 && Normalize(c.Value.Artist) == artist)
+                                || (album.Length > 0 && Normalize(c.Value.Album) == album)))
+                .Select(c => c.Key));
+        }
+
         if (matches.Count == 0 && title.Length > 0 && device.ByTitle.TryGetValue(title, out var sameTitle))
         {
             matches.AddRange(sameTitle
