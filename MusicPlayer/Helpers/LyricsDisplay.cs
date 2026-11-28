@@ -10,6 +10,17 @@ public static class LyricsDisplay
 {
     private const string ReadingSetting = "LyricsShowReading";
     private const string TranslationSetting = "LyricsShowTranslation";
+    private const string SaveDownloadedSetting = "LyricsSaveDownloaded";
+
+    /// <summary>
+    /// Lirik yang ditemukan di LRCLIB disimpan sebagai file .lrc bernama sama di sebelah lagunya (file .lrc yang sudah ada
+    /// tidak ditimpa). Bawaannya aktif.
+    /// </summary>
+    public static bool SaveDownloadedLyrics
+    {
+        get => AppSettings.Get(SaveDownloadedSetting, true);
+        set => AppSettings.Set(SaveDownloadedSetting, value);
+    }
 
     public static event EventHandler? Changed;
 

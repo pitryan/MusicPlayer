@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using MusicPlayer.Helpers;
 using MusicPlayer.Library;
 
 namespace MusicPlayer.Services;
@@ -84,10 +85,17 @@ public sealed class LyricsController
             _viewers--;
     }
 
-    /// <summary>Tombol "Try Again" saat LRCLIB tidak bisa dihubungi.</summary>
+    // True untuk satu pencarian setelah Retry: LRCLIB ditanya lagi tanpa memakai cache
+    private bool _refreshOnline;
+
+    /// <summary>
+    /// Tombol "Try Again" (LRCLIB tidak bisa dihubungi) dan "Search Again" (tidak ada lirik, atau instrumental): lirik dicari
+    /// lagi, dan LRCLIB ditanya ulang tanpa memakai hasil yang tersimpan, siapa tahu liriknya baru diunggah.
+    /// </summary>
     public void Retry()
     {
         _trackPath = null;
+        _refreshOnline = true;
         Refresh();
     }
 
@@ -119,6 +127,8 @@ public sealed class LyricsController
         _cts = cts;
         var token = cts.Token;
         _trackPath = track.FilePath;
+        bool refresh = _refreshOnline;
+        _refreshOnline = false;
         IsCheckingOnline = false;
         ErrorMessage = "";
         Publish(LyricsState.Loading, null);
@@ -145,7 +155,7 @@ public sealed class LyricsController
                 Publish(LyricsState.Ready, Prepare(local));
             }
 
-            online = await Task.Run(() => _finder.FindOnlineAsync(track, token), token);
+            online = await Task.Run(() => _finder.FindOnlineAsync(track, token, refresh), token);
         }
         catch (OperationCanceledException)
         {
@@ -167,6 +177,10 @@ public sealed class LyricsController
         switch (choice.Outcome)
         {
             case LyricsOutcome.Found:
+                // Lirik dari LRCLIB disimpan sebagai .lrc di sebelah lagunya (lihat LyricsDisplay.SaveDownloadedLyrics)
+                if (choice.Lyrics is { Source: LyricsSource.Lrclib } downloaded && LyricsDisplay.SaveDownloadedLyrics)
+                    _ = Task.Run(() => LyricsFinder.SaveAsLrcFile(track, downloaded.Lyrics));
+
                 // Lirik dari file yang sudah tampil tidak diganti objek baru, supaya tampilan tidak dibangun ulang
                 Publish(LyricsState.Ready,
                     ReferenceEquals(choice.Lyrics, local) && Current is not null ? Current : Prepare(choice.Lyrics!));

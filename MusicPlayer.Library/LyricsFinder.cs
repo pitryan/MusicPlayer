@@ -112,6 +112,32 @@ public sealed class LyricsFinder
     }
 
     /// <summary>
+    /// Menyimpan lirik (biasanya dari LRCLIB) sebagai file .lrc bernama sama di sebelah lagunya, supaya lirik itu ikut
+    /// pindah bersama lagunya (misalnya ke pemutar portabel) dan tidak perlu dicari lagi. File .lrc yang sudah ada tidak
+    /// pernah ditimpa. Hasilnya path file yang ditulis, atau null kalau tidak ditulis (sudah ada, atau folder-nya tidak bisa
+    /// ditulisi). Menulis ke disk, jadi panggil di luar UI thread.
+    /// </summary>
+    public static string? SaveAsLrcFile(Track track, Lyrics lyrics)
+    {
+        if (lyrics.Lines.Count == 0 || FindLrcFile(track.FilePath) is not null)
+            return null;
+
+        string path = Path.ChangeExtension(track.FilePath, ".lrc");
+        string temporary = path + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, LrcWriter.Format(lyrics) + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporary, path, overwrite: false); // file .lrc yang muncul sementara itu tetap menang
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(temporary); } catch (Exception) { }
+            return null;
+        }
+    }
+
+    /// <summary>
     /// File .lrc bernama sama dengan lagunya, misalnya "01 トワイライトライト.lrc" untuk "01 トワイライトライト.flac".
     /// Kalau tidak ada yang sama persis, nama di folder itu dibandingkan setelah dirapikan: nama file yang pernah
     /// disalin dari Mac bisa menyimpan huruf seperti "ド" sebagai dua karakter (ト + tanda dakuten), sehingga terlihat
@@ -145,7 +171,10 @@ public sealed class LyricsFinder
     /// Lirik dari LRCLIB: cache lokal dulu, baru internet. Hasilnya (termasuk "tidak ditemukan") disimpan di cache.
     /// Tidak pernah melempar exception kecuali dibatalkan lewat <paramref name="ct"/>.
     /// </summary>
-    public async Task<OnlineLookup> FindOnlineAsync(Track track, CancellationToken ct)
+    /// <param name="refresh">
+    /// Abaikan cache dan tanya LRCLIB lagi (tombol "Search Again"): misalnya lagu yang minggu lalu belum ada liriknya.
+    /// </param>
+    public async Task<OnlineLookup> FindOnlineAsync(Track track, CancellationToken ct, bool refresh = false)
     {
         string? title = track.Title?.Trim();
         string? artist = (track.Artist ?? track.AlbumArtist)?.Trim();
@@ -158,7 +187,7 @@ public sealed class LyricsFinder
         int duration = (int)Math.Round(track.Duration.TotalSeconds);
         string key = LyricsCache.KeyFor(title, artist, album, duration);
 
-        if (_cache?.Get(key, DateTime.UtcNow) is { } cached)
+        if (!refresh && _cache?.Get(key, DateTime.UtcNow) is { } cached)
             return FromCache(cached);
 
         LrclibTrack? match;
