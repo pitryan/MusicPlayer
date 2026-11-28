@@ -447,6 +447,43 @@ public sealed class DeviceCopyTests : IDisposable
         Assert.Equal(2, plan.SongsToCopy);
     }
 
+    [Fact]
+    public void FeaturingInTheTitle_IsIgnored()
+    {
+        // Echo Mini: "ツバメ ( feat. ミドリーズ )" oleh YOASOBI; PC: "ツバメ" oleh "YOASOBI with ミドリーズ"
+        string path = Path.Combine(_library, "THE BOOK 2", "01 ツバメ.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Wav(30));
+        Tag(path, "ツバメ", "YOASOBI with ミドリーズ", "THE BOOK 2");
+        using (var file = TagLib.File.Create(path)) { file.Tag.Track = 1; file.Save(); }
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string old = Path.Combine(_device, "Japan", "YOASOBI", "THE BOOK 2", "001-ツバメ ( feat. ミドリーズ ).wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(old)!);
+        File.WriteAllBytes(old, Wav(30));
+        Tag(old, "ツバメ ( feat. ミドリーズ )", "YOASOBI", "THE BOOK 2");
+        using (var file = TagLib.File.Create(old)) { file.Tag.Track = 1; file.Save(); }
+
+        Assert.Equal(old, DeviceCopy.Plan([track], [_library], _device, Scan()).Playlist.Single().DevicePath);
+    }
+
+    [Fact]
+    public void SameTrackOfTheSameAlbum_AllowsASlightlyDifferentLength()
+    {
+        string path = Path.Combine(_library, "THE BOOK 2", "03 大正浪漫.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Wav(166));
+        Tag(path, "大正浪漫", "YOASOBI", "THE BOOK 2");
+        using (var file = TagLib.File.Create(path)) { file.Tag.Track = 3; file.Save(); }
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string old = Path.Combine(_device, "Japan", "YOASOBI", "THE BOOK 2", "003-大正浪漫.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(old)!);
+        File.WriteAllBytes(old, Wav(169));
+        Tag(old, "大正浪漫", "YOASOBI", "THE BOOK 2");
+        using (var file = TagLib.File.Create(old)) { file.Tag.Track = 3; file.Save(); }
+
+        Assert.Equal(old, DeviceCopy.Plan([track], [_library], _device, Scan()).Playlist.Single().DevicePath);
+    }
+
     [Theory]
     [InlineData(500, 500, false, false)]
     [InlineData(500, 445, false, false)]

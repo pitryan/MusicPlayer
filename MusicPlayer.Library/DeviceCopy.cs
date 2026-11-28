@@ -127,6 +127,9 @@ public static class DeviceCopy
     // Durasi lagu yang sama bisa berbeda sedikit antara dua rip atau dua format
     private const double DurationTolerance = 2;
 
+    // Artis, album, dan nomor track sama: master yang sedikit berbeda (misalnya hening di akhir) masih lagu yang sama
+    private const double SameTrackDuration = 5;
+
     // File dengan nama sama: durasinya harus praktis identik (audionya sama, hanya tag-nya yang mungkin berbeda)
     private const double SameFileDuration = 0.5;
 
@@ -392,7 +395,7 @@ public static class DeviceCopy
         double seconds = track.Duration.TotalSeconds;
         var matches = new List<string>();
 
-        string title = Normalize(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
+        string title = NormalizeTitle(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
         string artist = Normalize(track.Artist), album = Normalize(track.Album);
 
         // Nama file umum ("01.flac", "Track 1.wav") ada di banyak album: selain nama dan durasinya, tempatnya, folder
@@ -404,7 +407,7 @@ public static class DeviceCopy
                 .Where(c => Math.Abs(c.Value.Seconds - seconds) <= SameFileDuration
                             && (string.Equals(c.Key, preferred, StringComparison.OrdinalIgnoreCase)
                                 || string.Equals(Path.GetFileName(Path.GetDirectoryName(c.Key)), parent, StringComparison.OrdinalIgnoreCase)
-                                || (title.Length > 0 && Normalize(c.Value.Title) == title)
+                                || (title.Length > 0 && NormalizeTitle(c.Value.Title) == title)
                                 || (artist.Length > 0 && Normalize(c.Value.Artist) == artist)
                                 || (album.Length > 0 && Normalize(c.Value.Album) == album)))
                 .Select(c => c.Key));
@@ -420,6 +423,7 @@ public static class DeviceCopy
                     bool sameAlbum = album.Length > 0 && Normalize(c.Value.Album) == album;
                     bool sameTrack = track.TrackNumber is { } number && c.Value.TrackNumber == number;
                     return (sameArtist && sameAlbum && difference <= DurationTolerance)
+                           || (sameArtist && sameAlbum && sameTrack && difference <= SameTrackDuration)
                            || (sameArtist && difference <= SameFileDuration)
                            || (sameAlbum && sameTrack && difference <= SameFileDuration);
                 })
@@ -439,7 +443,7 @@ public static class DeviceCopy
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
         public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByTitle { get; } = manifest.Files
-            .GroupBy(f => Normalize(f.Value.Title), StringComparer.Ordinal)
+            .GroupBy(f => NormalizeTitle(f.Value.Title), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
     }
 
@@ -447,6 +451,13 @@ public static class DeviceCopy
     /// Teks untuk membandingkan tag: huruf lebar dan sempit disamakan (NFKC, misalnya "！" dan "!"), huruf kecil, tanpa spasi
     /// dan tanda baca.
     /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex FeaturingPart = new(
+        @"[\(\[（]\s*(feat\.?|ft\.?|featuring|with)\s[^\)\]）]*[\)\]）]",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Judul untuk dibandingkan: seperti <see cref="Normalize"/>, tanpa "(feat. …)", yang kadang ditulis di judul dan kadang di artis.</summary>
+    internal static string NormalizeTitle(string? title) => Normalize(title is null ? null : FeaturingPart.Replace(title, ""));
+
     internal static string Normalize(string? text) => text is null ? "" : new string(text.Normalize(NormalizationForm.FormKC)
         .ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && !char.IsPunctuation(c)).ToArray());
 
