@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Threading;
@@ -39,6 +40,20 @@ public static class DeviceSender
             return;
         string root = folder.Path;
         var libraryFolders = App.Database.GetFolders();
+
+        // Pemutar yang tersambung sebagai perangkat media (MTP), bukan sebagai drive, tidak punya path
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            await Dialogs.ShowMessageAsync("Can't Use This Device",
+                "This device isn't connected as a drive. On the player, choose USB mass storage (or \"USB drive\") mode, then try again.");
+            return;
+        }
+        if (DeviceCopy.IsInsideLibrary(root, libraryFolders))
+        {
+            await Dialogs.ShowMessageAsync("Choose Your Device",
+                $"\"{root}\" is part of your library. Choose the drive of your portable player or SD card instead.");
+            return;
+        }
 
         // 1. Membaca isi perangkat (pertama kali beberapa detik; berikutnya hanya lagu yang baru atau berubah)
         var manifest = new DeviceManifest();
@@ -144,6 +159,15 @@ public static class DeviceSender
             lines.Append($"\nSize: {Formatters.FileSize(plan.BytesToCopy)}" + (FreeSpace(root) is { } free ? $" ({Formatters.FileSize(free)} free)" : ""));
         if (plan.SongsMissing > 0)
             lines.Append($"\nNot found on this PC: {Formatters.Count(plan.SongsMissing, "song")}");
+        if (plan.Conflicts.Count > 0)
+        {
+            // Tempat salinannya sudah berisi file lain: file itu tidak ditimpa, dan lagunya dilewati
+            lines.Append($"\nSkipped, another file is already in its place: {Formatters.Count(plan.Conflicts.Count, "song")}");
+            foreach (string path in plan.Conflicts.Take(3))
+                lines.Append($"\n   {path}");
+            if (plan.Conflicts.Count > 3)
+                lines.Append($"\n   and {plan.Conflicts.Count - 3} more");
+        }
 
         var panel = new StackPanel { Spacing = 12, Width = 380 };
         panel.Children.Add(new TextBlock { Text = lines.ToString(), TextWrapping = TextWrapping.Wrap });
@@ -193,7 +217,10 @@ public static class DeviceSender
             await input.WriteAsync(image.AsBuffer());
             input.Seek(0);
             var decoder = await BitmapDecoder.CreateAsync(input);
-            var (width, height) = DeviceCover.FitSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight);
+
+            // BitmapTransform mengecilkan gambar dalam orientasi tersimpannya, lalu memutarnya menurut tag EXIF. Jadi ukurannya
+            // dihitung dari ukuran tersimpan, dan hasilnya bertukar lebar-tinggi kalau gambar diputar 90°.
+            var (width, height) = DeviceCover.FitSize((int)decoder.PixelWidth, (int)decoder.PixelHeight);
             var transform = new BitmapTransform
             {
                 ScaledWidth = (uint)width,
@@ -202,6 +229,8 @@ public static class DeviceSender
             };
             var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, transform,
                 ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+            if (decoder.OrientedPixelWidth != decoder.PixelWidth)
+                (width, height) = (height, width);
 
             using var output = new InMemoryRandomAccessStream();
             var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output,
@@ -281,7 +310,8 @@ public static class DeviceSender
         /// <summary>Null kalau berhasil, "" kalau dibatalkan, atau pesan error-nya.</summary>
         public async Task<string?> RunAsync(Func<CancellationToken, ProgressDialog, Task> work)
         {
-            using var cancel = new CancellationTokenSource();
+            // Tidak di-dispose: tombol Cancel bisa saja ditekan tepat saat dialog sedang ditutup
+            var cancel = new CancellationTokenSource();
             bool finished = false;
             _dialog.Closing += (_, _) =>
             {
@@ -299,13 +329,18 @@ public static class DeviceSender
             {
                 result = "";
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex)
             {
-                result = ex.Message; // misalnya perangkat dicabut, atau penuh
+                // Misalnya perangkat dicabut atau penuh, atau path yang tidak bisa dipakai. Apa pun error-nya, dialog harus
+                // tertutup lagi: dialog yang tertinggal menghalangi seluruh jendela.
+                result = ex.Message.Length > 0 ? ex.Message : ex.GetType().Name;
+            }
+            finally
+            {
+                finished = true;
+                _dialog.Hide();
             }
 
-            finished = true;
-            _dialog.Hide();
             await shown; // dialog berikutnya baru boleh tampil setelah yang ini tertutup
             return result;
         }

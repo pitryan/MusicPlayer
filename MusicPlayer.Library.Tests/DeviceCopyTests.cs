@@ -189,6 +189,159 @@ public sealed class DeviceCopyTests : IDisposable
         Assert.Equal(0, DeviceCopy.Plan([track], [_library], _device, Scan()).SongsToCopy);
     }
 
+    [Fact]
+    public void LeftoverHalfCopiedFile_IsRemoved_AndNotTakenForTheSong()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C");
+        string leftover = Path.Combine(_device, "Japan", "a.copying.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(leftover)!);
+        File.Copy(track.FilePath, leftover);
+
+        var plan = DeviceCopy.Plan([track], [_library], _device, Scan());
+
+        Assert.False(File.Exists(leftover));
+        Assert.Equal(1, plan.SongsToCopy);
+    }
+
+    [Fact]
+    public async Task CopyReplacedOnTheDevice_IsNoLongerTreatedAsOurs()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C");
+        var manifest = Scan();
+        await DeviceCopy.CopyAsync(DeviceCopy.Plan([track], [_library], _device, manifest), manifest, null, null, CancellationToken.None);
+        manifest.Save(_device);
+        Assert.NotEmpty(DeviceManifest.Load(_device).Copies);
+
+        File.WriteAllBytes(Path.Combine(_device, "Japan", "a.flac"), Wav(30));
+
+        Assert.Empty(Scan().Copies);
+    }
+
+    [Fact]
+    public void AnotherFileAtTheDestination_IsNeverOverwritten()
+    {
+        string path = Path.Combine(_library, "a.wav");
+        File.WriteAllBytes(path, Wav(10));
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string other = Path.Combine(_device, "Japan", "a.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllBytes(other, Wav(60)); // nama sama, lagu lain
+
+        var plan = DeviceCopy.Plan([track], [_library], _device, Scan());
+
+        Assert.Equal(0, plan.SongsToCopy);
+        Assert.Equal([other], plan.Conflicts);
+    }
+
+    [Fact]
+    public void TwoLibraryFoldersWithTheSameName_DoNotShareOneCopy()
+    {
+        string second = Path.Combine(_root, "other", "Japan");
+        string firstPath = Path.Combine(_library, "x", "01.wav");
+        string secondPath = Path.Combine(second, "x", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(firstPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(secondPath)!);
+        File.WriteAllBytes(firstPath, Wav(10));
+        File.WriteAllBytes(secondPath, Wav(20));
+        var first = TagReader.Read(firstPath, FileStamp.From(new FileInfo(firstPath)), out _);
+        var other = TagReader.Read(secondPath, FileStamp.From(new FileInfo(secondPath)), out _);
+
+        var plan = DeviceCopy.Plan([first, other], [_library, second], _device, Scan());
+
+        Assert.Equal(1, plan.SongsToCopy);
+        Assert.Single(plan.Conflicts);
+    }
+
+    [Fact]
+    public void DeviceInsideTheLibrary_IsRefused()
+    {
+        Assert.True(DeviceCopy.IsInsideLibrary(Path.Combine(_library, "sub"), [_library]));
+        Assert.True(DeviceCopy.IsInsideLibrary(_library, [_library]));
+        Assert.False(DeviceCopy.IsInsideLibrary(_device, [_library]));
+    }
+
+    [Fact]
+    public void IdenticalSongAlreadyAtItsPlace_IsAdopted_SoLaterChangesAreSent()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C");
+        string there = Path.Combine(_device, "Japan", "a.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(there)!);
+        File.Copy(track.FilePath, there);
+        File.SetLastWriteTimeUtc(there, File.GetLastWriteTimeUtc(track.FilePath));
+
+        var manifest = Scan();
+        Assert.Equal(1, DeviceCopy.Plan([track], [_library], _device, manifest).SongsOnDevice);
+        Assert.True(manifest.Copies.ContainsKey(Path.Combine("Japan", "a.flac")));
+        manifest.Save(_device);
+
+        // Cover baru di PC: judul, artis, dan durasinya sama, tapi file-nya berubah
+        using (var file = TagLib.File.Create(track.FilePath))
+        {
+            file.Tag.Pictures = [new TagLib.Picture(new TagLib.ByteVector(Jpeg(400, 400, false))) { Type = TagLib.PictureType.FrontCover }];
+            file.Save();
+        }
+        File.SetLastWriteTimeUtc(track.FilePath, DateTime.UtcNow.AddMinutes(5));
+
+        Assert.Equal(1, DeviceCopy.Plan([track], [_library], _device, Scan()).SongsChanged);
+    }
+
+    [Fact]
+    public void GenericTitleOnAnotherAlbum_IsNotTheSameSong()
+    {
+        string path = Path.Combine(_library, "Album 2", "01 Intro.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Wav(30));
+        Tag(path, "Intro", "Artist", "Album 2");
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string other = Path.Combine(_device, "Artist", "Album 1", "1-01 Intro.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllBytes(other, Wav(31));
+        Tag(other, "Intro", "Artist", "Album 1");
+
+        Assert.Equal(1, DeviceCopy.Plan([track], [_library], _device, Scan()).SongsToCopy);
+    }
+
+    [Fact]
+    public void NewLyricsForASongAlreadyOnTheDevice_AreSent()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C");
+        string there = Path.Combine(_device, "Japan", "a.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(there)!);
+        File.Copy(track.FilePath, there);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "[00:01.00]x");
+
+        var plan = DeviceCopy.Plan([track], [_library], _device, Scan());
+
+        Assert.Equal(0, plan.SongsToCopy);
+        Assert.Equal(Path.ChangeExtension(there, ".lrc"), Assert.Single(plan.ToCopy).Destination);
+    }
+
+    [Fact]
+    public async Task Mp3Copy_WithANewCover_IsWrittenAsId3v23()
+    {
+        string path = Path.Combine(_library, "a.mp3");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Tags", "silence.mp3"), path);
+        using (var file = TagLib.File.Create(path))
+        {
+            file.Tag.Pictures = [new TagLib.Picture(new TagLib.ByteVector(Jpeg(1400, 1400, true))) { Type = TagLib.PictureType.FrontCover }];
+            file.Save();
+        }
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+
+        var manifest = Scan();
+        await DeviceCopy.CopyAsync(DeviceCopy.Plan([track], [_library], _device, manifest), manifest,
+            _ => Task.FromResult<byte[]?>(Jpeg(500, 500, false)), null, CancellationToken.None);
+
+        string copyPath = Path.Combine(_device, "Japan", "a.mp3");
+        using (var copy = TagLib.File.Create(copyPath))
+            Assert.Equal(Jpeg(500, 500, false), copy.Tag.Pictures.Single().Data.Data);
+
+        // Dari header file-nya: properti Version milik TagLib mengikuti pengaturan global kalau ForceDefaultVersion aktif
+        byte[] header = File.ReadAllBytes(copyPath)[..4];
+        Assert.Equal("ID3"u8.ToArray(), header[..3]);
+        Assert.Equal(3, header[3]);
+    }
+
     [Theory]
     [InlineData(500, 500, false, false)]
     [InlineData(500, 445, false, false)]
@@ -229,6 +382,27 @@ public sealed class DeviceCopyTests : IDisposable
         file.Tag.Performers = [artist];
         file.Tag.Album = album;
         file.Save();
+    }
+
+    /// <summary>WAV mono 8 kHz 8-bit berisi hening sepanjang <paramref name="seconds"/> detik.</summary>
+    private static byte[] Wav(int seconds)
+    {
+        int data = 8000 * seconds;
+        var bytes = new byte[44 + data];
+        "RIFF"u8.CopyTo(bytes.AsSpan(0));
+        BitConverter.TryWriteBytes(bytes.AsSpan(4), 36 + data);
+        "WAVEfmt "u8.CopyTo(bytes.AsSpan(8));
+        BitConverter.TryWriteBytes(bytes.AsSpan(16), 16);
+        BitConverter.TryWriteBytes(bytes.AsSpan(20), (short)1); // PCM
+        BitConverter.TryWriteBytes(bytes.AsSpan(22), (short)1); // mono
+        BitConverter.TryWriteBytes(bytes.AsSpan(24), 8000);
+        BitConverter.TryWriteBytes(bytes.AsSpan(28), 8000);
+        BitConverter.TryWriteBytes(bytes.AsSpan(32), (short)1);
+        BitConverter.TryWriteBytes(bytes.AsSpan(34), (short)8);
+        "data"u8.CopyTo(bytes.AsSpan(36));
+        BitConverter.TryWriteBytes(bytes.AsSpan(40), data);
+        bytes.AsSpan(44).Fill(0x80);
+        return bytes;
     }
 
     /// <summary>Header JPEG minimal: SOI, lalu SOF0 (baseline) atau SOF2 (progressive) dengan ukurannya, lalu EOI.</summary>

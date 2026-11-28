@@ -3,8 +3,11 @@ using System.Text.Json;
 
 namespace MusicPlayer.Library;
 
-/// <summary>Satu file yang disalin ke perangkat: lagu, atau file .lrc di sebelahnya.</summary>
-public sealed record DeviceCopyItem(string Source, string Destination, long Size, bool IsSong);
+/// <summary>
+/// Satu file yang disalin ke perangkat: lagu, atau file .lrc di sebelahnya. <paramref name="Overwrite"/> hanya true untuk file
+/// di perangkat yang memang milik aplikasi ini (salinan yang tercatat); file lain tidak pernah ditimpa.
+/// </summary>
+public sealed record DeviceCopyItem(string Source, string Destination, long Size, bool IsSong, bool Overwrite);
 
 /// <summary>Lagu playlist dan tempatnya di perangkat (sudah ada, atau tempat salinannya nanti), untuk file .m3u.</summary>
 public sealed record DevicePlaylistEntry(Track Track, string DevicePath);
@@ -17,7 +20,8 @@ public sealed record DeviceCopyPlan(
     int SongsOnDevice,
     int SongsToCopy,
     int SongsChanged,
-    int SongsMissing)
+    int SongsMissing,
+    IReadOnlyList<string> Conflicts)
 {
     public long BytesToCopy => ToCopy.Sum(i => i.Size);
 }
@@ -37,38 +41,48 @@ public sealed class DeviceManifest
     /// <summary>Lagu di perangkat, dengan path relatif terhadap root perangkat ("Japan\Artis\a.flac").</summary>
     public Dictionary<string, DeviceFile> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Salinan yang dibuat aplikasi ini, dengan path relatif yang sama seperti <see cref="Files"/>.</summary>
+    /// <summary>Salinan yang dibuat (atau dikenali sebagai identik) oleh aplikasi ini, dengan path relatif seperti <see cref="Files"/>.</summary>
     public Dictionary<string, DeviceCopyRecord> Copies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 
-    /// <summary>Catatan dari perangkat, atau catatan kosong kalau belum ada atau rusak.</summary>
+    /// <summary>Catatan dari perangkat, atau catatan kosong kalau belum ada, rusak, atau tidak terbaca.</summary>
     public static DeviceManifest Load(string root)
     {
         try
         {
             string path = Path.Combine(root, FileName);
-            if (File.Exists(path) && JsonSerializer.Deserialize<DeviceManifest>(File.ReadAllText(path), Json) is { } manifest)
+            if (File.Exists(path) && JsonSerializer.Deserialize<DeviceManifest>(File.ReadAllText(path), Json) is { } loaded)
             {
-                manifest.Files = new(manifest.Files ?? [], StringComparer.OrdinalIgnoreCase);
-                manifest.Copies = new(manifest.Copies ?? [], StringComparer.OrdinalIgnoreCase);
+                // Disalin satu per satu: kunci yang hanya berbeda huruf besar-kecilnya (file yang diedit tangan) tidak boleh
+                // menggagalkan semuanya
+                var manifest = new DeviceManifest();
+                foreach (var (key, value) in loaded.Files ?? [])
+                    if (value is not null) manifest.Files.TryAdd(key, value);
+                foreach (var (key, value) in loaded.Copies ?? [])
+                    if (value is not null) manifest.Copies.TryAdd(key, value);
                 return manifest;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception)
         {
             // Dibuat ulang dari isi perangkat
         }
         return new DeviceManifest();
     }
 
-    /// <summary>Menyimpan catatan sebagai file tersembunyi, supaya tidak muncul di daftar file pemutarnya.</summary>
+    /// <summary>
+    /// Menyimpan catatan sebagai file tersembunyi, supaya tidak muncul di daftar file pemutarnya. Ditulis ke file sementara dulu,
+    /// supaya catatan lama tidak hilang kalau perangkat dicabut di tengah penulisan.
+    /// </summary>
     public void Save(string root)
     {
         string path = Path.Combine(root, FileName);
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(this, Json), new UTF8Encoding(false));
         if (File.Exists(path))
-            File.SetAttributes(path, FileAttributes.Normal); // file tersembunyi tidak bisa ditimpa langsung
-        File.WriteAllText(path, JsonSerializer.Serialize(this, Json), new UTF8Encoding(false));
+            File.SetAttributes(path, FileAttributes.Normal); // file tersembunyi tidak bisa ditimpa
+        File.Move(temporary, path, overwrite: true);
         File.SetAttributes(path, FileAttributes.Hidden);
     }
 }
@@ -80,14 +94,18 @@ public sealed record DeviceFile(long Size, long ModifiedUtcTicks, string Title, 
 public sealed record DeviceCopyRecord(string Source, long SourceSize, long SourceModifiedUtcTicks);
 
 /// <summary>
-/// Sync ke pemutar portabel atau kartu SD (misalnya Echo Mini di drive H:). Lagu yang sudah ada di perangkat dikenali dari
-/// tag-nya (judul, artis atau album, durasi), jadi juga lagu yang dulu disalin dengan nama folder lain; lagu itu tidak disalin
-/// lagi. Lagu yang belum ada disalin dengan struktur folder library: "D:\music\Japan\Yorushika\a.flac" dari folder library
-/// "D:\music\Japan" menjadi "H:\Japan\Yorushika\a.flac". File .lrc bernama sama ikut disalin. Tidak ada file yang dihapus.
+/// Sync ke pemutar portabel atau kartu SD (misalnya Echo Mini di drive H:). Lagu yang sudah ada di perangkat dikenali dari nama
+/// file dan durasinya, atau dari tag-nya, jadi juga lagu yang dulu disalin dengan nama folder lain; lagu itu tidak disalin lagi.
+/// Lagu yang belum ada disalin dengan struktur folder library: "D:\music\Japan\Yorushika\a.flac" dari folder library
+/// "D:\music\Japan" menjadi "H:\Japan\Yorushika\a.flac". File .lrc bernama sama ikut disalin. Tidak ada file yang dihapus, dan
+/// file di perangkat yang bukan salinan dari aplikasi ini tidak pernah ditimpa.
 /// </summary>
 public static class DeviceCopy
 {
     private const int BufferSize = 1 << 20;
+
+    // Penanda file sementara: "01 a.copying.flac". Ekstensi aslinya tetap di belakang supaya TagLib mengenali formatnya.
+    private const string TemporaryMarker = ".copying";
 
     // Durasi lagu yang sama bisa berbeda sedikit antara dua rip atau dua format
     private const double DurationTolerance = 2;
@@ -130,9 +148,20 @@ public static class DeviceCopy
     }
 
     /// <summary>
+    /// True kalau <paramref name="root"/> berada di dalam salah satu folder library (atau sama dengannya): salinan bisa menimpa
+    /// lagu library sendiri, jadi folder seperti itu tidak boleh dipakai sebagai perangkat.
+    /// </summary>
+    public static bool IsInsideLibrary(string root, IReadOnlyList<string> libraryFolders)
+    {
+        string normalized = LibraryPaths.NormalizeFolder(root);
+        return libraryFolders.Any(f => LibraryPaths.IsUnder(normalized, LibraryPaths.NormalizeFolder(f)));
+    }
+
+    /// <summary>
     /// Membaca isi perangkat ke <paramref name="manifest"/>: lagu baru atau yang berubah dibaca tag-nya, yang lain memakai
-    /// catatan sebelumnya, dan lagu yang sudah tidak ada dibuang dari catatan. Butuh beberapa detik untuk ribuan lagu pertama
-    /// kali, jadi jalankan di luar UI thread.
+    /// catatan sebelumnya, dan lagu yang sudah tidak ada dibuang dari catatan. File yang berubah di luar aplikasi ini tidak lagi
+    /// dianggap salinannya. Sisa file sementara dari penyalinan yang terputus dihapus. Butuh beberapa detik untuk ribuan lagu
+    /// pertama kali, jadi jalankan di luar UI thread.
     /// </summary>
     public static void RefreshIndex(string root, DeviceManifest manifest, IProgress<int>? progress = null,
         CancellationToken cancellation = default)
@@ -150,15 +179,26 @@ public static class DeviceCopy
         foreach (string path in Directory.EnumerateFiles(root, "*", options))
         {
             cancellation.ThrowIfCancellationRequested();
+
+            // Salinan setengah jadi (perangkat dicabut, atau aplikasi ditutup paksa): tag dan durasinya bisa terbaca lengkap
+            // walaupun audionya terpotong, jadi tidak boleh dianggap lagu
+            if (IsTemporary(path))
+            {
+                TryDelete(path);
+                continue;
+            }
             if (!AudioFiles.IsAudioFile(path))
                 continue;
 
             string relative = path[root.Length..];
             seen.Add(relative);
             var info = new FileInfo(path);
-            if (manifest.Files.TryGetValue(relative, out var known)
-                && known.Size == info.Length && known.ModifiedUtcTicks == info.LastWriteTimeUtc.Ticks)
-                continue;
+            if (manifest.Files.TryGetValue(relative, out var known))
+            {
+                if (known.Size == info.Length && known.ModifiedUtcTicks == info.LastWriteTimeUtc.Ticks)
+                    continue;
+                manifest.Copies.Remove(relative); // diganti atau diubah di luar aplikasi ini: bukan salinan kita lagi
+            }
 
             var track = TagReader.Read(path, FileStamp.From(info), out _);
             manifest.Files[relative] = Describe(track, info);
@@ -166,25 +206,35 @@ public static class DeviceCopy
         }
 
         foreach (string gone in manifest.Files.Keys.Where(k => !seen.Contains(k)).ToList())
-        {
             manifest.Files.Remove(gone);
+        foreach (string gone in manifest.Copies.Keys.Where(k => !seen.Contains(k)).ToList())
             manifest.Copies.Remove(gone);
-        }
     }
+
+    private static bool IsTemporary(string path) =>
+        Path.GetFileNameWithoutExtension(path).EndsWith(TemporaryMarker, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Membandingkan lagu-lagu ini dengan isi perangkat (catatan dari <see cref="RefreshIndex"/>), berurutan dan tanpa
-    /// duplikat. Lagu yang file-nya hilang dari PC dilewati.
+    /// duplikat. Lagu yang file-nya hilang dari PC dilewati. Lagu di perangkat yang identik dengan lagu library-nya (ukuran dan
+    /// waktu ubah sama, di tempat salinannya) langsung dicatat sebagai salinan di <paramref name="manifest"/>, supaya perubahan di PC
+    /// nanti ikut terkirim.
     /// </summary>
     public static DeviceCopyPlan Plan(IReadOnlyList<Track> tracks, IReadOnlyList<string> libraryFolders, string root,
         DeviceManifest manifest)
     {
         root = LibraryPaths.NormalizeFolder(root);
         var device = new DeviceLookup(manifest);
+        var sources = manifest.Copies
+            .GroupBy(c => c.Value.Source, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var normalizedLibrary = libraryFolders.Select(LibraryPaths.NormalizeFolder).ToList();
 
         var toCopy = new List<DeviceCopyItem>();
         var playlist = new List<DevicePlaylistEntry>();
+        var conflicts = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int onDevice = 0, copies = 0, changed = 0, missing = 0;
 
         foreach (var track in tracks)
@@ -210,59 +260,98 @@ public static class DeviceCopy
             }
 
             // Salinan dari aplikasi ini: sama selama lagu aslinya tidak berubah sejak disalin
-            var copied = manifest.Copies
-                .Where(c => string.Equals(c.Value.Source, track.FilePath, StringComparison.OrdinalIgnoreCase)
-                            && manifest.Files.ContainsKey(c.Key))
-                .Select(c => (Relative: c.Key, Record: c.Value))
-                .FirstOrDefault();
-            if (copied.Record is { } record)
+            if (sources.TryGetValue(track.FilePath, out var copied) && manifest.Files.ContainsKey(copied.Key))
             {
-                string copyPath = root + copied.Relative;
-                if (record.SourceSize == source.Length
-                    && Math.Abs(record.SourceModifiedUtcTicks - source.LastWriteTimeUtc.Ticks) <= TimeTolerance)
+                string copyPath = root + copied.Key;
+                if (SameStamp(copied.Value, source))
                 {
                     playlist.Add(new DevicePlaylistEntry(track, copyPath));
+                    AddLyricsIfMissing(track, copyPath, overwrite: true);
                     onDevice++;
-                    continue;
                 }
-
-                // Lagu aslinya berubah: salinannya diganti di tempat yang sama
-                AddCopy(track, source, copyPath);
-                changed++;
+                else if (destinations.Add(copyPath))
+                {
+                    // Lagu aslinya berubah: salinannya diganti di tempat yang sama
+                    AddCopy(track, source, copyPath, overwrite: true);
+                    changed++;
+                }
+                else
+                {
+                    conflicts.Add(copyPath);
+                }
                 continue;
             }
 
             // Lagu yang sudah ada di perangkat dengan nama atau folder lain (misalnya disalin lewat File Explorer)
             if (FindOnDevice(track, device, relative) is { } match)
             {
-                playlist.Add(new DevicePlaylistEntry(track, root + match));
+                string matchPath = root + match;
+                var file = manifest.Files[match];
+                if (string.Equals(match, relative, StringComparison.OrdinalIgnoreCase) && file.Size == source.Length
+                    && Math.Abs(file.ModifiedUtcTicks - source.LastWriteTimeUtc.Ticks) <= TimeTolerance)
+                    manifest.Copies[match] = new DeviceCopyRecord(track.FilePath, source.Length, source.LastWriteTimeUtc.Ticks);
+
+                playlist.Add(new DevicePlaylistEntry(track, matchPath));
+                AddLyricsIfMissing(track, matchPath, overwrite: manifest.Copies.ContainsKey(match));
                 onDevice++;
                 continue;
             }
 
-            AddCopy(track, source, destination);
+            // Lagu baru. Tempatnya tidak boleh berisi file lain (bukan salinan kita), tidak boleh dipakai dua lagu playlist ini
+            // (dua folder library dengan nama sama), dan tidak boleh berada di dalam library.
+            if (File.Exists(destination) || !destinations.Add(destination)
+                || normalizedLibrary.Any(f => LibraryPaths.IsUnder(destination, f)))
+            {
+                conflicts.Add(destination);
+                continue;
+            }
+            AddCopy(track, source, destination, overwrite: false);
             copies++;
         }
 
-        return new DeviceCopyPlan(root, toCopy, playlist, onDevice, copies, changed, missing);
+        return new DeviceCopyPlan(root, toCopy, playlist, onDevice, copies, changed, missing, conflicts);
 
-        void AddCopy(Track track, FileInfo source, string destination)
+        void AddCopy(Track track, FileInfo source, string destination, bool overwrite)
         {
-            toCopy.Add(new DeviceCopyItem(track.FilePath, destination, source.Length, IsSong: true));
+            toCopy.Add(new DeviceCopyItem(track.FilePath, destination, source.Length, IsSong: true, overwrite));
             playlist.Add(new DevicePlaylistEntry(track, destination));
 
             string lyrics = Path.ChangeExtension(track.FilePath, ".lrc");
-            if (File.Exists(lyrics))
-                toCopy.Add(new DeviceCopyItem(lyrics, Path.ChangeExtension(destination, ".lrc"), new FileInfo(lyrics).Length, IsSong: false));
+            string lyricsCopy = Path.ChangeExtension(destination, ".lrc");
+            if (File.Exists(lyrics) && (overwrite || !File.Exists(lyricsCopy)))
+                toCopy.Add(new DeviceCopyItem(lyrics, lyricsCopy, new FileInfo(lyrics).Length, IsSong: false, overwrite));
+        }
+
+        // Lagu yang sudah ada: file .lrc baru di PC ikut dikirim. Yang sudah ada di perangkat hanya diganti kalau lagunya salinan
+        // kita dan isinya berbeda.
+        void AddLyricsIfMissing(Track track, string devicePath, bool overwrite)
+        {
+            string lyrics = Path.ChangeExtension(track.FilePath, ".lrc");
+            if (!File.Exists(lyrics))
+                return;
+            string lyricsCopy = Path.ChangeExtension(devicePath, ".lrc");
+            var from = new FileInfo(lyrics);
+            var there = new FileInfo(lyricsCopy);
+            if (there.Exists && (!overwrite || (there.Length == from.Length && SameTime(there.LastWriteTimeUtc, from.LastWriteTimeUtc))))
+                return;
+            if (destinations.Add(lyricsCopy))
+                toCopy.Add(new DeviceCopyItem(lyrics, lyricsCopy, from.Length, IsSong: false, Overwrite: there.Exists));
         }
     }
+
+    private static bool SameStamp(DeviceCopyRecord record, FileInfo source) =>
+        record.SourceSize == source.Length && Math.Abs(record.SourceModifiedUtcTicks - source.LastWriteTimeUtc.Ticks) <= TimeTolerance;
+
+    private static bool SameTime(DateTime a, DateTime b) => Math.Abs((a - b).Ticks) <= TimeTolerance;
 
     /// <summary>
     /// Lagu yang sama di perangkat, dikenali dengan salah satu dari dua cara:
     /// 1. Nama file sama dan durasinya praktis sama (<see cref="SameFileDuration"/>), apa pun tag-nya: lagu yang tag-nya diedit
     ///    di PC setelah disalin, dan file tanpa tag seperti WAV.
-    /// 2. Judul sama, durasi hampir sama (<see cref="DurationTolerance"/>), dan artis atau album-nya sama: lagu yang disalin
-    ///    dengan nama file lain. Versi cover dengan judul dan durasi yang kebetulan sama tetap dianggap lagu lain.
+    /// 2. Judul sama, lalu artis dan album sama dengan durasi hampir sama (<see cref="DurationTolerance"/>), atau artis atau
+    ///    album saja yang sama dengan durasi praktis identik (<see cref="SameFileDuration"/>, misalnya lagu single yang juga
+    ///    ada di album): lagu yang disalin dengan nama file lain. Versi cover, dan judul umum seperti "Intro" di album lain dari
+    ///    artis yang sama, tetap dianggap lagu lain.
     /// Kalau ada beberapa, yang di tempat salinannya didahulukan.
     /// </summary>
     private static string? FindOnDevice(Track track, DeviceLookup device, string preferred)
@@ -274,13 +363,18 @@ public static class DeviceCopy
             matches.AddRange(sameName.Where(c => Math.Abs(c.Value.Seconds - seconds) <= SameFileDuration).Select(c => c.Key));
 
         string title = Normalize(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
-        if (matches.Count == 0 && device.ByTitle.TryGetValue(title, out var sameTitle))
+        string artist = Normalize(track.Artist), album = Normalize(track.Album);
+        if (matches.Count == 0 && title.Length > 0 && device.ByTitle.TryGetValue(title, out var sameTitle))
         {
-            string artist = Normalize(track.Artist), album = Normalize(track.Album);
             matches.AddRange(sameTitle
-                .Where(c => Math.Abs(c.Value.Seconds - seconds) <= DurationTolerance
-                            && ((artist.Length > 0 && Normalize(c.Value.Artist) == artist)
-                                || (album.Length > 0 && Normalize(c.Value.Album) == album)))
+                .Where(c =>
+                {
+                    double difference = Math.Abs(c.Value.Seconds - seconds);
+                    bool sameArtist = artist.Length > 0 && Normalize(c.Value.Artist) == artist;
+                    bool sameAlbum = album.Length > 0 && Normalize(c.Value.Album) == album;
+                    return (sameArtist && sameAlbum && difference <= DurationTolerance)
+                           || ((sameArtist || sameAlbum) && difference <= SameFileDuration);
+                })
                 .Select(c => c.Key));
         }
 
@@ -314,7 +408,8 @@ public static class DeviceCopy
     /// <summary>
     /// Menyalin file di <see cref="DeviceCopyPlan.ToCopy"/> lalu mencatatnya di <paramref name="manifest"/> (simpan sendiri
     /// sesudahnya, juga kalau dibatalkan atau gagal). Setiap file ditulis ke file sementara dulu, lalu diganti namanya, supaya
-    /// perangkat yang dicabut atau penyalinan yang dibatalkan tidak meninggalkan lagu setengah jadi dengan nama aslinya.
+    /// perangkat yang dicabut atau penyalinan yang dibatalkan tidak meninggalkan lagu setengah jadi dengan nama aslinya. File
+    /// yang muncul di tempat tujuan sementara itu (dan bukan salinan kita) tidak ditimpa: penyalinan berhenti dengan IOException.
     /// </summary>
     /// <param name="shrinkCover">
     /// Kalau diisi, cover di salinan lagu yang terlalu besar untuk pemutar portabel (lihat <see cref="DeviceCover.NeedsShrink"/>)
@@ -326,45 +421,38 @@ public static class DeviceCopy
         var files = plan.ToCopy;
         long total = plan.BytesToCopy, done = 0;
         var buffer = new byte[BufferSize];
+        var tracks = plan.Playlist
+            .GroupBy(p => p.Track.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Track, StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < files.Count; i++)
         {
             var file = files[i];
             string name = Path.GetFileName(file.Source);
+            long before = done;
             progress?.Report(new DeviceCopyProgress(i + 1, files.Count, done, total, name));
 
             Directory.CreateDirectory(Path.GetDirectoryName(file.Destination)!);
-
-            // Ekstensi aslinya tetap di belakang, supaya TagLib mengenali format salinan sementara ini
-            string temporary = Path.ChangeExtension(file.Destination, ".copying" + Path.GetExtension(file.Destination));
+            string temporary = Path.ChangeExtension(file.Destination, TemporaryMarker + Path.GetExtension(file.Destination));
             try
             {
-                await using (var input = new FileStream(file.Source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
-                                 BufferSize, useAsync: true))
-                await using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
-                                 BufferSize, useAsync: true))
-                {
-                    int read;
-                    while ((read = await input.ReadAsync(buffer, cancellation)) > 0)
-                    {
-                        await output.WriteAsync(buffer.AsMemory(0, read), cancellation);
-                        done += read;
-                        progress?.Report(new DeviceCopyProgress(i + 1, files.Count, done, total, name));
-                    }
-                }
+                await CopyFileAsync(file.Source, temporary, i + 1);
 
-                if (file.IsSong && shrinkCover is not null)
-                    await DeviceCover.ShrinkInFileAsync(temporary, shrinkCover);
+                // Cover yang gagal diganti di tengah penulisan bisa merusak salinannya: salin ulang apa adanya
+                if (file.IsSong && shrinkCover is not null && !await DeviceCover.ShrinkInFileAsync(temporary, shrinkCover))
+                {
+                    done = before;
+                    await CopyFileAsync(file.Source, temporary, i + 1);
+                }
 
                 var source = new FileInfo(file.Source);
                 File.SetLastWriteTimeUtc(temporary, source.LastWriteTimeUtc);
-                File.Move(temporary, file.Destination, overwrite: true);
+                File.Move(temporary, file.Destination, overwrite: file.Overwrite);
 
                 if (file.IsSong)
                 {
                     string relative = file.Destination[plan.Root.Length..];
-                    var track = plan.Playlist.First(p => string.Equals(p.Track.FilePath, file.Source, StringComparison.OrdinalIgnoreCase)).Track;
-                    manifest.Files[relative] = Describe(track, new FileInfo(file.Destination));
+                    manifest.Files[relative] = Describe(tracks[file.Source], new FileInfo(file.Destination));
                     manifest.Copies[relative] = new DeviceCopyRecord(file.Source, source.Length, source.LastWriteTimeUtc.Ticks);
                 }
             }
@@ -372,6 +460,20 @@ public static class DeviceCopy
             {
                 TryDelete(temporary);
                 throw;
+            }
+        }
+
+        async Task CopyFileAsync(string from, string to, int number)
+        {
+            await using var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                BufferSize, useAsync: true);
+            await using var output = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, useAsync: true);
+            int read;
+            while ((read = await input.ReadAsync(buffer, cancellation)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellation);
+                done += read;
+                progress?.Report(new DeviceCopyProgress(number, files.Count, done, total, Path.GetFileName(from)));
             }
         }
     }
@@ -441,10 +543,12 @@ public static class DeviceCover
 
     /// <summary>
     /// Mengganti cover di salinan sementara dengan satu front cover dari <paramref name="shrink"/>, kalau cover-nya perlu
-    /// dikecilkan. Cover yang gagal dibaca atau diubah dibiarkan: lagunya tetap tersalin.
+    /// dikecilkan. MP3 ditulis sebagai ID3v2.3, yang dibaca semua pemutar portabel. Cover yang tidak bisa dibaca atau diubah
+    /// dibiarkan (true). False kalau penulisan gagal di tengah jalan: salinan itu mungkin rusak dan harus disalin ulang.
     /// </summary>
-    internal static async Task ShrinkInFileAsync(string path, Func<byte[], Task<byte[]?>> shrink)
+    internal static async Task<bool> ShrinkInFileAsync(string path, Func<byte[], Task<byte[]?>> shrink)
     {
+        byte[]? small;
         try
         {
             byte[] cover;
@@ -453,29 +557,53 @@ public static class DeviceCover
                 var pictures = file.Tag.Pictures;
                 var front = pictures.FirstOrDefault(p => p.Type == TagLib.PictureType.FrontCover) ?? pictures.FirstOrDefault();
                 if (front is null)
-                    return;
+                    return true;
                 cover = front.Data.Data;
             }
 
-            if (!NeedsShrink(cover) || await shrink(cover) is not { Length: > 0 } small)
-                return;
+            if (!NeedsShrink(cover))
+                return true;
+            small = await shrink(cover);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return true; // tag yang tidak terbaca: salinannya tetap utuh dengan cover aslinya
+        }
+        if (small is not { Length: > 0 })
+            return true;
 
-            using (var file = TagLib.File.Create(path))
+        try
+        {
+            lock (TagEditor.Id3VersionGate)
             {
-                file.Tag.Pictures =
-                [
-                    new TagLib.Picture(new TagLib.ByteVector(small)) { Type = TagLib.PictureType.FrontCover, MimeType = "image/jpeg" },
-                ];
-                file.Save();
+                byte previousVersion = TagLib.Id3v2.Tag.DefaultVersion;
+                bool previousForce = TagLib.Id3v2.Tag.ForceDefaultVersion;
+                try
+                {
+                    TagLib.Id3v2.Tag.DefaultVersion = 3;
+                    TagLib.Id3v2.Tag.ForceDefaultVersion = true;
+                    using var file = TagLib.File.Create(path);
+                    file.Tag.Pictures =
+                    [
+                        new TagLib.Picture(new TagLib.ByteVector(small)) { Type = TagLib.PictureType.FrontCover, MimeType = "image/jpeg" },
+                    ];
+                    file.Save();
+                }
+                finally
+                {
+                    TagLib.Id3v2.Tag.DefaultVersion = previousVersion;
+                    TagLib.Id3v2.Tag.ForceDefaultVersion = previousForce;
+                }
             }
 
             // Ruang cover lama yang ditinggalkan TagLib sebagai padding ikut dibuang
             if (Path.GetExtension(path).Equals(".flac", StringComparison.OrdinalIgnoreCase))
                 FlacArtwork.RemovePadding(path);
+            return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception)
         {
-            // Cover yang aneh (misalnya FLAC dengan blok gambar yang rusak): salinannya tetap dengan cover aslinya
+            return false;
         }
     }
 }
