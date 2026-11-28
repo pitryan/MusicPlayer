@@ -5,7 +5,11 @@ using System.Text.RegularExpressions;
 namespace MusicPlayer.Library;
 
 /// <summary>Data satu file yang dipakai untuk mencocokkannya dengan lagu di rilis MusicBrainz.</summary>
-public sealed record MatchFile(string Path, int? Disc, int? Track, string Title, TimeSpan Duration);
+public sealed record MatchFile(string Path, int? Disc, int? Track, string Title, TimeSpan Duration)
+{
+    /// <summary>ISRC dari tag file (kode unik rekaman), kalau ada. Bisa beberapa, dipisah ";" atau ",".</summary>
+    public string? Isrc { get; init; }
+}
 
 /// <summary>Hasil pencocokan satu file. <see cref="Track"/> null kalau tidak ada lagu yang cukup cocok.</summary>
 public sealed record TrackMatch(string Path, MbMedium? Medium, MbTrack? Track, int Score);
@@ -36,10 +40,13 @@ public static class MusicBrainzTagger
 
     /// <summary>
     /// Mencocokkan setiap file dengan paling banyak satu lagu, dan setiap lagu dengan paling banyak satu file. Petunjuknya:
-    /// nomor disc dan track, durasi, dan judul. Pasangan dengan skor tertinggi dipilih lebih dulu.
+    /// ISRC, nomor disc dan track, durasi, dan judul. Pasangan dengan skor tertinggi dipilih lebih dulu. Satu file yang
+    /// dicocokkan dengan rilis berisi satu lagu (single) diterima selama durasinya tidak jauh berbeda: pengguna sendiri yang
+    /// memilih rilis itu, sedangkan nomor track (misalnya 9 dari album) dan judulnya (misalnya romaji) bisa saja berbeda.
     /// </summary>
     public static IReadOnlyList<TrackMatch> Match(IReadOnlyList<MatchFile> files, MbRelease release)
     {
+        bool single = files.Count == 1 && release.Media.Sum(m => m.Tracks.Count) == 1;
         var candidates = new List<(int File, MbMedium Medium, MbTrack Track, int Score, double DurationGap)>();
         for (int i = 0; i < files.Count; i++)
         {
@@ -48,7 +55,7 @@ public static class MusicBrainzTagger
                 foreach (var track in medium.Tracks)
                 {
                     int score = Score(files[i], medium, track, out double gap);
-                    if (score >= MinimumScore)
+                    if (score >= MinimumScore || (single && score >= 0))
                         candidates.Add((i, medium, track, score, gap));
                 }
             }
@@ -69,6 +76,13 @@ public static class MusicBrainzTagger
     private static int Score(MatchFile file, MbMedium medium, MbTrack track, out double durationGap)
     {
         int score = 0;
+
+        // ISRC sama: rekaman yang sama, apa pun judul dan nomor track-nya
+        if (file.Isrc is { Length: > 0 } isrc && track.Isrcs.Count > 0
+            && isrc.Split([';', ',', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(code => track.Isrcs.Contains(code, StringComparer.OrdinalIgnoreCase)))
+            score += 60;
+
         if (file.Track is { } number && number == track.Position && (file.Disc ?? 1) == medium.Position)
             score += 40;
 
