@@ -418,6 +418,35 @@ public sealed class DeviceCopyTests : IDisposable
         Assert.NotEmpty(Scan().Copies);
     }
 
+    [Fact]
+    public void AnotherVocalVersions_AreNotTakenForTheSameSong()
+    {
+        // Album "another vocal": judul, album, dan durasi sama, hanya penyanyi dan nomor track-nya yang berbeda
+        const string album = "アナザーボーカルアルバム";
+        Track Library(int number, string singer)
+        {
+            string path = Path.Combine(_library, album, $"{number:00} 悔やむと書いてミライ.wav");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, Wav(30));
+            Tag(path, "悔やむと書いてミライ", singer, album);
+            using (var file = TagLib.File.Create(path)) { file.Tag.Track = (uint)number; file.Save(); }
+            return TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        }
+        var kanade = Library(1, "宵崎奏");
+        var mafuyu = Library(10, "朝比奈まふゆ");
+        var ena = Library(18, "東雲絵名");
+
+        string onDevice = Path.Combine(_device, "Japan", album + " [FLAC]", "01.悔やむと書いてミライ.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(onDevice)!);
+        File.Copy(kanade.FilePath, onDevice);
+        using (var file = TagLib.File.Create(onDevice)) { file.Tag.Track = 1; file.Save(); }
+
+        var plan = DeviceCopy.Plan([kanade, mafuyu, ena], [_library], _device, Scan());
+
+        Assert.Equal(onDevice, plan.Playlist.Single(p => p.Track == kanade).DevicePath);
+        Assert.Equal(2, plan.SongsToCopy);
+    }
+
     [Theory]
     [InlineData(500, 500, false, false)]
     [InlineData(500, 445, false, false)]

@@ -38,6 +38,12 @@ public sealed class DeviceManifest
 {
     public const string FileName = ".musicplayer-sync.json";
 
+    /// <summary>Format catatan ini. 2: lagu di perangkat juga mencatat nomor track-nya.</summary>
+    public const int CurrentVersion = 2;
+
+    /// <remarks>Catatan tanpa nomor versi (versi 1) terbaca sebagai 0. Save selalu menulis <see cref="CurrentVersion"/>.</remarks>
+    public int Version { get; set; }
+
     /// <summary>Lagu di perangkat, dengan path relatif terhadap root perangkat ("Japan\Artis\a.flac").</summary>
     public Dictionary<string, DeviceFile> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -57,8 +63,14 @@ public sealed class DeviceManifest
                 // Disalin satu per satu: kunci yang hanya berbeda huruf besar-kecilnya (file yang diedit tangan) tidak boleh
                 // menggagalkan semuanya
                 var manifest = new DeviceManifest();
-                foreach (var (key, value) in loaded.Files ?? [])
-                    if (value is not null) manifest.Files.TryAdd(key, value);
+
+                // Catatan dari versi lama tidak menyimpan semua yang dibutuhkan sekarang: tag lagunya dibaca ulang, daftar
+                // salinannya tetap dipakai
+                if (loaded.Version >= CurrentVersion)
+                {
+                    foreach (var (key, value) in loaded.Files ?? [])
+                        if (value is not null) manifest.Files.TryAdd(key, value);
+                }
                 foreach (var (key, value) in loaded.Copies ?? [])
                     if (value is not null) manifest.Copies.TryAdd(key, value);
                 return manifest;
@@ -79,6 +91,7 @@ public sealed class DeviceManifest
     {
         string path = Path.Combine(root, FileName);
         string temporary = path + ".tmp";
+        Version = CurrentVersion;
         File.WriteAllText(temporary, JsonSerializer.Serialize(this, Json), new UTF8Encoding(false));
         if (File.Exists(path))
             File.SetAttributes(path, FileAttributes.Normal); // file tersembunyi tidak bisa ditimpa
@@ -88,7 +101,11 @@ public sealed class DeviceManifest
 }
 
 /// <summary>Satu lagu di perangkat: ukuran dan waktu ubahnya (untuk tahu kapan perlu dibaca ulang), dan tag-nya.</summary>
-public sealed record DeviceFile(long Size, long ModifiedUtcTicks, string Title, string Artist, string Album, double Seconds);
+public sealed record DeviceFile(long Size, long ModifiedUtcTicks, string Title, string Artist, string Album, double Seconds)
+{
+    /// <summary>Nomor track. Null di catatan lama (sebelum nomor ini dicatat) dan di lagu tanpa nomor.</summary>
+    public int? TrackNumber { get; init; }
+}
 
 /// <summary>Lagu library asal sebuah salinan, dengan ukuran dan waktu ubahnya saat disalin.</summary>
 public sealed record DeviceCopyRecord(string Source, long SourceSize, long SourceModifiedUtcTicks);
@@ -244,6 +261,10 @@ public static class DeviceCopy
         var conflicts = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Satu file di perangkat hanya untuk satu lagu library: album "another vocal" berisi lagu dengan judul, album, dan
+        // durasi yang sama, hanya penyanyinya yang berbeda
+        var claimed = new HashSet<string>(manifest.Copies.Keys, StringComparer.OrdinalIgnoreCase);
         int onDevice = 0, copies = 0, changed = 0, missing = 0;
 
         foreach (var track in tracks)
@@ -292,8 +313,9 @@ public static class DeviceCopy
             }
 
             // Lagu yang sudah ada di perangkat dengan nama atau folder lain (misalnya disalin lewat File Explorer)
-            if (FindOnDevice(track, device, relative) is { } match)
+            if (FindOnDevice(track, device, relative, claimed) is { } match)
             {
+                claimed.Add(match);
                 string matchPath = root + match;
                 var file = manifest.Files[match];
                 if (!InLibrary(matchPath) && string.Equals(match, relative, StringComparison.OrdinalIgnoreCase) && file.Size == source.Length
@@ -358,13 +380,14 @@ public static class DeviceCopy
     /// Lagu yang sama di perangkat, dikenali dengan salah satu dari dua cara:
     /// 1. Nama file sama dan durasinya praktis sama (<see cref="SameFileDuration"/>), dan tempatnya, nama folder induknya, atau
     ///    salah satu tag-nya sama: lagu yang tag-nya diedit di PC setelah disalin, dan file tanpa tag seperti WAV.
-    /// 2. Judul sama, lalu artis dan album sama dengan durasi hampir sama (<see cref="DurationTolerance"/>), atau artis atau
-    ///    album saja yang sama dengan durasi praktis identik (<see cref="SameFileDuration"/>, misalnya lagu single yang juga
-    ///    ada di album): lagu yang disalin dengan nama file lain. Versi cover, dan judul umum seperti "Intro" di album lain dari
-    ///    artis yang sama, tetap dianggap lagu lain.
-    /// Kalau ada beberapa, yang di tempat salinannya didahulukan.
+    /// 2. Judul sama, lalu salah satu dari: artis dan album sama dengan durasi hampir sama (<see cref="DurationTolerance"/>);
+    ///    artis sama dengan durasi praktis identik (<see cref="SameFileDuration"/>, misalnya lagu single yang juga ada di
+    ///    album); atau album dan nomor track sama dengan durasi praktis identik (tag artis yang diedit). Versi cover, judul
+    ///    umum seperti "Intro" di album lain, dan versi penyanyi lain di album "another vocal" tetap dianggap lagu lain.
+    /// File yang sudah dipasangkan dengan lagu lain (<paramref name="claimed"/>) dilewati. Kalau ada beberapa, yang di tempat
+    /// salinannya didahulukan.
     /// </summary>
-    private static string? FindOnDevice(Track track, DeviceLookup device, string preferred)
+    private static string? FindOnDevice(Track track, DeviceLookup device, string preferred, IReadOnlySet<string> claimed)
     {
         double seconds = track.Duration.TotalSeconds;
         var matches = new List<string>();
@@ -395,12 +418,15 @@ public static class DeviceCopy
                     double difference = Math.Abs(c.Value.Seconds - seconds);
                     bool sameArtist = artist.Length > 0 && Normalize(c.Value.Artist) == artist;
                     bool sameAlbum = album.Length > 0 && Normalize(c.Value.Album) == album;
+                    bool sameTrack = track.TrackNumber is { } number && c.Value.TrackNumber == number;
                     return (sameArtist && sameAlbum && difference <= DurationTolerance)
-                           || ((sameArtist || sameAlbum) && difference <= SameFileDuration);
+                           || (sameArtist && difference <= SameFileDuration)
+                           || (sameAlbum && sameTrack && difference <= SameFileDuration);
                 })
                 .Select(c => c.Key));
         }
 
+        matches.RemoveAll(claimed.Contains);
         return matches.FirstOrDefault(m => string.Equals(m, preferred, StringComparison.OrdinalIgnoreCase))
                ?? matches.FirstOrDefault();
     }
@@ -426,7 +452,10 @@ public static class DeviceCopy
 
     private static DeviceFile Describe(Track track, FileInfo info) => new(
         info.Length, info.LastWriteTimeUtc.Ticks,
-        track.Title ?? Path.GetFileNameWithoutExtension(info.Name), track.Artist ?? "", track.Album ?? "", track.Duration.TotalSeconds);
+        track.Title ?? Path.GetFileNameWithoutExtension(info.Name), track.Artist ?? "", track.Album ?? "", track.Duration.TotalSeconds)
+    {
+        TrackNumber = track.TrackNumber,
+    };
 
     /// <summary>
     /// Menyalin file di <see cref="DeviceCopyPlan.ToCopy"/> lalu mencatatnya di <paramref name="manifest"/> (simpan sendiri
