@@ -73,6 +73,43 @@ public sealed class DeviceCopyTests : IDisposable
     }
 
     [Fact]
+    public void DeviceFolderNamedLikeTheLibraryFolder_IsNotNestedAgain()
+    {
+        Assert.Equal(@"H:\Vocaloid\Giga\a.flac",
+            DeviceCopy.DestinationFor(@"D:\music\Vocaloid\Giga\a.flac", [@"D:\music\Vocaloid"], @"H:\Vocaloid"));
+    }
+
+    [Fact]
+    public void SongWhoseTagsWereEditedOnThePc_IsRecognisedByItsFileName()
+    {
+        // Di Echo Mini masih dengan tag lama: "劣等上等 feat. 鏡音リン・レン" oleh "Giga feat. 鏡音リン & 鏡音レン"
+        var track = Song(Path.Combine(_library, "Giga", "01 劣等上等 feat. 鏡音リン・レン.flac"), "劣等上等", "Giga feat. 鏡音リン・レン", "劣等上等");
+        string old = Path.Combine(_device, "Vocaloid", "Giga", "01 劣等上等 feat. 鏡音リン・レン.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(old)!);
+        File.Copy(track.FilePath, old);
+        Tag(old, "劣等上等 feat. 鏡音リン・レン", "Giga feat. 鏡音リン & 鏡音レン", "劣等上等 feat. 鏡音リン・レン");
+
+        var plan = DeviceCopy.Plan([track], [_library], _device, Scan());
+
+        Assert.Equal(0, plan.SongsToCopy);
+        Assert.Equal(old, plan.Playlist[0].DevicePath);
+    }
+
+    [Fact]
+    public void UntaggedSong_IsRecognisedByItsFileName()
+    {
+        string path = Path.Combine(_library, "DNA_Inst.flac");
+        Directory.CreateDirectory(_library);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Tags", "silence.flac"), path, overwrite: true);
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string there = Path.Combine(_device, "Azari", "DNA", "DNA_Inst.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(there)!);
+        File.Copy(path, there);
+
+        Assert.Equal(0, DeviceCopy.Plan([track], [_library], _device, Scan()).SongsToCopy);
+    }
+
+    [Fact]
     public void SameTitleByAnotherArtist_IsNotTheSameSong()
     {
         var original = Song(Path.Combine(_library, "a.flac"), "少女レイ", "25時", "SEKAI");

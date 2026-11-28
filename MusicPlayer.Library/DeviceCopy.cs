@@ -92,16 +92,22 @@ public static class DeviceCopy
     // Durasi lagu yang sama bisa berbeda sedikit antara dua rip atau dua format
     private const double DurationTolerance = 2;
 
+    // File dengan nama sama: durasinya harus praktis identik (audionya sama, hanya tag-nya yang mungkin berbeda)
+    private const double SameFileDuration = 0.5;
+
     // exFAT dan FAT32 menyimpan waktu ubah dengan ketelitian 10 ms sampai 2 detik
     private static readonly long TimeTolerance = TimeSpan.FromSeconds(2).Ticks;
 
     /// <summary>
     /// Tempat salinan sebuah file di <paramref name="destinationRoot"/>: nama folder library-nya, lalu path di dalam folder itu.
-    /// File di folder library yang berupa root drive tidak diberi folder tambahan. File di luar library masuk ke folder induknya.
+    /// File di folder library yang berupa root drive tidak diberi folder tambahan, begitu juga kalau folder tujuan yang dipilih
+    /// bernama sama dengan folder library-nya ("H:\Vocaloid" untuk "D:\music\Vocaloid", bukan "H:\Vocaloid\Vocaloid"). File di
+    /// luar library masuk ke folder induknya.
     /// </summary>
     public static string DestinationFor(string source, IReadOnlyList<string> libraryFolders, string destinationRoot)
     {
         string root = LibraryPaths.NormalizeFolder(destinationRoot);
+        string rootName = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
 
         // Folder terdalam yang memuat file ini, kalau folder library saling bertumpuk
         string? folder = libraryFolders
@@ -118,7 +124,9 @@ public static class DeviceCopy
 
         string inside = source[folder.Length..];
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
-        return name.Length > 0 ? Path.Combine(root, name, inside) : Path.Combine(root, inside);
+        return name.Length == 0 || string.Equals(name, rootName, StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(root, inside)
+            : Path.Combine(root, name, inside);
     }
 
     /// <summary>
@@ -172,9 +180,7 @@ public static class DeviceCopy
         DeviceManifest manifest)
     {
         root = LibraryPaths.NormalizeFolder(root);
-        var byTitle = manifest.Files
-            .GroupBy(f => Normalize(f.Value.Title), StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var device = new DeviceLookup(manifest);
 
         var toCopy = new List<DeviceCopyItem>();
         var playlist = new List<DevicePlaylistEntry>();
@@ -227,7 +233,7 @@ public static class DeviceCopy
             }
 
             // Lagu yang sudah ada di perangkat dengan nama atau folder lain (misalnya disalin lewat File Explorer)
-            if (FindOnDevice(track, byTitle, relative) is { } match)
+            if (FindOnDevice(track, device, relative) is { } match)
             {
                 playlist.Add(new DevicePlaylistEntry(track, root + match));
                 onDevice++;
@@ -252,27 +258,46 @@ public static class DeviceCopy
     }
 
     /// <summary>
-    /// Lagu yang sama di perangkat: judul sama, durasi hampir sama, dan artis atau album-nya sama (versi cover dengan judul
-    /// dan durasi yang kebetulan sama tetap dianggap lagu lain). Kalau ada beberapa, yang di tempat salinannya didahulukan.
+    /// Lagu yang sama di perangkat, dikenali dengan salah satu dari dua cara:
+    /// 1. Nama file sama dan durasinya praktis sama (<see cref="SameFileDuration"/>), apa pun tag-nya: lagu yang tag-nya diedit
+    ///    di PC setelah disalin, dan file tanpa tag seperti WAV.
+    /// 2. Judul sama, durasi hampir sama (<see cref="DurationTolerance"/>), dan artis atau album-nya sama: lagu yang disalin
+    ///    dengan nama file lain. Versi cover dengan judul dan durasi yang kebetulan sama tetap dianggap lagu lain.
+    /// Kalau ada beberapa, yang di tempat salinannya didahulukan.
     /// </summary>
-    private static string? FindOnDevice(Track track, Dictionary<string, List<KeyValuePair<string, DeviceFile>>> byTitle,
-        string preferred)
+    private static string? FindOnDevice(Track track, DeviceLookup device, string preferred)
     {
-        string title = Normalize(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
-        if (!byTitle.TryGetValue(title, out var candidates))
-            return null;
-
-        string artist = Normalize(track.Artist), album = Normalize(track.Album);
         double seconds = track.Duration.TotalSeconds;
-        var matches = candidates
-            .Where(c => Math.Abs(c.Value.Seconds - seconds) <= DurationTolerance
-                        && ((artist.Length > 0 && Normalize(c.Value.Artist) == artist)
-                            || (album.Length > 0 && Normalize(c.Value.Album) == album)))
-            .Select(c => c.Key)
-            .ToList();
+        var matches = new List<string>();
+
+        if (device.ByFileName.TryGetValue(Path.GetFileName(track.FilePath), out var sameName))
+            matches.AddRange(sameName.Where(c => Math.Abs(c.Value.Seconds - seconds) <= SameFileDuration).Select(c => c.Key));
+
+        string title = Normalize(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
+        if (matches.Count == 0 && device.ByTitle.TryGetValue(title, out var sameTitle))
+        {
+            string artist = Normalize(track.Artist), album = Normalize(track.Album);
+            matches.AddRange(sameTitle
+                .Where(c => Math.Abs(c.Value.Seconds - seconds) <= DurationTolerance
+                            && ((artist.Length > 0 && Normalize(c.Value.Artist) == artist)
+                                || (album.Length > 0 && Normalize(c.Value.Album) == album)))
+                .Select(c => c.Key));
+        }
 
         return matches.FirstOrDefault(m => string.Equals(m, preferred, StringComparison.OrdinalIgnoreCase))
                ?? matches.FirstOrDefault();
+    }
+
+    /// <summary>Isi perangkat yang dikelompokkan untuk <see cref="FindOnDevice"/>: menurut nama file, dan menurut judul.</summary>
+    private sealed class DeviceLookup(DeviceManifest manifest)
+    {
+        public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByFileName { get; } = manifest.Files
+            .GroupBy(f => Path.GetFileName(f.Key), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByTitle { get; } = manifest.Files
+            .GroupBy(f => Normalize(f.Value.Title), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
     }
 
     /// <summary>
