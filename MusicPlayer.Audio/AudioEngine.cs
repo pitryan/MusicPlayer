@@ -51,6 +51,10 @@ public sealed class AudioEngine : IDisposable
     private int _nextRequest;
     private string? _unannounced;
 
+    // Faktor ReplayGain lagu yang terbuka dan lagu berikutnya (lihat GainFor). Provider baru (ReopenDevice) memakainya lagi.
+    private float _gain = 1f;
+    private float _nextGain = 1f;
+
     // Thread yang membuat engine ini (UI thread), untuk NextStarted. Null di luar aplikasi UI (tes): thread pool.
     private readonly SynchronizationContext? _context = SynchronizationContext.Current;
 
@@ -67,6 +71,16 @@ public sealed class AudioEngine : IDisposable
     /// (format berbeda, atau file-nya tidak bisa dibuka). Null kalau belum ada, atau setelah dibatalkan atau mulai diputar.
     /// </summary>
     public string? NextPath => _nextPath;
+
+    /// <summary>
+    /// Faktor pengali sampel (ReplayGain) untuk sebuah file, 1 untuk tidak diubah. Dipanggil saat lagu dibuka, dan di thread
+    /// pool saat lagu berikutnya disiapkan, jadi harus aman dipanggil dari thread mana pun. Null: sampel tidak pernah diubah.
+    /// Setelah aturannya berubah, panggil <see cref="RefreshGain"/>.
+    /// </summary>
+    public Func<string, float>? GainFor { get; set; }
+
+    /// <summary>Faktor ReplayGain lagu yang sedang terbuka (1 = sampel tidak diubah).</summary>
+    public float Gain => _gain;
 
     public WaveFormat? SourceFormat => _reader?.WaveFormat;
     public string OutputDescription { get; private set; } = "";
@@ -112,6 +126,7 @@ public sealed class AudioEngine : IDisposable
         Close();
         _reader = CreateReader(path);
         _path = path;
+        _gain = GainOf(path);
 
         try
         {
@@ -135,10 +150,11 @@ public sealed class AudioEngine : IDisposable
         Close();
         _reader = CreateReader(path);
         _path = path;
+        _gain = GainOf(path);
 
         // Provider sementara, hanya untuk membaca posisi dan durasi. ReopenDevice membuat provider baru dengan
         // format yang diterima perangkatnya.
-        _output = new PcmOutputProvider(_reader, _reader.WaveFormat) { IsPaused = true };
+        _output = new PcmOutputProvider(_reader, _reader.WaveFormat) { IsPaused = true, SourceGain = _gain };
         _output.NextStarted += OnNextStarted;
     }
 
@@ -293,7 +309,7 @@ public sealed class AudioEngine : IDisposable
 
         // Provider baru membaca dari reader yang sama, jadi posisi lagu tidak berubah. Provider lama baru
         // diganti setelah perangkat berhasil dibuka, supaya posisinya tetap terbaca kalau pembukaan gagal.
-        var output = new PcmOutputProvider(_reader!, outputFormat);
+        var output = new PcmOutputProvider(_reader!, outputFormat) { SourceGain = _gain };
         if (_pendingSeek is not null)
             output.BeginSeek(); // reader lama belum di posisi tujuan: hening sampai reader barunya terpasang
         var player = builder.Build();
@@ -309,7 +325,7 @@ public sealed class AudioEngine : IDisposable
 
         // Lagu berikutnya yang sudah disiapkan ikut pindah ke provider baru (perangkat dibuka lagi setelah pause, atau output diganti)
         if (_next is not null)
-            output.ReplaceNext(null, _next);
+            output.ReplaceNext(null, _next, _nextGain);
 
         output.EndOfStream += OnEndOfStream;
         output.NextStarted += OnNextStarted;
@@ -463,9 +479,10 @@ public sealed class AudioEngine : IDisposable
         _nextPath = path;
 
         MediaFoundationReader? next;
+        float gain;
         try
         {
-            next = await Task.Run(() => OpenReader(path, TimeSpan.Zero));
+            (next, gain) = await Task.Run(() => (OpenReader(path, TimeSpan.Zero), GainOf(path)));
         }
         catch (Exception)
         {
@@ -475,13 +492,14 @@ public sealed class AudioEngine : IDisposable
         // Sementara itu lagu lain dibuka, lagu berikutnya diganti, atau lagu ini ditutup
         if (request != _nextRequest || _output is null || _reader is null
             || !PcmOutputProvider.HasSameFormat(_reader.WaveFormat, next.WaveFormat)
-            || !_output.ReplaceNext(null, next))
+            || !_output.ReplaceNext(null, next, gain))
         {
             next.Dispose();
             return false;
         }
 
         _next = next;
+        _nextGain = gain;
         return true;
     }
 
@@ -516,6 +534,7 @@ public sealed class AudioEngine : IDisposable
         var finished = _reader;
         _reader = _next;
         _path = _nextPath;
+        _gain = _nextGain;
         _unannounced = _nextPath;
         _next = null;
         _nextPath = null;
@@ -542,6 +561,31 @@ public sealed class AudioEngine : IDisposable
         NextStarted?.Invoke(this, path);
     }
 
+    /// <summary>
+    /// Aturan <see cref="GainFor"/> berubah (misalnya ReplayGain dinyalakan): gain lagu yang terbuka dihitung ulang dan langsung
+    /// berlaku, dan lagu berikutnya yang sudah disiapkan dibatalkan, supaya pemanggil menyiapkannya lagi dengan gain yang baru.
+    /// </summary>
+    public void RefreshGain()
+    {
+        CancelNext();
+        if (_path is null || _output is null)
+            return;
+        _gain = GainOf(_path);
+        _output.SourceGain = _gain;
+    }
+
+    private float GainOf(string path)
+    {
+        try
+        {
+            return GainFor?.Invoke(path) ?? 1f;
+        }
+        catch (Exception)
+        {
+            return 1f; // tag tidak terbaca: lagunya tetap diputar apa adanya
+        }
+    }
+
     public void Close()
     {
         lock (_playerLock)
@@ -557,6 +601,7 @@ public sealed class AudioEngine : IDisposable
         _reader?.Dispose();
         _reader = null;
         _path = null;
+        _gain = 1f;
         _seekRequest++; // seek yang belum selesai tidak dipasang lagi (lihat SeekAsync)
         _pendingSeek = null;
 

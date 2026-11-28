@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Pengaturan audio di halaman Settings: perangkat output dan exclusive mode. Dibuka juga lewat tombol
+    Pengaturan audio di halaman Settings: perangkat output, exclusive mode, dan ReplayGain. Dibuka juga lewat tombol
     "Audio Quality Settings" di popup badge kualitas. Panel ini hanya berisi baris-baris; kartu dan judul bagiannya
     dibuat oleh SettingsPage.
 -->
@@ -65,6 +65,34 @@
                 MinWidth="0"
                 VerticalAlignment="Center"
                 AutomationProperties.Name="Exclusive mode" />
+        </Grid>
+
+        <Border Height="1" Background="#14FFFFFF" />
+
+        <Grid Padding="0,12" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Spacing="2">
+                <TextBlock Text="ReplayGain" />
+                <TextBlock
+                    Text="Evens out loudness using the ReplayGain tags in your files. Album keeps the quiet and loud songs of an album as they were mastered. Changes the samples, so playback is no longer bit-perfect."
+                    FontSize="12"
+                    TextWrapping="Wrap"
+                    Foreground="{StaticResource SecondaryTextBrush}" />
+            </StackPanel>
+            <!-- Urutannya sama dengan enum ReplayGainMode -->
+            <ComboBox
+                Grid.Column="1"
+                SelectedIndex="{x:Bind Playback.ReplayGainModeIndex, Mode=TwoWay}"
+                MinWidth="140"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="ReplayGain">
+                <x:String>Off</x:String>
+                <x:String>Track</x:String>
+                <x:String>Album</x:String>
+            </ComboBox>
         </Grid>
     </StackPanel>
 </UserControl>

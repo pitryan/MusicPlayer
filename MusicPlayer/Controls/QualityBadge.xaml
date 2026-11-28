@@ -88,6 +88,14 @@
                         Text="{x:Bind Playback.DeviceText, Mode=OneWay}"
                         Foreground="{StaticResource SecondaryTextBrush}"
                         HorizontalAlignment="Center" />
+                    <TextBlock
+                        Text="{x:Bind Playback.ReplayGainText, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:Formatters.CollapsedIfNull(Playback.ReplayGainText), Mode=OneWay}"
+                        FontSize="12"
+                        Foreground="{StaticResource SecondaryTextBrush}"
+                        TextWrapping="Wrap"
+                        TextAlignment="Center"
+                        HorizontalAlignment="Center" />
 
 
                     <!--

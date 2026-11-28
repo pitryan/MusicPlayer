@@ -102,6 +102,11 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     private string _outputDeviceName = "";
     private bool _useExclusiveMode = true;
 
+    // ReplayGain pilihan pengguna. Dibaca juga dari thread pool, saat lagu berikutnya disiapkan (lihat AudioEngine.GainFor).
+    private const string ReplayGainKey = "ReplayGainMode";
+    private volatile ReplayGainMode _replayGainMode;
+    private string? _replayGainText;
+
     // Output diganti saat lagu diputar: setelah perangkat lama dilepas, lagu langsung dilanjutkan
     private bool _outputChangePending;
 
@@ -154,6 +159,9 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         _queue = new TrackQueue<QueueEntry>(UpNext, (track, autoplay) => new QueueEntry(track) { IsAutoplay = autoplay });
         _engine.PlaybackStopped += OnPlaybackStopped;
         _engine.NextStarted += OnNextStarted;
+        var savedGainMode = (ReplayGainMode)AppSettings.Get(ReplayGainKey, 0);
+        _replayGainMode = Enum.IsDefined(savedGainMode) ? savedGainMode : ReplayGainMode.Off;
+        _engine.GainFor = path => ReplayGain.FactorFor(path, _replayGainMode);
         UpNext.CollectionChanged += (_, _) => QueueNextCheck(); // lagu berikutnya bisa berubah (lihat PrepareNextIfDue)
 
         // Sleep timer: waktunya habis → pause. Mode yang berubah bisa membatalkan lagu berikutnya yang sudah disiapkan
@@ -304,6 +312,13 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     {
         get => _outputDetailText;
         private set => SetProperty(ref _outputDetailText, value);
+    }
+
+    /// <summary>Gain ReplayGain lagu sekarang, misalnya "ReplayGain: album gain −6.5 dB". Null kalau ReplayGain mati.</summary>
+    public string? ReplayGainText
+    {
+        get => _replayGainText;
+        private set => SetProperty(ref _replayGainText, value);
     }
 
     /// <summary>Nama perangkat output, misalnya "Headset (HiBy FC5)".</summary>
@@ -584,6 +599,67 @@ public sealed class PlaybackService : ObservableObject, IDisposable
             OnPropertyChanged(nameof(OutputModeDescription));
             ApplyOutputChange();
         }
+    }
+
+    /// <summary>
+    /// ReplayGain: menyamakan kerasnya lagu dengan tag REPLAYGAIN_*. Selain Off, sampel lagu yang punya tag ikut diubah, jadi
+    /// output tidak lagi bit-perfect. Lagu yang sedang diputar langsung memakai gain yang baru.
+    /// </summary>
+    public ReplayGainMode ReplayGainMode
+    {
+        get => _replayGainMode;
+        set
+        {
+            if (_replayGainMode == value)
+                return;
+            _replayGainMode = value;
+            AppSettings.Set(ReplayGainKey, (int)value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ReplayGainModeIndex));
+
+            _engine.RefreshGain(); // lagu berikutnya yang sudah disiapkan ikut dibatalkan, lalu disiapkan lagi di bawah
+            if (CurrentTrack is { } track && QualityVisibility == Visibility.Visible)
+                RefreshReplayGainInfo(track);
+            QueueNextCheck();
+        }
+    }
+
+    /// <summary>Baris ReplayGain dan label "Exclusive mode · …" di popup kualitas, untuk gain lagu yang terbuka sekarang.</summary>
+    private void RefreshReplayGainInfo(Track track)
+    {
+        if (_engine.ExclusiveFormat is not null && OutputModeText.StartsWith("Exclusive mode", StringComparison.Ordinal))
+            OutputModeText = ExclusiveModeText();
+        ReplayGainText = DescribeReplayGain(track);
+    }
+
+    /// <summary><see cref="ReplayGainMode"/> sebagai nomor pilihan di ComboBox Settings (Off, Track, Album).</summary>
+    public int ReplayGainModeIndex
+    {
+        get => (int)ReplayGainMode;
+        set
+        {
+            if (Enum.IsDefined((ReplayGainMode)value))
+                ReplayGainMode = (ReplayGainMode)value;
+        }
+    }
+
+    private string ExclusiveModeText() => _engine.Gain == 1f ? "Exclusive mode · bit-perfect" : "Exclusive mode · ReplayGain";
+
+    /// <summary>Baris ReplayGain di popup kualitas. Tag-nya dibaca lagi dari file, karena engine hanya menyimpan faktornya.</summary>
+    private string? DescribeReplayGain(Track track)
+    {
+        if (ReplayGainMode == ReplayGainMode.Off)
+            return null;
+        if (ReplayGain.Choose(ReplayGain.Read(track.FilePath), ReplayGainMode) is not { } choice)
+            return "ReplayGain: no tags, so this song plays unchanged";
+
+        string kind = choice.FromAlbum ? "album" : "track";
+        string text = $"ReplayGain: {kind} gain {Decibels(choice.GainDb)}";
+        if (choice.LimitedByPeak)
+            text += $", limited to {Decibels(20 * Math.Log10(choice.Factor))} to avoid clipping";
+        return text;
+
+        static string Decibels(double db) => $"{(db < 0 ? "−" : "+")}{Math.Abs(db):0.0} dB";
     }
 
     /// <summary>Penjelasan di bawah tombol exclusive mode.</summary>
@@ -1319,6 +1395,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         ShowTrack(track, keepHistory);
         StatusText = "";
         ShowTrackQuality(track); // keterangan output diperbarui saat perangkatnya dibuka lagi
+        RefreshReplayGainInfo(track); // kecuali ReplayGain, yang sudah milik lagu ini
         RefreshPosition();
         return true;
     }
@@ -1764,6 +1841,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     {
         ShowTrackQuality(track);
         DeviceText = device?.FriendlyName ?? "";
+        ReplayGainText = DescribeReplayGain(track);
 
         if (deviceError is { Length: > 0 })
         {
@@ -1778,7 +1856,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         else if (_engine.ExclusiveFormat is { } format)
         {
             string rate = AudioQuality.FormatSampleRate(format.SampleRate);
-            OutputModeText = "Exclusive mode · bit-perfect";
+            OutputModeText = ExclusiveModeText();
             OutputDetailText = format.ContainerBits == format.ValidBits
                 ? $"Sent to the device as {format.ValidBits}-bit {rate}"
                 : $"Sent to the device as {format.ValidBits}-bit {rate} in a {format.ContainerBits}-bit container";

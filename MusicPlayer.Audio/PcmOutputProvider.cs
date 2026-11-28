@@ -10,6 +10,7 @@ namespace MusicPlayer.Audio;
 /// 3. Mengirim hening saat pause, selama seek disiapkan, dan setelah lagu habis (alasannya ada di <see cref="IsPaused"/>,
 ///    <see cref="BeginSeek"/>, dan <see cref="EndOfStream"/>).
 /// 4. Menyambung lagu berikutnya tanpa jeda (gapless, lihat <see cref="ReplaceNext"/>).
+/// 5. Mengubah kerasnya sampel kalau diminta: volume digital (<see cref="Gain"/>) dan ReplayGain (<see cref="SourceGain"/>).
 /// </summary>
 public sealed class PcmOutputProvider : IWaveProvider
 {
@@ -23,6 +24,8 @@ public sealed class PcmOutputProvider : IWaveProvider
     private volatile bool _isSeeking;
     private volatile bool _hasEnded;
     private volatile float _gain = 1f;
+    private float _sourceGain = 1f;
+    private float _nextGain = 1f;
 
     public PcmOutputProvider(WaveStream source, WaveFormat outputFormat)
     {
@@ -71,8 +74,9 @@ public sealed class PcmOutputProvider : IWaveProvider
     /// Lagu berikutnya yang terpasang menurut pemanggil (null kalau belum ada). Lagu itu bisa saja sudah mulai dibaca di thread
     /// audio: tidak ada yang diubah, dan hasilnya false.
     /// </param>
+    /// <param name="nextGain">Faktor ReplayGain lagu berikutnya, yang menggantikan <see cref="SourceGain"/> tepat saat lagu itu mulai.</param>
     /// <returns>False kalau <paramref name="expected"/> sudah tidak terpasang, biasanya karena sudah mulai diputar.</returns>
-    public bool ReplaceNext(WaveStream? expected, WaveStream? next)
+    public bool ReplaceNext(WaveStream? expected, WaveStream? next, float nextGain = 1f)
     {
         lock (_gate)
         {
@@ -82,6 +86,7 @@ public sealed class PcmOutputProvider : IWaveProvider
                 throw new ArgumentException("The next song must have exactly the same format as the current one.", nameof(next));
 
             _next = next;
+            _nextGain = ClampSourceGain(nextGain);
             return true;
         }
     }
@@ -118,6 +123,25 @@ public sealed class PcmOutputProvider : IWaveProvider
         get => _gain;
         set => _gain = Math.Clamp(value, 0f, 1f);
     }
+
+    /// <summary>
+    /// Faktor ReplayGain lagu yang sedang dibaca (1 = sampel tidak diubah). Berlaku sejak bacaan berikutnya; saat lagu berikutnya
+    /// menyambung, nilainya diganti dengan gain lagu itu (lihat <see cref="ReplaceNext"/>), di sampel pertamanya. Sampel yang
+    /// melewati skala penuh dipotong (clipping), tapi gain dari ReplayGain sudah dibatasi peak-nya.
+    /// </summary>
+    public float SourceGain
+    {
+        get
+        {
+            lock (_gate) return _sourceGain;
+        }
+        set
+        {
+            lock (_gate) _sourceGain = ClampSourceGain(value);
+        }
+    }
+
+    private static float ClampSourceGain(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 8f) : 1f;
 
     public TimeSpan TotalTime => _source.TotalTime;
 
@@ -192,14 +216,17 @@ public sealed class PcmOutputProvider : IWaveProvider
             else
             {
                 int frameBytes = WaveFormat.BlockAlign;
+                float volume = _gain;
                 while (buffer.Length - total >= frameBytes)
                 {
                     int read = ReadConverted(buffer[total..]);
                     if (read == 0 && _next is not null)
                     {
-                        // Gapless: sisa buffer langsung diisi awal lagu berikutnya
+                        // Gapless: sisa buffer langsung diisi awal lagu berikutnya, dengan gain lagu itu
                         _source = _next;
+                        _sourceGain = _nextGain;
                         _next = null;
+                        _nextGain = 1f;
                         nextStarted = true;
                         continue;
                     }
@@ -208,6 +235,11 @@ public sealed class PcmOutputProvider : IWaveProvider
                         _hasEnded = justEnded = true;
                         break;
                     }
+
+                    // Per bacaan, bukan sekali untuk seluruh buffer: buffer ini bisa berisi akhir lagu sebelumnya
+                    float gain = volume * _sourceGain;
+                    if (gain != 1f && _outBytes >= 2) // PCM 8-bit (unsigned, hanya di shared mode) tidak pernah diubah
+                        ApplyGain(buffer.Slice(total, read), gain);
                     total += read;
                 }
             }
@@ -218,9 +250,6 @@ public sealed class PcmOutputProvider : IWaveProvider
             buffer.Clear();
             return buffer.Length;
         }
-
-        if (_gain < 1f)
-            ApplyGain(buffer[..total]);
 
         // Sebelum EndOfStream: lagu berikutnya yang sangat pendek bisa ikut habis di bacaan yang sama
         if (nextStarted)
@@ -260,13 +289,13 @@ public sealed class PcmOutputProvider : IWaveProvider
         return samplesRead * _outBytes;
     }
 
-    private void ApplyGain(Span<byte> data)
+    private void ApplyGain(Span<byte> data, double gain)
     {
-        double gain = _gain;
         for (int i = 0; i + _outBytes <= data.Length; i += _outBytes)
         {
             var slot = data.Slice(i, _outBytes);
-            WriteSample(slot, (int)Math.Round(ReadSample(slot) * gain));
+            double scaled = Math.Round(ReadSample(slot) * gain);
+            WriteSample(slot, (int)Math.Clamp(scaled, int.MinValue, int.MaxValue)); // gain di atas 1 bisa melewati skala penuh
         }
     }
 

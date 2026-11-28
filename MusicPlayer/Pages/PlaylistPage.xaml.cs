@@ -312,6 +312,11 @@ public sealed partial class PlaylistPage : Page
         export.IsEnabled = tracks.Count > 0;
         menu.Items.Add(export);
 
+        // Lagu-lagunya disalin ke pemutar portabel atau kartu SD, bersama playlist .m3u-nya
+        var send = TrackMenu.CreateItem("Send to Device…", "", () => _ = DeviceSender.SendAsync(_name, tracks));
+        send.IsEnabled = tracks.Count > 0;
+        menu.Items.Add(send);
+
         if (_playlistId is long id)
         {
             menu.Items.Add(new MenuFlyoutSeparator());

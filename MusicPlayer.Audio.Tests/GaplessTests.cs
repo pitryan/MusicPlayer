@@ -61,6 +61,39 @@ public sealed class GaplessTests : IDisposable
     }
 
     [Fact]
+    public void ReplayGain_SwitchesToTheNextSongsGain_AtItsFirstSample()
+    {
+        // Satu bacaan berisi akhir lagu pertama dan awal lagu kedua: masing-masing dengan gain-nya sendiri
+        byte[] first = Ramp(frames: 150, start: 1000);
+        byte[] second = Ramp(frames: 150, start: 2000);
+        var output = new PcmOutputProvider(Stream(first), Cd) { SourceGain = 0.5f };
+        output.ReplaceNext(null, Stream(second), nextGain: 2f);
+
+        byte[] played = ReadFull(output, new byte[300 * Cd.BlockAlign]);
+
+        short[] samples = new short[played.Length / 2];
+        Buffer.BlockCopy(played, 0, samples, 0, played.Length);
+        Assert.Equal(500, samples[0]);             // 1000 × 0.5
+        Assert.Equal(-575, samples[149 * 2 + 1]); // −1149 × 0.5 = −574.5, wadah 16-bit membulatkan ke bawah
+        Assert.Equal(4000, samples[150 * 2]);      // 2000 × 2
+        Assert.Equal(2f, output.SourceGain);
+    }
+
+    [Fact]
+    public void ReplayGain_AboveFullScale_IsClipped()
+    {
+        var data = new byte[Cd.BlockAlign];
+        BitConverter.TryWriteBytes(data.AsSpan(0), (short)30000);
+        BitConverter.TryWriteBytes(data.AsSpan(2), (short)-30000);
+        var output = new PcmOutputProvider(Stream(data), Cd) { SourceGain = 2f };
+
+        byte[] played = ReadFull(output, new byte[Cd.BlockAlign]);
+
+        Assert.Equal(short.MaxValue, BitConverter.ToInt16(played, 0));
+        Assert.Equal(short.MinValue, BitConverter.ToInt16(played, 2));
+    }
+
+    [Fact]
     public void VeryShortNextSong_StartsAndEndsInOneRead_InThatOrder()
     {
         // AudioEngine harus tahu lagu itu sudah mulai sebelum lagu itu dianggap selesai
