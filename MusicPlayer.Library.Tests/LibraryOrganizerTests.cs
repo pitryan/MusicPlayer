@@ -453,11 +453,13 @@ public sealed class LibraryOrganizerApplyTests : IDisposable
         // A mengambil nama lama B, B pindah lebih dulu; keduanya selesai di disk, belum di database
         string a = Add(@"A\X\a.flac"), b = Add(@"A\X\b.flac", "b");
         string c = Path.Combine(_library, "A", "Y", "c.flac");
+        File.WriteAllText(Path.ChangeExtension(a, ".lrc"), "lyrics of A");
         _database.SetFavourite(b, true, Now);
         _database.RecordPlay(a, Now);
         Directory.CreateDirectory(Path.GetDirectoryName(c)!);
         File.Move(b, c);
         File.Move(a, b);
+        File.Move(Path.ChangeExtension(a, ".lrc"), Path.ChangeExtension(b, ".lrc"));
         WriteJournal("run2", (b, c, true), (a, b, true));
 
         Assert.Equal(2, LibraryOrganizer.Recover(_journal, _database, () => Now));
@@ -466,6 +468,59 @@ public sealed class LibraryOrganizerApplyTests : IDisposable
         Assert.Equal([c], _database.GetFavouritePaths());
         Assert.Equal(b, Assert.Single(_database.GetMostPlayed()).Track.FilePath);
         Assert.Equal("b", File.ReadAllText(c));
+        Assert.Equal("lyrics of A", File.ReadAllText(Path.ChangeExtension(b, ".lrc"))); // lirik A tidak pindah ke B
+        Assert.False(File.Exists(Path.ChangeExtension(c, ".lrc")));
+    }
+
+    [Fact]
+    public void JournalThatCantBeDeleted_IsNeverAppliedTwice()
+    {
+        string a = Add(@"A\X\a.flac"), b = Add(@"A\X\b.flac", "b");
+        string c = Path.Combine(_library, "A", "Y", "c.flac");
+        _database.SetFavourite(b, true, Now);
+        FileStream? holder = null;
+        var progress = new Sync<OrganizeProgress>(_ =>
+            holder ??= new FileStream(_journal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)); // tanpa izin hapus
+
+        try
+        {
+            LibraryOrganizer.Apply([new OrganizeMove(a, b, "A"), new OrganizeMove(b, c, "A")], _database.GetFolders(), _database, _journal,
+                progress, CancellationToken.None, () => Now);
+        }
+        finally
+        {
+            holder?.Dispose();
+        }
+        Assert.True(File.Exists(_journal));
+
+        LibraryOrganizer.Recover(_journal, _database, () => Now);
+
+        Assert.False(File.Exists(_journal));
+        Assert.Equal([b, c], _database.GetTracks().Select(t => t.FilePath).Order());
+        Assert.Equal([c], _database.GetFavouritePaths());
+    }
+
+    [Fact]
+    public void UnfinishedRunOnAMissingDrive_CanBeForgotten()
+    {
+        string? missing = Enumerable.Range('D', 23).Select(l => $"{(char)l}:\\").FirstOrDefault(d => !Directory.Exists(d));
+        Assert.NotNull(missing);
+        WriteJournal("run5", (missing + @"music\x.flac", missing + @"music\y.flac", false));
+        LibraryOrganizer.Recover(_journal, _database, () => Now);
+        Assert.Equal(missing + @"music\x.flac", LibraryOrganizer.UnfinishedSong(_journal));
+
+        LibraryOrganizer.DiscardUnfinished(_journal, _database);
+
+        Assert.Null(LibraryOrganizer.UnfinishedSong(_journal));
+        Assert.False(File.Exists(_journal));
+    }
+
+    [Fact]
+    public void BrokenJournal_DoesNotThrow()
+    {
+        File.WriteAllText(_journal, "{\"version\":\"two\",\"run\":5}\n");
+        Assert.Equal(0, LibraryOrganizer.Recover(_journal, _database, () => Now));
+        Assert.False(File.Exists(_journal));
     }
 
     [Fact]

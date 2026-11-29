@@ -105,9 +105,9 @@ public partial class App : Application
         {
             LibraryOrganizer.Recover(OrganizeJournalPath, Database);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception)
         {
-            // Dicoba lagi lain kali (jurnalnya tetap ada)
+            // Apa pun yang gagal di sini tidak boleh menghentikan aplikasi: dicoba lagi lain kali (jurnalnya tetap ada)
         }
         Favourites = new FavouritesService(Database);
         Playlists = new PlaylistsService(Database);

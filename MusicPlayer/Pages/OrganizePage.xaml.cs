@@ -390,6 +390,8 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
             ShowResult("Wait for the library scan to finish, then try again.");
             return;
         }
+        if (!await FinishEarlierRunAsync())
+            return;
         if (!await Dialogs.ConfirmAsync(
                 $"Organize {Formatters.Count(moves.Count, "Song")}?",
                 "Their folders and file names change as shown. Lyric files move with them, and their play history, favourites, and playlists follow. Tags aren't changed, and no file is ever overwritten.",
@@ -429,7 +431,16 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
                 await App.Playback.WithFilesReleasedAsync(moves.Select(m => m.Source).ToList(), async () =>
                 {
                     var folders = _folders;
-                    result = await Task.Run(() => LibraryOrganizer.Apply(moves, folders, App.Database, App.OrganizeJournalPath, progress, cts.Token));
+                    try
+                    {
+                        result = await Task.Run(() => LibraryOrganizer.Apply(moves, folders, App.Database, App.OrganizeJournalPath, progress, cts.Token));
+                    }
+                    catch (OrganizeFailedException failed)
+                    {
+                        // Yang sudah pindah sebelum error: antrean memakai path barunya sebelum lagu yang dilepas dimuat lagi
+                        App.Playback.MoveTracks(failed.Moved.ToDictionary(m => m.Old, m => m.New, StringComparer.OrdinalIgnoreCase));
+                        throw;
+                    }
                     App.Playback.MoveTracks(result.Moved.ToDictionary(m => m.Old, m => m.New, StringComparer.OrdinalIgnoreCase));
                 });
             }
@@ -466,7 +477,9 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         // Setelah error, yang sudah pindah dicatat oleh LibraryOrganizer.Recover: lagu diantrean dan daftar ini dibaca ulang
         if (error is not null)
         {
-            ReloadQueuePaths();
+            App.Favourites.Reload();
+            App.Playlists.NotifyChanged();
+            App.TagEdits.MarkLibraryChanged();
             await LoadAsync();
         }
         else
@@ -491,21 +504,40 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         return text.ToString();
     }
 
-    /// <summary>Lagu di antrean yang file-nya sudah dipindah (menurut riwayat pindah) memakai path barunya.</summary>
-    private static void ReloadQueuePaths()
+    /// <summary>
+    /// Organize Files sebelumnya yang terputus dan belum bisa diselesaikan karena drive-nya tidak tersambung: pengguna
+    /// memilih menyambungkannya dulu atau melupakannya. False kalau Organize Files kali ini tidak boleh berjalan.
+    /// </summary>
+    private async Task<bool> FinishEarlierRunAsync()
     {
+        string? song;
         try
         {
-            var moves = App.Database.GetPathMoves();
-            App.Playback.MoveTracks(moves.Where(m => !File.Exists(m.Key) && File.Exists(m.Value))
-                .ToDictionary(m => m.Key, m => m.Value, StringComparer.OrdinalIgnoreCase));
-            App.Favourites.Reload();
-            App.Playlists.NotifyChanged();
-            App.TagEdits.MarkLibraryChanged();
+            LibraryOrganizer.Recover(App.OrganizeJournalPath, App.Database);
+            song = LibraryOrganizer.UnfinishedSong(App.OrganizeJournalPath);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Database tidak bisa dibaca sekarang: antrean diperbaiki saat aplikasi dibuka lagi
+            ShowResult($"Couldn't finish the last Organize Files run: {ex.Message}");
+            return false;
+        }
+        if (song is null)
+            return true;
+
+        if (!await Dialogs.ConfirmAsync(
+                "Last Organize Didn't Finish",
+                $"The last Organize Files run stopped while moving \"{song}\", and its drive isn't connected. Connect the drive and try again, or forget about it. If that song was already moved, the next scan adds it as a new song, without its play history.",
+                "Forget It"))
+            return false;
+        try
+        {
+            LibraryOrganizer.DiscardUnfinished(App.OrganizeJournalPath, App.Database);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowResult($"Couldn't forget the last Organize Files run: {ex.Message}");
+            return false;
         }
     }
 

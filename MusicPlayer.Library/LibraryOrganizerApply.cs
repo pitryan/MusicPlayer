@@ -128,8 +128,7 @@ public static partial class LibraryOrganizer
                             break;
                         }
                         progress?.Report(new OrganizeProgress(moved.Count + 1, total, Path.GetFileName(move.Target)));
-                        journal.Intend(move.Source, move.Target);
-                        switch (MoveOne(move, lyricsLeft, out string? error))
+                        switch (MoveOne(move, lyricsLeft, () => journal.Intend(move.Source, move.Target), out string? error))
                         {
                             case MoveOutcome.Moved:
                                 journal.Done();
@@ -158,10 +157,13 @@ public static partial class LibraryOrganizer
                 database.MoveFiles(batch, clock(), run, moved.Count);
                 batch.Clear();
             }
-            TryDelete(journalPath);
-            database.ForgetOrganizeRun(run);
+
+            // Catatan di database baru dibuang kalau jurnalnya benar-benar terhapus: jurnal yang tertinggal (misalnya sedang
+            // dibuka program lain) tidak boleh diterapkan lagi saat aplikasi dibuka lagi
+            if (TryDelete(journalPath))
+                database.ForgetOrganizeRun(run);
         }
-        catch
+        catch (Exception ex)
         {
             // Misalnya database terkunci: yang sudah pindah dicatat sekarang, sebelum scan berikutnya sempat melihatnya
             // sebagai lagu baru. Kalau itu juga gagal, jurnalnya tetap ada untuk saat aplikasi dibuka lagi.
@@ -172,7 +174,7 @@ public static partial class LibraryOrganizer
             catch (Exception)
             {
             }
-            throw;
+            throw new OrganizeFailedException(ex.Message, moved.ToList(), ex);
         }
 
         int removed = CleanUp(moved, failed, folders);
@@ -207,6 +209,7 @@ public static partial class LibraryOrganizer
 
         var done = content.Entries.Where(e => e.Done).Select(e => (e.Source, e.Target)).ToList();
         bool unresolved = false;
+        (string Source, string Target)? interrupted = null;
         if (content.Entries.Count > 0 && content.Entries[^1] is { Done: false } last)
         {
             // Terputus di tengah pemindahan terakhir: hanya dicek di disk, dan hanya yang ini
@@ -214,16 +217,21 @@ public static partial class LibraryOrganizer
             bool sourceThere = File.Exists(last.Source), targetThere = File.Exists(last.Target);
             if (sameFile ? string.Equals(ActualName(last.Target), Path.GetFileName(last.Target), StringComparison.Ordinal)
                          : !sourceThere && targetThere)
+            {
                 done.Add((last.Source, last.Target));
+                interrupted = (last.Source, last.Target);
+            }
             else if (!sourceThere && !targetThere && !Directory.Exists(Path.GetPathRoot(last.Source)))
                 unresolved = true; // drive-nya tidak tersambung
         }
 
         int committed = Math.Min(database.GetOrganizeCommitted(content.Run), done.Count);
         var remaining = done.Skip(committed).ToList();
-        foreach (var (source, target) in remaining)
+
+        // .lrc yang tertinggal (terputus antara lagu dan liriknya). Hanya untuk pemindahan terakhir: yang tercatat selesai
+        // sudah membawa liriknya, dan di path lamanya bisa saja sudah ada lirik lagu lain (dua lagu berantai).
+        if (interrupted is var (source, target) && !string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
         {
-            // .lrc yang tertinggal (terputus antara lagu dan liriknya)
             if (File.Exists(target) && FindLyrics(source) is { } lyrics && !File.Exists(LyricsFor(target)))
             {
                 try
@@ -237,12 +245,40 @@ public static partial class LibraryOrganizer
             }
         }
         database.MoveFiles(remaining, (clock ?? (() => DateTime.UtcNow))(), content.Run, done.Count);
-        if (!unresolved)
-        {
-            TryDelete(journalPath);
+        if (!unresolved && TryDelete(journalPath))
             database.ForgetOrganizeRun(content.Run);
-        }
         return remaining.Count;
+    }
+
+    /// <summary>
+    /// Lagu dari Apply yang terputus yang belum bisa dipastikan (drive-nya tidak tersambung) setelah <see cref="Recover"/>,
+    /// atau null kalau tidak ada. Selama ada, Apply menolak berjalan.
+    /// </summary>
+    public static string? UnfinishedSong(string journalPath)
+    {
+        try
+        {
+            if (!File.Exists(journalPath) || Journal.Read(journalPath) is not { } content || content.Entries.Count == 0)
+                return null;
+            var last = content.Entries[^1];
+            return last.Done ? null : last.Source;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Melupakan Apply terputus yang tidak bisa diselesaikan (drive-nya tidak akan tersambung lagi): yang bisa dicatat
+    /// dicatat dulu, lalu jurnalnya dihapus. Lagu yang belum pasti itu, kalau ternyata sudah pindah, terbaca sebagai lagu
+    /// baru di scan berikutnya.
+    /// </summary>
+    public static void DiscardUnfinished(string journalPath, LibraryDatabase database)
+    {
+        Recover(journalPath, database);
+        if (File.Exists(journalPath) && Journal.Read(journalPath) is { } content && TryDelete(journalPath))
+            database.ForgetOrganizeRun(content.Run);
     }
 
     private enum MoveOutcome { Moved, Wait, Failed }
@@ -265,7 +301,8 @@ public static partial class LibraryOrganizer
     /// <summary>File .lrc lagu ini, seperti dicari pemutar: nama yang sama, atau yang sama setelah dirapikan (nama dari Mac).</summary>
     private static string? FindLyrics(string audioPath) => LyricsFinder.FindLrcFile(audioPath);
 
-    private static MoveOutcome MoveOne(OrganizeMove move, List<string> lyricsLeft, out string? error)
+    /// <param name="beforeMove">Dipanggil tepat sebelum file dipindah (setelah semua pemeriksaan): baris jurnalnya.</param>
+    private static MoveOutcome MoveOne(OrganizeMove move, List<string> lyricsLeft, Action beforeMove, out string? error)
     {
         error = null;
         bool sameFile = string.Equals(move.Source, move.Target, StringComparison.OrdinalIgnoreCase);
@@ -293,6 +330,7 @@ public static partial class LibraryOrganizer
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(move.Target)!);
+            beforeMove();
             File.Move(move.Source, move.Target, overwrite: false);
         }
         catch (IOException) when (File.Exists(move.Target) && !sameFile)
@@ -393,14 +431,17 @@ public static partial class LibraryOrganizer
         }
     }
 
-    private static void TryDelete(string path)
+    /// <summary>False kalau file-nya masih ada setelah dicoba dihapus.</summary>
+    private static bool TryDelete(string path)
     {
         try
         {
             File.Delete(path);
+            return !File.Exists(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            return false;
         }
     }
 
@@ -450,6 +491,18 @@ public static partial class LibraryOrganizer
             using (var reader = new StreamReader(stream, Encoding.UTF8))
                 lines = reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
+            try
+            {
+                return Parse(lines);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException or KeyNotFoundException)
+            {
+                return null; // nilai yang tidak sesuai bentuknya: bukan jurnal yang bisa dipakai
+            }
+        }
+
+        private static JournalContent? Parse(string[] lines)
+        {
             string? run = null;
             var entries = new List<JournalEntry>();
             for (int i = 0; i < lines.Length; i++)
@@ -490,4 +543,14 @@ public static partial class LibraryOrganizer
             return run is null ? null : new JournalContent(run, entries);
         }
     }
+}
+
+/// <summary>
+/// Apply berhenti karena error. <see cref="Moved"/> berisi lagu yang sudah pindah sebelum itu (dicatat di database oleh
+/// Recover kalau bisa, atau saat aplikasi dibuka lagi), supaya antrean pemutar bisa memakai path barunya.
+/// </summary>
+public sealed class OrganizeFailedException(string message, IReadOnlyList<(string Old, string New)> moved, Exception inner)
+    : Exception(message, inner)
+{
+    public IReadOnlyList<(string Old, string New)> Moved { get; } = moved;
 }

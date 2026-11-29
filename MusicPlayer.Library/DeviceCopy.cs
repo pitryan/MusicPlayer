@@ -265,7 +265,7 @@ public static class DeviceCopy
 
         // Salinan yang tercatat langsung dari path lagu, dan salinan yang tercatat dari path lama lagu yang dipindah di PC
         // (Salinan dari path lama milik lagu yang sudah pindah bukan salinan file yang sekarang ada di path itu.)
-        var recorded = manifest.Copies.Select(c => (Copy: c, Now: CurrentSource(c.Value, movedOnPc))).ToList();
+        var recorded = manifest.Copies.Select(c => (Copy: c, Now: CurrentSource(c.Value, manifest.Files.GetValueOrDefault(c.Key), movedOnPc))).ToList();
         bool Moved((KeyValuePair<string, DeviceCopyRecord> Copy, string Now) c) =>
             !string.Equals(c.Now, c.Copy.Value.Source, StringComparison.OrdinalIgnoreCase);
         var sources = recorded.Where(c => !Moved(c))
@@ -425,15 +425,22 @@ public static class DeviceCopy
 
     /// <summary>
     /// Path lagu sekarang untuk sumber sebuah salinan: path lama yang tercatat di riwayat pindah diganti path barunya,
-    /// kecuali file yang sekarang ada di path lama itu memang file asal salinan ini (stempelnya sama: file lain yang
-    /// kemudian dipindah ke path itu dan disalin dari sana).
+    /// kecuali file yang sekarang ada di path lama itu memang file asal salinan ini: stempelnya sama (file lain yang kemudian
+    /// dipindah ke path itu dan disalin dari sana), atau tag-nya lagu yang sama dengan salinannya (<paramref name="copy"/>;
+    /// misalnya rip baru lagu itu yang ditaruh lagi di sana).
     /// </summary>
-    internal static string CurrentSource(DeviceCopyRecord record, IReadOnlyDictionary<string, string>? movedOnPc)
+    internal static string CurrentSource(DeviceCopyRecord record, DeviceFile? copy, IReadOnlyDictionary<string, string>? movedOnPc)
     {
         if (movedOnPc is null || !movedOnPc.TryGetValue(record.Source, out string? current))
             return record.Source;
         var there = new FileInfo(record.Source);
-        return there.Exists && SameStamp(record, there) ? record.Source : current;
+        if (!there.Exists)
+            return current;
+        if (SameStamp(record, there))
+            return record.Source;
+        return copy is not null && IsSameSong(TagReader.Read(record.Source, FileStamp.From(there), out _), copy, SameTrackDuration)
+            ? record.Source
+            : current;
     }
 
     internal static bool SameStamp(DeviceCopyRecord record, FileInfo source) =>

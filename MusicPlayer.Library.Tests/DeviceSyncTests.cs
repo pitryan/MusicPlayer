@@ -631,6 +631,26 @@ public sealed class DeviceSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task NewRipOfTheSameSongAtTheOldPath_ReplacesItsCopyInPlace()
+    {
+        var track = Song(Path.Combine(_library, "A", "X", "a.flac"), "a", "A", "X", 1);
+        var first = Analyze(track);
+        await DeviceSync.SendAsync(first, first.Songs, null, null, CancellationToken.None);
+        var (_, moves) = RenameOnPc(track, Path.Combine(_library, "A", "X", "01 a.flac"));
+        File.Delete(Path.Combine(_library, "A", "X", "01 a.flac"));
+
+        // Lagu yang sama ditaruh lagi di path lamanya, di luar aplikasi
+        var again = Song(track.FilePath, "a", "A", "X", 1);
+        File.SetLastWriteTimeUtc(again.FilePath, DateTime.UtcNow.AddHours(1));
+        again = TagReader.Read(again.FilePath, FileStamp.From(new FileInfo(again.FilePath)), out _);
+
+        var song = Assert.Single(Analyze(moves, again).Songs);
+
+        Assert.Equal(DeviceSongStatus.NeedsUpdate, song.Status);
+        Assert.Equal(Path.Combine(_device, "Japan", "A", "X", "a.flac"), song.DevicePath);
+    }
+
+    [Fact]
     public async Task SendingAPlaylist_AfterARename_DoesNotCopyTheSongAgain()
     {
         var track = Song(Path.Combine(_library, "A", "X", "a.flac"), "a", "A", "X", 1);

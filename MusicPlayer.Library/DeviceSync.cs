@@ -363,7 +363,7 @@ public static class DeviceSync
 
         string oldRelative = old[root.Length..], newRelative = target[root.Length..];
         if (!manifest.Copies.TryGetValue(oldRelative, out var record) || !manifest.Files.TryGetValue(oldRelative, out var file)
-            || !IsCopyOf(record, song.Track, movedOnPc) || !DeviceCopy.SameStamp(record, new FileInfo(song.Track.FilePath)))
+            || !IsCopyOf(record, file, song.Track, movedOnPc) || !DeviceCopy.SameStamp(record, new FileInfo(song.Track.FilePath)))
             return false;
 
         var info = new FileInfo(old);
@@ -396,8 +396,8 @@ public static class DeviceSync
     }
 
     /// <summary>Salinan ini tercatat dari lagu ini: dari path-nya sekarang, atau dari path lama yang sudah dipindah ke sana.</summary>
-    private static bool IsCopyOf(DeviceCopyRecord record, Track track, IReadOnlyDictionary<string, string> movedOnPc) =>
-        string.Equals(DeviceCopy.CurrentSource(record, movedOnPc), track.FilePath, StringComparison.OrdinalIgnoreCase);
+    private static bool IsCopyOf(DeviceCopyRecord record, DeviceFile copy, Track track, IReadOnlyDictionary<string, string> movedOnPc) =>
+        string.Equals(DeviceCopy.CurrentSource(record, copy, movedOnPc), track.FilePath, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Folder yang jadi kosong ikut dihapus, sampai root perangkat.</summary>
     private static void RemoveEmptyFolders(string? folder, string root)
@@ -649,7 +649,7 @@ public static class DeviceSync
         return manifest.Copies.TryGetValue(relative, out var record)
                && manifest.Files.TryGetValue(relative, out var file)
                && !string.Equals(record.Source, track.FilePath, StringComparison.OrdinalIgnoreCase)
-               && IsCopyOf(record, track, movedOnPc)
+               && IsCopyOf(record, file, track, movedOnPc)
                && DeviceCopy.IsSameSong(track, file, durationTolerance: 5);
     }
 
