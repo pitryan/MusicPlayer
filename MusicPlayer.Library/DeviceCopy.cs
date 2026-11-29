@@ -527,11 +527,16 @@ public static class DeviceCopy
             .GroupBy(p => p.Track.FilePath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().Track, StringComparer.OrdinalIgnoreCase);
 
+        var rejected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < files.Count; i++)
         {
             var file = files[i];
             string name = Path.GetFileName(file.Source);
             long before = done;
+
+            // Lirik lagu yang salinannya ditolak ikut dilewati
+            if (!file.IsSong && rejected.Contains(Path.ChangeExtension(file.Destination, null)))
+                continue;
             progress?.Report(new DeviceCopyProgress(i + 1, files.Count, done, total, name));
 
             Directory.CreateDirectory(Path.GetDirectoryName(file.Destination)!);
@@ -551,6 +556,7 @@ public static class DeviceCopy
                 if (file.IsSong && accept is not null && !accept(file, temporary))
                 {
                     TryDelete(temporary);
+                    rejected.Add(Path.ChangeExtension(file.Destination, null));
                     continue;
                 }
 

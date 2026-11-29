@@ -448,6 +448,8 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             text.Append($" {Formatters.Count(result.Removed, "old version")} in other folders {(result.Removed == 1 ? "was" : "were")} removed.");
         if (result.Skipped.Count > 0)
             text.Append($" {Formatters.Count(result.Skipped.Count, "song")} skipped: another file is already in its place.");
+        if (result.Rejected.Count > 0)
+            text.Append($" {Formatters.Count(result.Rejected.Count, "song")} couldn't be verified after copying, so {(result.Rejected.Count == 1 ? "it was" : "they were")} left as before. {(result.Rejected.Count == 1 ? "It's" : "They're")} tried again next time.");
         return text.ToString();
     }
 

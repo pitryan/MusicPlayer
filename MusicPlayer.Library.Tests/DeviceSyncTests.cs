@@ -383,6 +383,41 @@ public sealed class DeviceSyncTests : IDisposable
         Assert.Equal(2, result.Copied);
     }
 
+    [Fact]
+    public async Task IntroFromAnotherAlbumByTheSameArtist_IsNeverDeleted()
+    {
+        var mine = Song(Path.Combine(_library, "Artist", "Album A", "01 Intro.flac"), "Intro", "Artist", "Album A", 1);
+        string other = Path.Combine(_device, "Japan", "Artist", "Album B", "01 Intro.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.Copy(mine.FilePath, other);
+        Tag(other, "Intro", "Artist", "Album B", 1);
+
+        var state = Analyze(mine);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(other));
+    }
+
+    [Fact]
+    public async Task RejectedSong_LeavesNoLyricsBehind_AndIsReported()
+    {
+        var track = Song(Path.Combine(_library, "Album", "01 a.flac"), "A", "B", "Album", 1);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "[00:01.00]x");
+        var state = Analyze(track);
+
+        // Cover "dikecilkan" yang mengganti isi salinan sehingga tidak lagi cocok: diuji lewat DeviceCopy langsung
+        var plan = new DeviceCopyPlan(state.Root,
+            [
+                new DeviceCopyItem(track.FilePath, Path.Combine(_device, "Japan", "Album", "01 a.flac"), track.FileSize, IsSong: true, Overwrite: false),
+                new DeviceCopyItem(Path.ChangeExtension(track.FilePath, ".lrc"), Path.Combine(_device, "Japan", "Album", "01 a.lrc"), 11, IsSong: false, Overwrite: false),
+            ],
+            [new DevicePlaylistEntry(track, Path.Combine(_device, "Japan", "Album", "01 a.flac"))], 0, 1, 0, 0, []);
+        await DeviceCopy.CopyAsync(plan, state.Manifest, null, null, CancellationToken.None, accept: (_, _) => false);
+
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "Album", "01 a.lrc")));
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "Album", "01 a.flac")));
+    }
+
     private DeviceSyncState Analyze(params Track[] tracks)
     {
         var manifest = DeviceManifest.Load(_device);

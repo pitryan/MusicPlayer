@@ -38,7 +38,11 @@ public sealed record DeviceSyncState(
 }
 
 /// <summary>Hasil <see cref="DeviceSync.SendAsync"/>.</summary>
-public sealed record DeviceSendResult(int Copied, int Removed, IReadOnlyList<string> Skipped);
+public sealed record DeviceSendResult(int Copied, int Removed, IReadOnlyList<string> Skipped)
+{
+    /// <summary>Lagu yang salinannya tidak cocok dengan file PC-nya: tidak dipasang, dan dicoba lagi lain kali.</summary>
+    public IReadOnlyList<string> Rejected { get; init; } = [];
+}
 
 /// <summary>Satu lagu dari perangkat yang disalin ke library.</summary>
 public sealed record DeviceImportItem(string Source, string Destination, long Size);
@@ -195,6 +199,7 @@ public static class DeviceSync
         }
 
         int filesBefore = lyricsOnly.Count, copied = 0, removed = 0;
+        var rejected = new List<string>();
         long bytesBefore = lyricsOnly.Sum(i => i.Size);
         foreach (var batch in work.Chunk(BatchSize))
         {
@@ -210,7 +215,13 @@ public static class DeviceSync
             {
                 // Setiap salinan diverifikasi sebelum menggantikan apa pun di perangkat
                 await DeviceCopy.CopyAsync(plan, manifest, shrinkCover, batchProgress, cancellation,
-                    accept: (item, temporary) => Verify(item.Source, temporary)).ConfigureAwait(false);
+                    accept: (item, temporary) =>
+                    {
+                        if (Verify(item.Source, temporary))
+                            return true;
+                        rejected.Add(item.Destination);
+                        return false;
+                    }).ConfigureAwait(false);
             }
             catch
             {
@@ -233,7 +244,7 @@ public static class DeviceSync
             bytesBefore += items.Sum(i => i.Size);
         }
 
-        return new DeviceSendResult(copied, removed, skipped);
+        return new DeviceSendResult(copied, removed, skipped) { Rejected = rejected };
     }
 
     /// <summary>
@@ -448,12 +459,18 @@ public static class DeviceSync
     }
 
     /// <summary>
-    /// Pengaman sebelum menghapus versi lama: menurut tag-nya sendiri, file itu memang lagu ini (judul sama, durasi hampir sama,
-    /// dan artis atau album yang tidak kosong sama; lihat DeviceCopy.IsSameSong). File tanpa tag, atau dengan judul lain (misalnya
-    /// tag yang diedit di PC), tidak dihapus: lebih baik tertinggal sebagai lagu "Only on Device" daripada salah hapus.
+    /// Pengaman sebelum menghapus versi lama: menurut tag-nya sendiri, file itu memang lagu ini, yaitu judul sama, durasi hampir
+    /// sama, dan album yang sama (tidak kosong). Judul umum seperti "Intro" dari album lain, file tanpa tag, dan file yang tag-nya
+    /// berbeda (misalnya diedit di PC) tidak dihapus: lebih baik tertinggal sebagai lagu "Only on Device" daripada salah hapus.
     /// </summary>
-    private static bool IsCounterpart(Track track, string oldPath, string root, DeviceManifest manifest) =>
-        manifest.Files.TryGetValue(oldPath[root.Length..], out var old) && DeviceCopy.IsSameSong(track, old, durationTolerance: 5);
+    private static bool IsCounterpart(Track track, string oldPath, string root, DeviceManifest manifest)
+    {
+        if (!manifest.Files.TryGetValue(oldPath[root.Length..], out var old))
+            return false;
+        string album = DeviceCopy.Normalize(track.Album);
+        return DeviceCopy.IsSameSong(track, old, durationTolerance: 5)
+               && album.Length > 0 && DeviceCopy.Normalize(old.Album) == album;
+    }
 
     private static void DeleteOld(string old, string target, string root, DeviceManifest manifest)
     {
