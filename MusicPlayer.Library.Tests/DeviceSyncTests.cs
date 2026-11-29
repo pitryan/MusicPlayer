@@ -1,6 +1,7 @@
 namespace MusicPlayer.Library.Tests;
 
 /// <summary>Sync seluruh library dengan "perangkat" (folder sementara), lewat DeviceSync.</summary>
+[Collection("Organize")] // juga memanggil LibraryOrganizer.Apply (lihat LibraryOrganizerApplyTests)
 public sealed class DeviceSyncTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "MusicPlayer.Library.Tests", Guid.NewGuid().ToString("N"));

@@ -286,6 +286,8 @@ public sealed class LibraryOrganizerPlanTests
 }
 
 /// <summary>Memindah file sungguhan dengan LibraryOrganizer.Apply, dengan database dan folder sementara.</summary>
+// Apply hanya boleh berjalan satu per proses, jadi kelas yang memanggilnya tidak dijalankan paralel
+[Collection("Organize")]
 public sealed class LibraryOrganizerApplyTests : IDisposable
 {
     private static readonly DateTime Now = new(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
