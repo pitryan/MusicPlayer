@@ -24,6 +24,12 @@ public sealed record DeviceCopyPlan(
     IReadOnlyList<string> Conflicts)
 {
     public long BytesToCopy => ToCopy.Sum(i => i.Size);
+
+    /// <summary>
+    /// Salinan di perangkat (path relatif) yang tercatat dari path PC lama sebuah lagu yang sudah dipindah di PC (Organize
+    /// Files). Lagunya dianggap ada di sana; DeviceSync memindahkannya ke tempat barunya.
+    /// </summary>
+    public IReadOnlySet<string> MovedCopies { get; init; } = new HashSet<string>();
 }
 
 /// <summary>Kemajuan penyalinan: file ke berapa, byte yang sudah disalin, dan nama file yang sedang disalin.</summary>
@@ -246,15 +252,25 @@ public static class DeviceCopy
     /// waktu ubah sama, di tempat salinannya) langsung dicatat sebagai salinan di <paramref name="manifest"/>, supaya perubahan di PC
     /// nanti ikut terkirim.
     /// </summary>
+    /// <param name="movedOnPc">
+    /// Riwayat pindah file library (path lama → path sekarang, LibraryDatabase.GetPathMoves). Salinan yang tercatat dari path
+    /// lama yang sudah tidak ada dianggap salinan lagu di path sekarang, dan masuk <see cref="DeviceCopyPlan.MovedCopies"/>.
+    /// </param>
     public static DeviceCopyPlan Plan(IReadOnlyList<Track> tracks, IReadOnlyList<string> libraryFolders, string root,
-        DeviceManifest manifest)
+        DeviceManifest manifest, IReadOnlyDictionary<string, string>? movedOnPc = null)
     {
         root = LibraryPaths.NormalizeFolder(root);
         var device = new DeviceLookup(manifest, libraryFolders, root, libraryOnly: false);
         var libraryOnDevice = new DeviceLookup(manifest, libraryFolders, root, libraryOnly: true);
+
+        // Salinan yang tercatat langsung dari path lagu sekarang didahulukan dari salinan yang tercatat dari path lamanya
         var sources = manifest.Copies
-            .GroupBy(c => c.Value.Source, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            .GroupBy(c => CurrentSource(c.Value.Source, movedOnPc), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderBy(c => string.Equals(c.Value.Source, g.Key, StringComparison.OrdinalIgnoreCase) ? 0 : 1).First(),
+                StringComparer.OrdinalIgnoreCase);
+        var movedCopies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var normalizedLibrary = libraryFolders.Select(LibraryPaths.NormalizeFolder).ToList();
 
         // Folder library bisa berada di perangkat itu sendiri (misalnya H:\Music): file di sana milik library, tidak pernah ditulis
@@ -297,6 +313,17 @@ public static class DeviceCopy
             if (sources.TryGetValue(track.FilePath, out var copied) && manifest.Files.ContainsKey(copied.Key))
             {
                 string copyPath = root + copied.Key;
+
+                // Lagu yang dipindah di PC: salinannya tetap dianggap lagu ini di tempat lamanya. DeviceSync memindahkannya ke
+                // tempat barunya (atau menyalin ulang kalau lagunya juga berubah); di sini tidak ada yang disalin.
+                if (!string.Equals(copied.Value.Source, track.FilePath, StringComparison.OrdinalIgnoreCase) && !InLibrary(copyPath))
+                {
+                    movedCopies.Add(copied.Key);
+                    playlist.Add(new DevicePlaylistEntry(track, copyPath));
+                    onDevice++;
+                    continue;
+                }
+
                 if (SameStamp(copied.Value, source))
                 {
                     playlist.Add(new DevicePlaylistEntry(track, copyPath));
@@ -354,7 +381,7 @@ public static class DeviceCopy
             copies++;
         }
 
-        return new DeviceCopyPlan(root, toCopy, playlist, onDevice, copies, changed, missing, conflicts);
+        return new DeviceCopyPlan(root, toCopy, playlist, onDevice, copies, changed, missing, conflicts) { MovedCopies = movedCopies };
 
         void AddCopy(Track track, FileInfo source, string destination, bool overwrite)
         {
@@ -385,6 +412,13 @@ public static class DeviceCopy
                 toCopy.Add(new DeviceCopyItem(lyrics, lyricsCopy, from.Length, IsSong: false, Overwrite: there.Exists));
         }
     }
+
+    /// <summary>
+    /// Path lagu sekarang untuk sumber sebuah salinan: path lamanya yang sudah tidak ada dan tercatat di riwayat pindah
+    /// diganti path barunya. Path lama yang kini dipakai file lain tetap milik file itu.
+    /// </summary>
+    internal static string CurrentSource(string source, IReadOnlyDictionary<string, string>? movedOnPc) =>
+        movedOnPc is not null && movedOnPc.TryGetValue(source, out string? current) && !File.Exists(source) ? current : source;
 
     internal static bool SameStamp(DeviceCopyRecord record, FileInfo source) =>
         record.SourceSize == source.Length && Math.Abs(record.SourceModifiedUtcTicks - source.LastWriteTimeUtc.Ticks) <= TimeTolerance;

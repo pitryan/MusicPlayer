@@ -95,6 +95,13 @@ public sealed class MusicBrainzClient
                 : [])).ToList();
     }
 
+    /// <summary>Satu artis dengan semua aliasnya (nama dalam bahasa lain, romaji).</summary>
+    public async Task<MbArtist> GetArtistAsync(string artistId, CancellationToken ct)
+    {
+        using var json = await GetJsonAsync($"{Api}artist/{Uri.EscapeDataString(artistId)}?inc=aliases&fmt=json", ct).ConfigureAwait(false);
+        return ReadArtist(json.RootElement);
+    }
+
     /// <summary>Detail satu artis, dengan relasi URL-nya (Wikidata, Wikipedia).</summary>
     public async Task<MbArtistDetails> GetArtistDetailsAsync(string artistId, CancellationToken ct)
     {
@@ -241,18 +248,16 @@ public sealed class MusicBrainzClient
     private static List<MbCredit> ReadCredits(JsonElement e) =>
         Array(e, "artist-credit").Select(c =>
         {
-            var artist = Object(c, "artist");
-            var aliases = artist is { } a
-                ? Array(a, "aliases").Select(x => new MbAlias(Text(x, "name") ?? "", Text(x, "sort-name") ?? "", Text(x, "locale"),
-                    x.TryGetProperty("primary", out var p) && p.ValueKind == JsonValueKind.True)).ToList()
-                : [];
-            var mbArtist = new MbArtist(
-                artist is { } a1 ? Text(a1, "id") ?? "" : "",
-                artist is { } a2 ? Text(a2, "name") ?? "" : "",
-                artist is { } a3 ? Text(a3, "sort-name") ?? "" : "",
-                aliases);
+            var mbArtist = Object(c, "artist") is { } artist ? ReadArtist(artist) : new MbArtist("", "", "", []);
             return new MbCredit(Text(c, "name") ?? mbArtist.Name, Text(c, "joinphrase") ?? "", mbArtist);
         }).ToList();
+
+    private static MbArtist ReadArtist(JsonElement a) => new(
+        Text(a, "id") ?? "",
+        Text(a, "name") ?? "",
+        Text(a, "sort-name") ?? "",
+        Array(a, "aliases").Select(x => new MbAlias(Text(x, "name") ?? "", Text(x, "sort-name") ?? "", Text(x, "locale"),
+            x.TryGetProperty("primary", out var p) && p.ValueKind == JsonValueKind.True)).ToList());
 
     private static string? Text(JsonElement e, string name) =>
         e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;

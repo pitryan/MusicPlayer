@@ -418,6 +418,117 @@ public sealed class DeviceSyncTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_device, "Japan", "Album", "01 a.flac")));
     }
 
+    [Fact]
+    public async Task SongRenamedOnThePc_IsMovedOnTheDevice_WithoutCopyingAgain_AndPlaylistsFollow()
+    {
+        var track = Song(Path.Combine(_library, "ヨルシカ", "盗作", "a.flac"), "花に亡霊", "ヨルシカ", "盗作", 14);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "[00:01.00]a");
+        var first = Analyze(track);
+        await DeviceSync.SendAsync(first, first.Songs, null, null, CancellationToken.None);
+        string oldCopy = Path.Combine(_device, "Japan", "ヨルシカ", "盗作", "a.flac");
+        var created = new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetCreationTimeUtc(oldCopy, created);
+        File.WriteAllText(Path.Combine(_device, "Mix.m3u"), "#EXTM3U\r\nJapan/ヨルシカ/盗作/a.flac\r\n");
+
+        var (renamed, moves) = RenameOnPc(track, Path.Combine(_library, "ヨルシカ (Yorushika)", "盗作", "14 花に亡霊.flac"));
+        var state = Analyze(moves, renamed);
+        var song = Assert.Single(state.Songs);
+        Assert.Equal((DeviceSongStatus.NeedsUpdate, true, oldCopy), (song.Status, song.Moved, song.DevicePath));
+
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        string newCopy = Path.Combine(_device, "Japan", "ヨルシカ (Yorushika)", "盗作", "14 花に亡霊.flac");
+        Assert.Equal((1, 0), (result.Moved, result.Copied));
+        Assert.Equal(created, File.GetCreationTimeUtc(newCopy)); // dipindah, bukan disalin ulang
+        Assert.True(File.Exists(Path.ChangeExtension(newCopy, ".lrc")));
+        Assert.False(Directory.Exists(Path.Combine(_device, "Japan", "ヨルシカ")));
+        Assert.Contains("Japan/ヨルシカ (Yorushika)/盗作/14 花に亡霊.flac", File.ReadAllText(Path.Combine(_device, "Mix.m3u")));
+        Assert.Equal(DeviceSongStatus.Synced, Assert.Single(Analyze(moves, renamed).Songs).Status);
+        Assert.Equal(DeviceSongStatus.Synced, Assert.Single(Analyze(renamed).Songs).Status); // juga tanpa riwayat pindah
+    }
+
+    [Fact]
+    public async Task SongRenamedAndEditedOnThePc_IsCopiedToItsNewPlace_AndTheOldCopyIsRemoved()
+    {
+        var track = Song(Path.Combine(_library, "A", "X", "a.flac"), "Old Title", "A", "X", 1);
+        var first = Analyze(track);
+        await DeviceSync.SendAsync(first, first.Songs, null, null, CancellationToken.None);
+        string oldCopy = Path.Combine(_device, "Japan", "A", "X", "a.flac");
+
+        var (renamed, moves) = RenameOnPc(track, Path.Combine(_library, "A", "X", "01 New Title.flac"));
+        Tag(renamed.FilePath, "New Title", "A", "X", 1); // judulnya diganti, jadi tag salinan lama tidak cocok lagi
+        File.SetLastWriteTimeUtc(renamed.FilePath, DateTime.UtcNow.AddMinutes(1));
+        renamed =TagReader.Read(renamed.FilePath, FileStamp.From(new FileInfo(renamed.FilePath)), out _);
+
+        var state = Analyze(moves, renamed);
+        var song = Assert.Single(state.Songs);
+        Assert.Equal((DeviceSongStatus.NeedsUpdate, false), (song.Status, song.Moved));
+
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.Equal((1, 1), (result.Copied, result.Removed));
+        Assert.False(File.Exists(oldCopy));
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "A", "X", "01 New Title.flac")));
+        Assert.Empty(Analyze(moves, renamed).DeviceOnly);
+    }
+
+    [Fact]
+    public async Task SongRenamedOnThePc_WhoseNewPlaceIsTakenOnTheDevice_IsLeftWhereItIs()
+    {
+        var track = Song(Path.Combine(_library, "A", "X", "a.flac"), "a", "A", "X", 1);
+        var first = Analyze(track);
+        await DeviceSync.SendAsync(first, first.Songs, null, null, CancellationToken.None);
+        string oldCopy = Path.Combine(_device, "Japan", "A", "X", "a.flac");
+        string taken = Path.Combine(_device, "Japan", "A", "X", "01 a.flac");
+        File.WriteAllText(taken, "the user's own file");
+
+        var (renamed, moves) = RenameOnPc(track, Path.Combine(_library, "A", "X", "01 a.flac"));
+        var state = Analyze(moves, renamed);
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.Equal((0, 0), (result.Moved, result.Copied));
+        Assert.Equal([taken], result.Skipped);
+        Assert.True(File.Exists(oldCopy));
+        Assert.Equal("the user's own file", File.ReadAllText(taken));
+        Assert.Equal(DeviceSongStatus.NeedsUpdate, Assert.Single(Analyze(moves, renamed).Songs).Status);
+    }
+
+    [Fact]
+    public async Task NewFileAtTheOldPcPath_KeepsTheOldCopy()
+    {
+        // Path lama dipakai lagi oleh file lain: salinan lama milik file itu, bukan lagu yang dipindah
+        var track = Song(Path.Combine(_library, "A", "X", "a.flac"), "a", "A", "X", 1);
+        var first = Analyze(track);
+        await DeviceSync.SendAsync(first, first.Songs, null, null, CancellationToken.None);
+
+        var (renamed, moves) = RenameOnPc(track, Path.Combine(_library, "A", "X", "01 a.flac"));
+        var replacement = Song(track.FilePath, "a", "A", "X", 1);
+
+        var state = Analyze(moves, renamed, replacement);
+
+        Assert.Equal(DeviceSongStatus.Synced, state.Songs.Single(s => s.Track.FilePath == replacement.FilePath).Status);
+        Assert.Equal(DeviceSongStatus.PcOnly, state.Songs.Single(s => s.Track.FilePath == renamed.FilePath).Status);
+    }
+
+    /// <summary>Lagu dipindah di PC seperti oleh Organize Files: file dan .lrc-nya, dengan riwayat pindahnya.</summary>
+    private static (Track Track, IReadOnlyDictionary<string, string> Moves) RenameOnPc(Track track, string newPath)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(newPath)!);
+        File.Move(track.FilePath, newPath);
+        string lyrics = Path.ChangeExtension(track.FilePath, ".lrc");
+        if (File.Exists(lyrics))
+            File.Move(lyrics, Path.ChangeExtension(newPath, ".lrc"));
+        var moves = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [track.FilePath] = newPath };
+        return (TagReader.Read(newPath, FileStamp.From(new FileInfo(newPath)), out _), moves);
+    }
+
+    private DeviceSyncState Analyze(IReadOnlyDictionary<string, string> moves, params Track[] tracks)
+    {
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        return DeviceSync.Analyze(tracks, [_library], _device, manifest, moves);
+    }
+
     private DeviceSyncState Analyze(params Track[] tracks)
     {
         var manifest = DeviceManifest.Load(_device);
