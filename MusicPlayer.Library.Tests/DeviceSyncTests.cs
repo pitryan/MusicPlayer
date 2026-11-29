@@ -310,8 +310,9 @@ public sealed class DeviceSyncTests : IDisposable
         var plan = new DeviceCopyPlan(state.Root, [new DeviceCopyItem(track.FilePath, copy, track.FileSize, IsSong: true, Overwrite: true)],
             [new DevicePlaylistEntry(track, copy)], 0, 1, 0, 0, []);
 
-        await Assert.ThrowsAsync<IOException>(() => DeviceCopy.CopyAsync(plan, manifest, null, null, CancellationToken.None,
-            accept: (_, _) => false));
+        // Ditolak: salinannya dibuang, lagu itu dilewati, dan tidak dicatat sebagai salinan baru
+        await DeviceCopy.CopyAsync(plan, manifest, null, null, CancellationToken.None, accept: (_, _) => false);
+        Assert.NotEqual(File.GetLastWriteTimeUtc(track.FilePath).Ticks, manifest.Copies[Path.Combine("Japan", "a.flac")].SourceModifiedUtcTicks);
 
         Assert.Equal(before, File.ReadAllBytes(copy));
         Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
@@ -332,6 +333,54 @@ public sealed class DeviceSyncTests : IDisposable
         var song = Assert.Single(state.Songs);
         Assert.Equal(DeviceSongStatus.Synced, song.Status);
         Assert.Empty(manifest.Copies); // file library tidak pernah dicatat sebagai salinan
+    }
+
+    [Fact]
+    public async Task AnotherSongByTheSameArtist_WithTheSameFileName_IsNeverDeleted()
+    {
+        var songA = Song(Path.Combine(_library, "Artist", "Album A", "Disc 1", "01.flac"), "Song A", "Artist", "Album A", 1);
+        string songB = Path.Combine(_device, "Japan", "Artist", "Album B", "Disc 1", "01.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(songB)!);
+        File.Copy(songA.FilePath, songB);
+        Tag(songB, "Song B", "Artist", "Album B", 1);
+
+        var state = Analyze(songA);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(songB));
+    }
+
+    [Fact]
+    public async Task UntaggedSongInAnotherFolder_IsNeverDeleted()
+    {
+        string path = Path.Combine(_library, "Album A", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Wav(10));
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string other = Path.Combine(_device, "Japan", "Album B", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllBytes(other, Wav(10));
+
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(other));
+    }
+
+    [Fact]
+    public async Task UnreadableSong_IsCopiedAsIs_AndDoesNotBlockTheOthers()
+    {
+        string broken = Path.Combine(_library, "01 broken.mp3");
+        File.WriteAllBytes(broken, [1, 2, 3, 4, 5, 6, 7, 8]);
+        var brokenTrack = new Track { FilePath = broken, FolderPath = _library, Title = "broken", FileSize = 8 };
+        var good = Song(Path.Combine(_library, "02 good.flac"), "Good", "B", "C", 2);
+
+        var state = Analyze(brokenTrack, good);
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "02 good.flac")));
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "01 broken.mp3")));
+        Assert.Equal(2, result.Copied);
     }
 
     private DeviceSyncState Analyze(params Track[] tracks)

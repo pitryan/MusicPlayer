@@ -334,7 +334,8 @@ public static class DeviceCopy
 
             // Lagu yang sama ada di folder library yang berada di perangkat itu sendiri: sudah ada di sana, jadi tidak disalin
             // dobel. File itu milik library, jadi tidak pernah dicatat sebagai salinan, ditimpa, atau diberi lirik.
-            if (FindOnDevice(track, libraryOnDevice, relative, claimed) is { } libraryMatch)
+            if (FindOnDevice(track, libraryOnDevice, relative, claimed) is { } libraryMatch
+                && IsSameSong(track, manifest.Files[libraryMatch]))
             {
                 claimed.Add(libraryMatch);
                 playlist.Add(new DevicePlaylistEntry(track, root + libraryMatch));
@@ -446,6 +447,20 @@ public static class DeviceCopy
                ?? matches.FirstOrDefault();
     }
 
+    /// <summary>
+    /// Pemeriksaan ketat bahwa file di perangkat adalah lagu ini: judul sama, durasi hampir sama, dan artis atau album sama (yang
+    /// tidak kosong di kedua sisi). Dipakai sebelum menganggap lagu sudah ada tanpa disalin, dan sebelum menghapus versi lama.
+    /// </summary>
+    internal static bool IsSameSong(Track track, DeviceFile file, double durationTolerance = DurationTolerance)
+    {
+        string title = NormalizeTitle(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
+        string artist = Normalize(track.Artist), album = Normalize(track.Album);
+        string otherArtist = Normalize(file.Artist), otherAlbum = Normalize(file.Album);
+        return title.Length > 0 && NormalizeTitle(file.Title) == title
+               && Math.Abs(file.Seconds - track.Duration.TotalSeconds) <= durationTolerance
+               && ((artist.Length > 0 && artist == otherArtist) || (album.Length > 0 && album == otherAlbum));
+    }
+
     /// <summary>Isi perangkat yang dikelompokkan untuk <see cref="FindOnDevice"/>: menurut nama file, dan menurut judul.</summary>
     /// <remarks>
     /// File di folder library yang berada di perangkat itu sendiri (folder library di kartu SD) tidak ikut: file itu lagu
@@ -500,7 +515,7 @@ public static class DeviceCopy
     /// </param>
     /// <param name="accept">
     /// Kalau diisi, dipanggil untuk setiap lagu dengan path salinan sementaranya, sebelum salinan itu menggantikan apa pun. False:
-    /// salinan dibuang dan penyalinan berhenti dengan IOException, jadi file lama di tempat tujuan tetap utuh.
+    /// salinan dibuang dan lagu itu dilewati (file lama di tempat tujuan tetap utuh); lagu berikutnya tetap disalin.
     /// </param>
     public static async Task CopyAsync(DeviceCopyPlan plan, DeviceManifest manifest, Func<byte[], Task<byte[]?>>? shrinkCover,
         IProgress<DeviceCopyProgress>? progress, CancellationToken cancellation, Func<DeviceCopyItem, string, bool>? accept = null)
@@ -532,8 +547,12 @@ public static class DeviceCopy
                     await CopyFileAsync(file.Source, temporary, i + 1);
                 }
 
+                // Salinan yang ditolak dibuang; lagu itu dilewati (tidak dicatat), dan lagu lain tetap disalin
                 if (file.IsSong && accept is not null && !accept(file, temporary))
-                    throw new IOException($"The copy of \"{name}\" doesn't match the song on this PC, so nothing was replaced.");
+                {
+                    TryDelete(temporary);
+                    continue;
+                }
 
                 var source = new FileInfo(file.Source);
                 File.SetLastWriteTimeUtc(temporary, source.LastWriteTimeUtc);

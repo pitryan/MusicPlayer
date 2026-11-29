@@ -595,8 +595,12 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
     {
         try
         {
-            return File.Exists(path) && M3uPlaylist.ReadTitle(File.ReadAllText(path)) is { } title
-                   && !string.Equals(title, name, StringComparison.Ordinal);
+            if (!File.Exists(path))
+                return false;
+
+            // Tanpa baris #PLAYLIST (dibuat pemutarnya atau aplikasi lain): pemiliknya tidak diketahui, jadi tidak ditimpa
+            string? title = M3uPlaylist.ReadTitle(File.ReadAllText(path));
+            return title is null || !string.Equals(title, name, StringComparison.Ordinal);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

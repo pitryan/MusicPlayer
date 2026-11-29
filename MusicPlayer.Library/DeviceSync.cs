@@ -414,7 +414,12 @@ public static class DeviceSync
     /// </summary>
     private static bool Verify(string sourcePath, string copyPath)
     {
-        var source = TagReader.Read(sourcePath, FileStamp.From(new FileInfo(sourcePath)), out _);
+        var source = TagReader.Read(sourcePath, FileStamp.From(new FileInfo(sourcePath)), out string? sourceError);
+
+        // File yang tidak bisa dibaca TagLib (tag-nya juga tidak diubah) dibandingkan byte per byte
+        if (sourceError is not null)
+            return SameBytes(sourcePath, copyPath);
+
         var copy = TagReader.Read(copyPath, FileStamp.From(new FileInfo(copyPath)), out string? error);
         return error is null
                && Math.Abs(copy.Duration.TotalSeconds - source.Duration.TotalSeconds) <= 0.05
@@ -422,26 +427,33 @@ public static class DeviceSync
                && DeviceCopy.NormalizeTitle(copy.Title) == DeviceCopy.NormalizeTitle(source.Title);
     }
 
-    /// <summary>
-    /// Pengaman sebelum menghapus versi lama: file itu memang versi lain dari lagu ini, menurut tag-nya sendiri. Judulnya sama dan
-    /// artis atau album-nya sama; atau, untuk lagu yang tag-nya diedit di PC, nama file sama, durasi praktis sama, dan judul,
-    /// artis, atau album-nya masih sama. Lagu lain yang kebetulan bernama file sama ("01.flac") tidak pernah dihapus.
-    /// </summary>
-    private static bool IsCounterpart(Track track, string oldPath, string root, DeviceManifest manifest)
+    private static bool SameBytes(string a, string b)
     {
-        if (!manifest.Files.TryGetValue(oldPath[root.Length..], out var old))
+        var first = new FileInfo(a);
+        var second = new FileInfo(b);
+        if (first.Length != second.Length)
             return false;
-
-        double difference = Math.Abs(old.Seconds - track.Duration.TotalSeconds);
-        bool sameTitle = DeviceCopy.NormalizeTitle(old.Title)
-                         == DeviceCopy.NormalizeTitle(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
-        bool sameArtist = DeviceCopy.Normalize(old.Artist) == DeviceCopy.Normalize(track.Artist);
-        bool sameAlbum = DeviceCopy.Normalize(old.Album) == DeviceCopy.Normalize(track.Album);
-        bool sameFile = string.Equals(Path.GetFileName(oldPath), Path.GetFileName(track.FilePath), StringComparison.OrdinalIgnoreCase);
-
-        return (difference <= 5 && sameTitle && (sameArtist || sameAlbum))
-               || (difference <= 0.5 && sameFile && (sameTitle || sameArtist || sameAlbum));
+        using var x = first.OpenRead();
+        using var y = second.OpenRead();
+        var bufferX = new byte[1 << 16];
+        var bufferY = new byte[1 << 16];
+        int read;
+        while ((read = x.Read(bufferX)) > 0)
+        {
+            y.ReadExactly(bufferY, 0, read);
+            if (!bufferX.AsSpan(0, read).SequenceEqual(bufferY.AsSpan(0, read)))
+                return false;
+        }
+        return true;
     }
+
+    /// <summary>
+    /// Pengaman sebelum menghapus versi lama: menurut tag-nya sendiri, file itu memang lagu ini (judul sama, durasi hampir sama,
+    /// dan artis atau album yang tidak kosong sama; lihat DeviceCopy.IsSameSong). File tanpa tag, atau dengan judul lain (misalnya
+    /// tag yang diedit di PC), tidak dihapus: lebih baik tertinggal sebagai lagu "Only on Device" daripada salah hapus.
+    /// </summary>
+    private static bool IsCounterpart(Track track, string oldPath, string root, DeviceManifest manifest) =>
+        manifest.Files.TryGetValue(oldPath[root.Length..], out var old) && DeviceCopy.IsSameSong(track, old, durationTolerance: 5);
 
     private static void DeleteOld(string old, string target, string root, DeviceManifest manifest)
     {
