@@ -1,0 +1,466 @@
+namespace MusicPlayer.Library.Tests;
+
+/// <summary>Sync seluruh library dengan "perangkat" (folder sementara), lewat DeviceSync.</summary>
+public sealed class DeviceSyncTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "MusicPlayer.Library.Tests", Guid.NewGuid().ToString("N"));
+    private readonly string _library;
+    private readonly string _device;
+
+    public DeviceSyncTests()
+    {
+        _library = Path.Combine(_root, "music", "Japan");
+        _device = Path.Combine(_root, "device");
+        Directory.CreateDirectory(_library);
+        Directory.CreateDirectory(_device);
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    [Fact]
+    public async Task OldCopyInAnotherFolder_IsReplacedAtThePcPath_AndThePlaylistFollows()
+    {
+        var track = Song(Path.Combine(_library, "YOASOBI", "THE BOOK 2", "02 三原色.flac"), "三原色", "YOASOBI", "THE BOOK 2", 2);
+        string old = Path.Combine(_device, "Japan", "YOASOBI", "THE BOOK 2 [FLAC]", "002-三原色.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(old)!);
+        File.Copy(track.FilePath, old);
+        Tag(old, "三原色", "YOASOBI", "THE BOOK 2", 2);
+        File.WriteAllText(Path.Combine(_device, "Mix.m3u"), "#EXTM3U\r\nJapan/YOASOBI/THE BOOK 2 [FLAC]/002-三原色.flac\r\n");
+
+        var state = Analyze(track);
+        var song = Assert.Single(state.Songs);
+        Assert.Equal(DeviceSongStatus.NeedsUpdate, song.Status);
+
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        string target = Path.Combine(_device, "Japan", "YOASOBI", "THE BOOK 2", "02 三原色.flac");
+        Assert.Equal(1, result.Copied);
+        Assert.True(File.Exists(target));
+        Assert.False(File.Exists(old));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(old))); // folder lama yang kosong ikut dihapus
+        Assert.Contains("Japan/YOASOBI/THE BOOK 2/02 三原色.flac", File.ReadAllText(Path.Combine(_device, "Mix.m3u")));
+        Assert.Equal(DeviceSongStatus.Synced, Assert.Single(Analyze(track).Songs).Status);
+    }
+
+    [Fact]
+    public async Task NewSong_IsCopied_AndAfterwardsSynced()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+
+        var state = Analyze(track);
+        Assert.Equal(DeviceSongStatus.PcOnly, Assert.Single(state.Songs).Status);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.Equal(DeviceSongStatus.Synced, Assert.Single(Analyze(track).Songs).Status);
+    }
+
+    [Fact]
+    public async Task NewLyricsForASyncedSong_AreSentWithoutCopyingTheSongAgain()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "[00:01.00]x");
+
+        state = Analyze(track);
+        Assert.Equal(DeviceSongStatus.Synced, Assert.Single(state.Songs).Status);
+        Assert.Single(state.NewLyrics);
+        var result = await DeviceSync.SendAsync(state, [], null, null, CancellationToken.None, includeNewLyrics: true);
+
+        Assert.Equal(0, result.Copied);
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "a.lrc")));
+    }
+
+    [Fact]
+    public void SongsOnlyOnTheDevice_AreListed()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string other = Path.Combine(_device, "Japan", "RADWIMPS", "x.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.Copy(track.FilePath, other);
+        Tag(other, "前前前世", "RADWIMPS", "君の名は。", 3);
+
+        var state = Analyze(track);
+
+        Assert.Equal(Path.Combine("Japan", "RADWIMPS", "x.flac"), Assert.Single(state.DeviceOnly).RelativePath);
+    }
+
+    [Fact]
+    public async Task DeviceOnlySongs_AreCopiedIntoTheMatchingLibraryFolder_OrTheChosenOne()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string japan = Path.Combine(_device, "Japan", "RADWIMPS", "01 前前前世.flac");
+        string niki = Path.Combine(_device, "NIKI", "BUZZ", "01 Afraid.flac");
+        foreach (var (path, title) in new[] { (japan, "前前前世"), (niki, "Afraid") })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(track.FilePath, path);
+            Tag(path, title, "X", "Y", 1);
+        }
+        File.WriteAllText(Path.ChangeExtension(japan, ".lrc"), "[00:01.00]x");
+        var state = Analyze(track);
+
+        var withoutChoice = DeviceSync.PlanImport(state.DeviceOnly, _device, [_library], null);
+        Assert.Single(withoutChoice.Items);
+        Assert.Equal(Path.Combine("NIKI", "BUZZ", "01 Afraid.flac"), Assert.Single(withoutChoice.Unmapped).RelativePath);
+
+        string english = Path.Combine(_root, "music", "English");
+        var plan = DeviceSync.PlanImport(state.DeviceOnly, _device, [_library], english);
+        Assert.Equal(2, await DeviceSync.ImportAsync(state, plan, null, CancellationToken.None));
+
+        Assert.True(File.Exists(Path.Combine(_library, "RADWIMPS", "01 前前前世.flac")));
+        Assert.True(File.Exists(Path.Combine(_library, "RADWIMPS", "01 前前前世.lrc")));
+        Assert.True(File.Exists(Path.Combine(english, "NIKI", "BUZZ", "01 Afraid.flac")));
+        Assert.True(File.Exists(japan)); // perangkat tidak diubah
+
+        // Sesudahnya lagu-lagu itu dikenali sebagai pasangan library-nya
+        string imported = Path.Combine(_library, "RADWIMPS", "01 前前前世.flac");
+        var importedTrack = TagReader.Read(imported, FileStamp.From(new FileInfo(imported)), out _);
+        Assert.Equal(DeviceSongStatus.Synced, Analyze(importedTrack).Songs.Single().Status);
+    }
+
+    [Fact]
+    public void ImportNeverOverwritesALibraryFile()
+    {
+        // Nama file sama, lagu lain (durasinya jauh berbeda): bukan pasangan, dan tidak boleh menimpa lagu library
+        string path = Path.Combine(_library, "RADWIMPS", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Wav(10));
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string there = Path.Combine(_device, "Japan", "RADWIMPS", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(there)!);
+        File.WriteAllBytes(there, Wav(60));
+
+        var state = Analyze(track);
+        var plan = DeviceSync.PlanImport(state.DeviceOnly, _device, [_library], null);
+
+        Assert.Empty(plan.Items);
+        Assert.Single(plan.Conflicts);
+    }
+
+    [Fact]
+    public async Task LibraryFolderOnTheDevice_IsNeverOverwrittenOrDeleted()
+    {
+        // Folder library kedua ada di perangkat itu sendiri, dan berisi lagu yang sama dengan lagu di PC
+        var pc = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string onDeviceLibrary = Path.Combine(_device, "Music");
+        string libraryFile = Path.Combine(onDeviceLibrary, "a.flac");
+        Directory.CreateDirectory(onDeviceLibrary);
+        File.Copy(pc.FilePath, libraryFile);
+        byte[] before = File.ReadAllBytes(libraryFile);
+
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        var state = DeviceSync.Analyze([pc], [_library, onDeviceLibrary], _device, manifest);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.Equal(before, File.ReadAllBytes(libraryFile));
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "a.flac"))); // sudah ada di sana, tidak disalin dobel
+    }
+
+    [Fact]
+    public async Task CancelledInTheMiddle_FinishedSongsAreStillCleanedUp_AndPlaylistsFollow()
+    {
+        var first = Song(Path.Combine(_library, "X", "01 a.flac"), "a", "X", "X", 1);
+        var second = Song(Path.Combine(_library, "X", "02 b.flac"), "b", "X", "X", 2);
+        string oldFirst = OldCopy(first, Path.Combine(_device, "Japan", "X [FLAC]", "01. a.flac"));
+        string oldSecond = OldCopy(second, Path.Combine(_device, "Japan", "X [FLAC]", "02. b.flac"));
+        File.WriteAllText(Path.Combine(_device, "Mix.m3u"), "Japan/X [FLAC]/01. a.flac\r\nJapan/X [FLAC]/02. b.flac\r\n");
+
+        var state = Analyze(first, second);
+        using var cancel = new CancellationTokenSource();
+        var progress = new Sync<DeviceCopyProgress>(p => { if (p.FileName.StartsWith("02")) cancel.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DeviceSync.SendAsync(state, state.Songs, null, progress, cancel.Token));
+
+        Assert.False(File.Exists(oldFirst));                                    // selesai: versi lama dihapus
+        Assert.True(File.Exists(oldSecond));                                    // belum: versi lama tetap
+        string playlist = File.ReadAllText(Path.Combine(_device, "Mix.m3u"));
+        Assert.Contains("Japan/X/01 a.flac", playlist);
+        Assert.Contains("Japan/X [FLAC]/02. b.flac", playlist);
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task UpdatedSongWithNewLyrics_IsSentWithItsLyricsOnce()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Tag(track.FilePath, "A", "B", "C (Deluxe)", 1);
+        File.SetLastWriteTimeUtc(track.FilePath, DateTime.UtcNow.AddMinutes(5));
+        track = TagReader.Read(track.FilePath, FileStamp.From(new FileInfo(track.FilePath)), out _);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "[00:01.00]x");
+
+        state = Analyze(track);
+        Assert.Equal(DeviceSongStatus.NeedsUpdate, Assert.Single(state.Songs).Status);
+        Assert.Empty(state.NewLyrics); // lirik ikut bersama lagunya
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None, includeNewLyrics: true);
+
+        Assert.Equal(1, result.Copied);
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "a.lrc")));
+    }
+
+    [Fact]
+    public async Task Mp3WithSeveralArtists_IsVerifiedAfterItsTagIsRewritten()
+    {
+        string path = Path.Combine(_library, "a.mp3");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Tags", "silence.mp3"), path);
+        using (var file = TagLib.File.Create(path))
+        {
+            file.Tag.Title = "Thunderstruck";
+            file.Tag.Performers = ["AC/DC"];
+            file.Tag.Pictures = [new TagLib.Picture(new TagLib.ByteVector(new byte[] { 0xFF, 0xD8, 0xFF, 0xC2, 0x00, 0x11, 0x08, 0x05, 0x78, 0x05, 0x78, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9 })) { Type = TagLib.PictureType.FrontCover }];
+            file.Save();
+        }
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+
+        var state = Analyze(track);
+        var result = await DeviceSync.SendAsync(state, state.Songs, _ => Task.FromResult<byte[]?>([0xFF, 0xD8, 0xFF, 0xD9]), null, CancellationToken.None);
+
+        Assert.Equal(1, result.Copied);
+    }
+
+    [Fact]
+    public async Task SongImportedIntoAChosenFolder_IsSyncedAfterwards()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string niki = Path.Combine(_device, "NIKI", "BUZZ", "01 Afraid.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(niki)!);
+        File.Copy(track.FilePath, niki);
+        Tag(niki, "Afraid", "NIKI", "BUZZ", 1);
+        string english = Path.Combine(_root, "music", "English");
+
+        var state = Analyze(track);
+        var plan = DeviceSync.PlanImport(state.DeviceOnly, _device, [_library], english);
+        await DeviceSync.ImportAsync(state, plan, null, CancellationToken.None);
+
+        string imported = Path.Combine(english, "NIKI", "BUZZ", "01 Afraid.flac");
+        var importedTrack = TagReader.Read(imported, FileStamp.From(new FileInfo(imported)), out _);
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        var after = DeviceSync.Analyze([track, importedTrack], [_library, english], _device, manifest);
+
+        Assert.Equal(DeviceSongStatus.Synced, after.Songs.Single(s => s.Track.FilePath == imported).Status);
+    }
+
+    [Fact]
+    public async Task PlaylistsThatArentUtf8_AreLeftAlone_AndRootRelativeLinesAreUpdated()
+    {
+        var track = Song(Path.Combine(_library, "X", "01 a.flac"), "a", "X", "X", 1);
+        OldCopy(track, Path.Combine(_device, "Japan", "X [FLAC]", "01. a.flac"));
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var shiftJis = System.Text.Encoding.GetEncoding(932);
+        byte[] legacy = shiftJis.GetBytes("#EXTINF:1,夜に駆ける\r\nJapan/X [FLAC]/01. a.flac\r\n");
+        File.WriteAllBytes(Path.Combine(_device, "Old.m3u"), legacy);
+        File.WriteAllText(Path.Combine(_device, "Root.m3u"), "/Japan/X [FLAC]/01. a.flac\r\n");
+
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.Equal(legacy, File.ReadAllBytes(Path.Combine(_device, "Old.m3u")));
+        Assert.Contains("/Japan/X/01 a.flac", File.ReadAllText(Path.Combine(_device, "Root.m3u")));
+    }
+
+    private static string OldCopy(Track track, string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.Copy(track.FilePath, path);
+        return path;
+    }
+
+    private sealed class Sync<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
+    [Fact]
+    public async Task AnotherSongWithTheSameFileName_IsNeverDeleted()
+    {
+        // "Japan\Other\Disc 1\01.flac" di perangkat adalah lagu lain (judul, artis, album berbeda) dengan nama file, durasi,
+        // dan nama folder induk yang sama dengan lagu library "Mine\Disc 1\01.flac"
+        var mine = Song(Path.Combine(_library, "Mine", "Disc 1", "01.flac"), "Mine", "Me", "My Album", 1);
+        string other = Path.Combine(_device, "Japan", "Other", "Disc 1", "01.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.Copy(mine.FilePath, other);
+        Tag(other, "Something Else", "Someone", "Their Album", 1);
+
+        var state = Analyze(mine);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(other));
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "Mine", "Disc 1", "01.flac")));
+    }
+
+    [Fact]
+    public async Task CopyThatFailsVerification_NeverReplacesTheFileOnTheDevice()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+        string copy = Path.Combine(_device, "Japan", "a.flac");
+        byte[] before = File.ReadAllBytes(copy);
+
+        // Lagu di PC berubah, dan salinan barunya rusak (cover yang "dikecilkan" mengganti judulnya)
+        Tag(track.FilePath, "A", "B", "C (Deluxe)", 1);
+        File.SetLastWriteTimeUtc(track.FilePath, DateTime.UtcNow.AddMinutes(5));
+        track = TagReader.Read(track.FilePath, FileStamp.From(new FileInfo(track.FilePath)), out _);
+        state = Analyze(track);
+        var manifest = state.Manifest;
+        var plan = new DeviceCopyPlan(state.Root, [new DeviceCopyItem(track.FilePath, copy, track.FileSize, IsSong: true, Overwrite: true)],
+            [new DevicePlaylistEntry(track, copy)], 0, 1, 0, 0, []);
+
+        // Ditolak: salinannya dibuang, lagu itu dilewati, dan tidak dicatat sebagai salinan baru
+        await DeviceCopy.CopyAsync(plan, manifest, null, null, CancellationToken.None, accept: (_, _) => false);
+        Assert.NotEqual(File.GetLastWriteTimeUtc(track.FilePath).Ticks, manifest.Copies[Path.Combine("Japan", "a.flac")].SourceModifiedUtcTicks);
+
+        Assert.Equal(before, File.ReadAllBytes(copy));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void SongAlreadyInALibraryFolderOnTheDevice_IsNotCopiedAgain()
+    {
+        var pc = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string onDeviceLibrary = Path.Combine(_device, "Vocaloid");
+        Directory.CreateDirectory(onDeviceLibrary);
+        File.Copy(pc.FilePath, Path.Combine(onDeviceLibrary, "a.flac"));
+
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        var state = DeviceSync.Analyze([pc], [_library, onDeviceLibrary], _device, manifest);
+
+        var song = Assert.Single(state.Songs);
+        Assert.Equal(DeviceSongStatus.Synced, song.Status);
+        Assert.Empty(manifest.Copies); // file library tidak pernah dicatat sebagai salinan
+    }
+
+    [Fact]
+    public async Task AnotherSongByTheSameArtist_WithTheSameFileName_IsNeverDeleted()
+    {
+        var songA = Song(Path.Combine(_library, "Artist", "Album A", "Disc 1", "01.flac"), "Song A", "Artist", "Album A", 1);
+        string songB = Path.Combine(_device, "Japan", "Artist", "Album B", "Disc 1", "01.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(songB)!);
+        File.Copy(songA.FilePath, songB);
+        Tag(songB, "Song B", "Artist", "Album B", 1);
+
+        var state = Analyze(songA);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(songB));
+    }
+
+    [Fact]
+    public async Task UntaggedSongInAnotherFolder_IsNeverDeleted()
+    {
+        string path = Path.Combine(_library, "Album A", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Wav(10));
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+        string other = Path.Combine(_device, "Japan", "Album B", "01.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllBytes(other, Wav(10));
+
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(other));
+    }
+
+    [Fact]
+    public async Task UnreadableSong_IsCopiedAsIs_AndDoesNotBlockTheOthers()
+    {
+        string broken = Path.Combine(_library, "01 broken.mp3");
+        File.WriteAllBytes(broken, [1, 2, 3, 4, 5, 6, 7, 8]);
+        var brokenTrack = new Track { FilePath = broken, FolderPath = _library, Title = "broken", FileSize = 8 };
+        var good = Song(Path.Combine(_library, "02 good.flac"), "Good", "B", "C", 2);
+
+        var state = Analyze(brokenTrack, good);
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "02 good.flac")));
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "01 broken.mp3")));
+        Assert.Equal(2, result.Copied);
+    }
+
+    [Fact]
+    public async Task IntroFromAnotherAlbumByTheSameArtist_IsNeverDeleted()
+    {
+        var mine = Song(Path.Combine(_library, "Artist", "Album A", "01 Intro.flac"), "Intro", "Artist", "Album A", 1);
+        string other = Path.Combine(_device, "Japan", "Artist", "Album B", "01 Intro.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.Copy(mine.FilePath, other);
+        Tag(other, "Intro", "Artist", "Album B", 1);
+
+        var state = Analyze(mine);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(other));
+    }
+
+    [Fact]
+    public async Task RejectedSong_LeavesNoLyricsBehind_AndIsReported()
+    {
+        var track = Song(Path.Combine(_library, "Album", "01 a.flac"), "A", "B", "Album", 1);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "[00:01.00]x");
+        var state = Analyze(track);
+
+        // Cover "dikecilkan" yang mengganti isi salinan sehingga tidak lagi cocok: diuji lewat DeviceCopy langsung
+        var plan = new DeviceCopyPlan(state.Root,
+            [
+                new DeviceCopyItem(track.FilePath, Path.Combine(_device, "Japan", "Album", "01 a.flac"), track.FileSize, IsSong: true, Overwrite: false),
+                new DeviceCopyItem(Path.ChangeExtension(track.FilePath, ".lrc"), Path.Combine(_device, "Japan", "Album", "01 a.lrc"), 11, IsSong: false, Overwrite: false),
+            ],
+            [new DevicePlaylistEntry(track, Path.Combine(_device, "Japan", "Album", "01 a.flac"))], 0, 1, 0, 0, []);
+        await DeviceCopy.CopyAsync(plan, state.Manifest, null, null, CancellationToken.None, accept: (_, _) => false);
+
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "Album", "01 a.lrc")));
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "Album", "01 a.flac")));
+    }
+
+    private DeviceSyncState Analyze(params Track[] tracks)
+    {
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        return DeviceSync.Analyze(tracks, [_library], _device, manifest);
+    }
+
+    private static Track Song(string path, string title, string artist, string album, int number)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Tags", "silence.flac"), path);
+        Tag(path, title, artist, album, number);
+        return TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+    }
+
+    /// <summary>WAV mono 8 kHz 8-bit berisi hening sepanjang <paramref name="seconds"/> detik.</summary>
+    private static byte[] Wav(int seconds)
+    {
+        int data = 8000 * seconds;
+        var bytes = new byte[44 + data];
+        "RIFF"u8.CopyTo(bytes.AsSpan(0));
+        BitConverter.TryWriteBytes(bytes.AsSpan(4), 36 + data);
+        "WAVEfmt "u8.CopyTo(bytes.AsSpan(8));
+        BitConverter.TryWriteBytes(bytes.AsSpan(16), 16);
+        BitConverter.TryWriteBytes(bytes.AsSpan(20), (short)1);
+        BitConverter.TryWriteBytes(bytes.AsSpan(22), (short)1);
+        BitConverter.TryWriteBytes(bytes.AsSpan(24), 8000);
+        BitConverter.TryWriteBytes(bytes.AsSpan(28), 8000);
+        BitConverter.TryWriteBytes(bytes.AsSpan(32), (short)1);
+        BitConverter.TryWriteBytes(bytes.AsSpan(34), (short)8);
+        "data"u8.CopyTo(bytes.AsSpan(36));
+        BitConverter.TryWriteBytes(bytes.AsSpan(40), data);
+        bytes.AsSpan(44).Fill(0x80);
+        return bytes;
+    }
+
+    private static void Tag(string path, string title, string artist, string album, int number)
+    {
+        using var file = TagLib.File.Create(path);
+        file.Tag.Title = title;
+        file.Tag.Performers = [artist];
+        file.Tag.Album = album;
+        file.Tag.Track = (uint)number;
+        file.Save();
+    }
+}

@@ -76,6 +76,7 @@ public sealed partial class SettingsPage : Page
     {
         ShowReadingToggle.IsOn = LyricsDisplay.ShowReading;
         ShowTranslationToggle.IsOn = LyricsDisplay.ShowTranslation;
+        SaveLyricsToggle.IsOn = LyricsDisplay.SaveDownloadedLyrics;
     }
 
     /// <summary>
@@ -107,6 +108,9 @@ public sealed partial class SettingsPage : Page
     }
 
     // Toggled juga terpicu saat IsOn diisi dari kode; hanya tulis kalau nilainya berubah agar panel lirik tidak digambar ulang percuma
+    private void SaveLyricsToggle_Toggled(object sender, RoutedEventArgs e) =>
+        LyricsDisplay.SaveDownloadedLyrics = SaveLyricsToggle.IsOn;
+
     private void ShowReadingToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (LyricsDisplay.ShowReading != ShowReadingToggle.IsOn)

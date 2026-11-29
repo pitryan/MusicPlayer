@@ -203,6 +203,18 @@ public static partial class M3uPlaylist
         return new M3uExport(WriteText(lines, title), relative, tracks.Count - relative);
     }
 
+    /// <summary>
+    /// Playlist untuk pemutar portabel, dengan tempat setiap lagu di perangkat yang sudah diketahui (lihat DeviceCopy.Plan):
+    /// path relatif terhadap <paramref name="root"/> dengan garis miring "/", karena file .m3u-nya disimpan di root itu.
+    /// </summary>
+    public static string WriteForDevice(IEnumerable<DevicePlaylistEntry> entries, string? title, string root)
+    {
+        string normalized = LibraryPaths.NormalizeFolder(root);
+        return WriteText(entries.Select(e => (e.Track, LibraryPaths.IsUnder(e.DevicePath, normalized) && e.DevicePath.Length > normalized.Length
+            ? e.DevicePath[normalized.Length..].Replace('\\', '/')
+            : e.DevicePath)), title);
+    }
+
     private static string? RelativePath(string path, string root, Func<string, bool> fileExists)
     {
         if (LibraryPaths.IsUnder(path, root) && path.Length > root.Length)

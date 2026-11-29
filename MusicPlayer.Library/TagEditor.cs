@@ -29,6 +29,13 @@ public static class TagEditor
 {
     private const string AppleMean = "com.apple.iTunes";
 
+    /// <summary>
+    /// Dikunci selama tag disimpan dengan versi ID3 tertentu: TagLib.Id3v2.Tag.DefaultVersion dan ForceDefaultVersion berlaku
+    /// untuk seluruh proses, sedangkan editor (v2.4) dan salinan untuk perangkat (v2.3, lihat DeviceCover) bisa menyimpan
+    /// bersamaan di thread berbeda.
+    /// </summary>
+    internal static readonly object Id3VersionGate = new();
+
     /// <summary>Isi tag sebuah file. Field yang kosong tidak ada di <see cref="TagValues.Fields"/>.</summary>
     public static TagValues Read(string path)
     {
@@ -102,6 +109,7 @@ public static class TagEditor
             using (var file = mp4
                        ? new Mp4File(temporary)
                        : TagLib.File.Create(temporary, "taglib/" + extension, ReadStyle.Average))
+            lock (Id3VersionGate) // versi ID3 adalah pengaturan global TagLib (lihat Apply, dan DeviceCover yang menulis v2.3)
             {
                 Apply(file, changes, pictures, frontCoverOnly);
                 file.Save();

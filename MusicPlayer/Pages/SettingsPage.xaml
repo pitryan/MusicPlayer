@@ -215,6 +215,29 @@
                                 AutomationProperties.Name="Show translation"
                                 Toggled="ShowTranslationToggle_Toggled" />
                         </Grid>
+                        <Border Style="{StaticResource RowSeparatorStyle}" />
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="Save downloaded lyrics as .lrc files" TextWrapping="Wrap" />
+                                <TextBlock
+                                    Text="Lyrics found on LRCLIB are saved next to the song, with the same name. They travel with the song, for example to a portable player. Existing .lrc files are never replaced."
+                                    FontSize="12"
+                                    TextWrapping="Wrap"
+                                    Foreground="{StaticResource SecondaryTextBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                x:Name="SaveLyricsToggle"
+                                Grid.Column="1"
+                                OnContent=""
+                                OffContent=""
+                                MinWidth="0"
+                                AutomationProperties.Name="Save downloaded lyrics as .lrc files"
+                                Toggled="SaveLyricsToggle_Toggled" />
+                        </Grid>
                     </StackPanel>
                 </Border>
                 <TextBlock

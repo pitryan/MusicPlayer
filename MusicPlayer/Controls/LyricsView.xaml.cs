@@ -229,7 +229,11 @@ public sealed partial class LyricsView : UserControl
         MessageTitle.Text = title;
         MessageDetail.Text = detail;
         MessagePanel.Visibility = title.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        RetryButton.Visibility = state == LyricsState.Unavailable ? Visibility.Visible : Visibility.Collapsed;
+        // Tidak bisa dihubungi: coba lagi. Tidak ada lirik atau instrumental: cari lagi tanpa hasil yang tersimpan.
+        RetryButton.Content = state == LyricsState.Unavailable ? "Try Again" : "Search Again";
+        RetryButton.Visibility = state is LyricsState.Unavailable or LyricsState.NotFound or LyricsState.Instrumental
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         AddLyricsButton.Visibility = ShowEditButton
             && state is LyricsState.NotFound or LyricsState.Instrumental or LyricsState.Unavailable
             ? Visibility.Visible

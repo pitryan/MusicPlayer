@@ -66,7 +66,10 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
             try
             {
                 var values = TagEditor.Read(path);
-                return new MatchFile(path, Number(values.Get("discnumber")), Number(values.Get("tracknumber")), values.Get("title"), values.Duration);
+                return new MatchFile(path, Number(values.Get("discnumber")), Number(values.Get("tracknumber")), values.Get("title"), values.Duration)
+                {
+                    Isrc = values.Get("isrc"),
+                };
             }
             catch (Exception)
             {
