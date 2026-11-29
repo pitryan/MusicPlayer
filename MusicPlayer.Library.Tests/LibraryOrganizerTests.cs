@@ -75,6 +75,59 @@ public sealed class LibraryOrganizerPlanTests
     }
 
     [Fact]
+    public void SongFromACompilation_StaysInTheProducerFolderTheUserChose()
+    {
+        var kemu = Song(@"kemu\x.flac", "IA", "IA SUPER BEST -THE CREATORS-", "人生リセットボタン", 3) with { Artist = "kemu feat. IA" };
+        var yunosuke = Song(@"雄之助 (yunosuke)\花となれ\01 花となれ.flac", "音楽的同位体 可不(KAFU)", "KAF+YOU KAFU COMPILATION ALBUM", "花となれ", 5)
+            with { Artist = "牛肉 ・ 雄之助 ・ 可不" };
+        var sameAlbumOtherDisc = Song(@"IA\IA SUPER BEST -THE CREATORS-\y.flac", "IA", "IA SUPER BEST -THE CREATORS-", "Other", 1, 2);
+
+        var plan = Plan(RomajiNames.None, kemu, yunosuke, sameAlbumOtherDisc);
+
+        Assert.Equal(@"kemu\IA SUPER BEST -THE CREATORS-\1-03 人生リセットボタン.flac", Target(plan, kemu)); // disc dari seluruh album
+        Assert.Equal(@"雄之助 (yunosuke)\KAF+YOU KAFU COMPILATION ALBUM\05 花となれ.flac", Target(plan, yunosuke));
+    }
+
+    [Fact]
+    public void CollaborationInTheSecondArtistsFolder_StaysThere()
+    {
+        var kemu = Song(@"kemu\01 セカイ.flac", "DECO*27×堀江晶太(kemu)", "セカイ", "セカイ");
+        var mitchie = Song(@"Mitchie M\x.flac", "Giga & Mitchie M", "ワーワーワールド", "ワーワーワールド", albumArtists: ["Giga", "Mitchie M"]);
+        var known = Song(@"DECO27\x\01 a.flac", "DECO*27", "x", "a"); // DECO*27 dikenal, jadi kredit kolaborasinya bisa dipisah
+
+        var plan = Plan(RomajiNames.None, kemu, mitchie, known);
+
+        Assert.Equal(@"kemu\セカイ\01 セカイ.flac", Target(plan, kemu));
+        Assert.Equal(@"Mitchie M\ワーワーワールド\01 ワーワーワールド.flac", Target(plan, mitchie));
+    }
+
+    [Fact]
+    public void MainArtistsFolder_StillGetsItsRomaji()
+    {
+        var duet = Song(@"米津玄師\JANE DOE\01 JANE DOE.flac", "米津玄師 & 宇多田ヒカル", "JANE DOE", "JANE DOE", albumArtists: ["米津玄師", "宇多田ヒカル"]);
+        var milet = Song(@"milet×Aimer×幾田りら (produced by Vaundy)\おもかげ\01 おもかげ.flac", "milet×Aimer×幾田りら (produced by Vaundy)", "おもかげ", "おもかげ",
+            albumArtists: ["milet", "Aimer", "幾田りら", "Vaundy"]);
+
+        var plan = Plan(Romaji(("米津玄師", "Kenshi Yonezu")), duet, milet);
+
+        Assert.Equal(@"米津玄師 (Kenshi Yonezu)\JANE DOE\01 JANE DOE.flac", Target(plan, duet));
+        Assert.Equal(@"milet\おもかげ\01 おもかげ.flac", Target(plan, milet));
+    }
+
+    [Fact]
+    public void CollaborationFolder_StillMovesToTheMainArtist()
+    {
+        // Album artist-nya sendiri yang menamai folder itu: bukan pilihan produser, jadi tetap mengikuti album artist
+        var lisa = Song(@"LiSA feat. 필릭스\ReawakeR\01 ReawakeR.flac", "LiSA feat. 필릭스", "ReawakeR", "ReawakeR", albumArtists: ["LiSA", "필릭스"]);
+        var deco = Song(@"DECO27 & ピノキオピー\x\01 a.flac", "DECO*27 & PinocchioP", "(Not) A Devil", "a", albumArtists: ["DECO*27", "PinocchioP"]);
+
+        var plan = Plan(RomajiNames.None, lisa, deco);
+
+        Assert.Equal(@"LiSA\ReawakeR\01 ReawakeR.flac", Target(plan, lisa));
+        Assert.Equal(@"DECO＊27\(Not) A Devil\01 a.flac", Target(plan, deco));
+    }
+
+    [Fact]
     public void StaleAlbumArtistsTag_IsIgnored()
     {
         // ALBUMARTISTS dari Picard, lalu album artist diedit: nilai lamanya tidak dipakai

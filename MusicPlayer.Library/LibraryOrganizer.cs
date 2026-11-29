@@ -182,6 +182,7 @@ public static partial class LibraryOrganizer
         var targets = new string?[tracks.Count];
         var problems = new OrganizeProblem?[tracks.Count];
         var folders = new string[tracks.Count];
+        var albumFolders = new string[tracks.Count];
         for (int i = 0; i < tracks.Count; i++)
         {
             var track = tracks[i];
@@ -191,7 +192,8 @@ public static partial class LibraryOrganizer
                 continue;
             }
             var artist = artists[primary.Name];
-            folders[i] = ArtistFolder(artist.Name, artist.Romaji);
+            albumFolders[i] = ArtistFolder(artist.Name, artist.Romaji);
+            folders[i] = ChosenArtistFolder(track, artist.Name) ?? albumFolders[i];
         }
 
         // Album dengan lebih dari satu disc (di seluruh library, bukan hanya di scope): nomor file diberi nomor disc
@@ -200,7 +202,7 @@ public static partial class LibraryOrganizer
         {
             if (problems[i] is not null)
                 continue;
-            string key = AlbumKey(tracks[i], folders[i]);
+            string key = AlbumKey(tracks[i], albumFolders[i]);
             if (!discs.TryGetValue(key, out var set))
                 discs[key] = set = [];
             set.Add(tracks[i].DiscNumber is > 0 and var disc ? disc : 1);
@@ -211,7 +213,7 @@ public static partial class LibraryOrganizer
             if (problems[i] is not null)
                 continue;
             var track = tracks[i];
-            bool multiDisc = discs[AlbumKey(track, folders[i])].Count > 1;
+            bool multiDisc = discs[AlbumKey(track, albumFolders[i])].Count > 1;
             string library = LibraryPaths.NormalizeFolder(track.LibraryFolder);
             string target = Path.Combine(library, folders[i], FolderName(track.Album!), FileName(track, multiDisc));
             targets[i] = KeepFolderCase(track.FilePath, target);
@@ -381,6 +383,30 @@ public static partial class LibraryOrganizer
         }
 
         return Usable(name, romaji.Lookup(name, id)) is { } found ? (found, RomajiSource.MusicBrainz) : (null, RomajiSource.None);
+    }
+
+    /// <summary>
+    /// Folder artis yang dipilih pengguna sendiri, yang tetap dipakai: folder bernama satu artis yang ikut dikreditkan di lagu
+    /// atau albumnya, tapi bukan artis utama album itu. Misalnya lagu kemu di kompilasi "IA SUPER BEST" (album artist IA)
+    /// di folder "kemu", "DECO*27×堀江晶太(kemu)" di "kemu", atau "Giga &amp; Mitchie M" di "Mitchie M". Album dan nama file-nya
+    /// tetap dirapikan, dan tag tidak diubah (di library albumnya tetap satu album). Folder yang namanya kredit lengkap
+    /// ("LiSA feat. 필릭스") atau artis utamanya sendiri mengikuti aturan biasa. Null: folder artis mengikuti album artist.
+    /// </summary>
+    private static string? ChosenArtistFolder(OrganizeTrack track, string primary)
+    {
+        if (CurrentArtistFolder(track) is not { } current)
+            return null;
+        string name = NameWithRomaji().Match(current) is { Success: true } match ? match.Groups["name"].Value : current;
+        string folderArtist = DeviceCopy.Normalize(name);
+        string albumCredit = DeviceCopy.Normalize(string.IsNullOrWhiteSpace(track.AlbumArtist) ? track.Artist : track.AlbumArtist);
+        if (folderArtist.Length == 0 || folderArtist == DeviceCopy.Normalize(primary)
+            || folderArtist == albumCredit || DeviceCopy.Normalize(current) == albumCredit)
+            return null;
+
+        var credits = new[] { albumCredit, DeviceCopy.Normalize(track.Artist) };
+        bool credited = credits.Any(c => c.Contains(folderArtist, StringComparison.Ordinal))
+                        || track.AlbumArtists.Any(a => DeviceCopy.Normalize(a) == folderArtist);
+        return credited ? current : null;
     }
 
     /// <summary>Folder pertama di bawah folder library ("Japan\ヨルシカ\…" → "ヨルシカ"), null kalau lagunya langsung di sana.</summary>
