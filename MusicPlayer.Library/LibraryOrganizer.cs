@@ -368,8 +368,9 @@ public static partial class LibraryOrganizer
         {
             if (primaries[i] is not { } primary || !string.Equals(primary.Name, name, StringComparison.OrdinalIgnoreCase))
                 continue;
+            // Spasi diabaikan: "水野あつ  (Atsu Mizuno)" dan "原口 沙輔 (…)" untuk "水野あつ" dan "原口沙輔"
             if (CurrentArtistFolder(tracks[i]) is { } current && NameWithRomaji().Match(current) is { Success: true } match
-                && string.Equals(match.Groups["name"].Value, folderName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(WithoutSpaces(match.Groups["name"].Value), WithoutSpaces(folderName), StringComparison.OrdinalIgnoreCase)
                 && Usable(name, match.Groups["romaji"].Value) is { } fromFolder)
                 return (fromFolder, RomajiSource.Folder);
         }
@@ -387,14 +388,16 @@ public static partial class LibraryOrganizer
         return parts.Length > 1 ? parts[0] : null;
     }
 
-    // Romaji yang bisa dipakai: tidak kosong, huruf Latin, dan bukan nama itu sendiri
+    // Romaji yang bisa dipakai: tidak kosong, huruf Latin, dan belum tertulis di nama itu sendiri ("TOKOTOKO (西沢さんP)")
     private static string? Usable(string name, string? romaji)
     {
         string text = Whitespace().Replace(romaji ?? "", " ").Trim();
-        if (text.Length == 0 || NeedsRomaji(text) || string.Equals(text, name.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (text.Length == 0 || NeedsRomaji(text) || name.Contains(text, StringComparison.OrdinalIgnoreCase))
             return null;
         return text;
     }
+
+    private static string WithoutSpaces(string text) => Whitespace().Replace(text, "");
 
     /// <summary>Nama folder artis: "ヨルシカ (Yorushika)", atau namanya saja kalau tidak ada romaji.</summary>
     public static string ArtistFolder(string name, string? romaji)

@@ -803,6 +803,9 @@ public sealed partial class MainWindow : Window
             case "health":
                 ContentFrame.Navigate(typeof(LibraryHealthPage));
                 break;
+            case "organize":
+                ContentFrame.Navigate(typeof(OrganizePage));
+                break;
             case "device":
                 ContentFrame.Navigate(typeof(DevicePage));
                 break;

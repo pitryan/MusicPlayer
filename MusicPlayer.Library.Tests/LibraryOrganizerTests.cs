@@ -151,6 +151,18 @@ public sealed class LibraryOrganizerPlanTests
     }
 
     [Fact]
+    public void CurrentFolderRomaji_IgnoresSpaces_AndRomajiAlreadyInTheNameIsNotRepeated()
+    {
+        var spaced = Song(@"原口 沙輔 (Haraguchi Sasuke)\イガク\01 イガク.flac", "原口沙輔", "イガク", "イガク");
+        var latinFirst = Song(@"TOKOTOKO (西沢さんP)\x\01 a.flac", "TOKOTOKO (西沢さんP)", "x", "a");
+
+        var plan = Plan(Romaji(("TOKOTOKO (西沢さんP)", "TOKOTOKO")), spaced, latinFirst);
+
+        Assert.Equal(@"原口沙輔 (Haraguchi Sasuke)\イガク\01 イガク.flac", Target(plan, spaced));
+        Assert.Equal(1, plan.Unchanged); // TOKOTOKO (西沢さんP) tetap
+    }
+
+    [Fact]
     public void NoRomaji_KeepsTheJapaneseNameOnly()
     {
         var song = Song(@"x\結束バンド\01 青春コンプレックス.flac", "結束バンド", "結束バンド", "青春コンプレックス");

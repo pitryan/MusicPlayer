@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Organize Files: nama folder dan file library disusun ulang dari tag (lihat LibraryOrganizer). Pilih cakupannya (seluruh
+    library, satu folder library, atau satu artis), periksa pratinjaunya, sunting romaji nama artis, lalu terapkan. Tag tidak
+    diubah. Perangkat ikut menyesuaikan di sync berikutnya (DeviceSync memindahkan salinannya).
+-->
+<Page
+    x:Class="MusicPlayer.Pages.OrganizePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:MusicPlayer.Controls"
+    xmlns:vm="using:MusicPlayer.ViewModels">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <controls:PageHeader Title="Organize Files" />
+            <TextBlock
+                Margin="24,12,24,0"
+                TextWrapping="Wrap"
+                Foreground="{StaticResource SecondaryTextBrush}"
+                Text="Renames your music folders and files from their tags: library folder, artist, album, then &quot;01 Title&quot;. Collaborations go in the main artist's folder, and artist names that aren't in Latin letters get their romaji in brackets. Tags aren't changed. Your device follows the next time you sync it." />
+            <StackPanel Margin="24,12,24,0" Orientation="Horizontal" Spacing="12">
+                <ComboBox x:Name="FolderCombo" MinWidth="200" Header="Library folder" SelectionChanged="Scope_Changed" />
+                <ComboBox x:Name="ArtistCombo" MinWidth="260" Header="Artist" SelectionChanged="Scope_Changed" />
+                <ProgressRing x:Name="LoadingRing" Width="20" Height="20" Margin="0,24,0,0" IsActive="False" Visibility="Collapsed" />
+                <TextBlock
+                    x:Name="LoadingText"
+                    Margin="0,24,0,0"
+                    VerticalAlignment="Center"
+                    Foreground="{StaticResource SecondaryTextBrush}" />
+            </StackPanel>
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="24,16,24,0" ColumnSpacing="24">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="380" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Romaji nama artis -->
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Artist names" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock
+                        x:Name="RomajiText"
+                        TextWrapping="Wrap"
+                        FontSize="12"
+                        Foreground="{StaticResource SecondaryTextBrush}"
+                        Text="Romaji comes from MusicBrainz. Change it if you'd like another spelling, or clear it to use only the original name." />
+                </StackPanel>
+                <ListView x:Name="RomajiList" Grid.Row="1" SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="4,6" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RomajiRow">
+                            <Grid ColumnSpacing="8" RowSpacing="2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <TextBox
+                                    Grid.Row="1"
+                                    Text="{x:Bind Romaji}"
+                                    PlaceholderText="No romaji"
+                                    Tag="{x:Bind}"
+                                    AutomationProperties.Name="{x:Bind Name}"
+                                    LostFocus="Romaji_LostFocus"
+                                    KeyDown="Romaji_KeyDown" />
+                                <Button
+                                    Grid.Row="1"
+                                    Grid.Column="1"
+                                    Content="Reset"
+                                    Tag="{x:Bind}"
+                                    Visibility="{x:Bind CanReset}"
+                                    ToolTipService.ToolTip="Use the automatic romaji again"
+                                    Click="ResetRomaji_Click" />
+                                <TextBlock
+                                    Grid.Row="2"
+                                    Text="{x:Bind Source}"
+                                    FontSize="12"
+                                    Foreground="{StaticResource SecondaryTextBrush}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+
+            <!-- Pratinjau -->
+            <Grid Grid.Column="1" RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <SelectorBar x:Name="Tabs" SelectionChanged="Tabs_SelectionChanged">
+                    <SelectorBarItem x:Name="ChangesTab" Text="Changes" IsSelected="True" />
+                    <SelectorBarItem x:Name="SkippedTab" Text="Skipped" />
+                </SelectorBar>
+                <TextBlock
+                    x:Name="EmptyText"
+                    Grid.Row="1"
+                    Margin="0,24,0,0"
+                    TextWrapping="Wrap"
+                    HorizontalAlignment="Center"
+                    TextAlignment="Center"
+                    Foreground="{StaticResource SecondaryTextBrush}"
+                    Visibility="Collapsed" />
+                <ListView x:Name="PreviewList" Grid.Row="1" SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="4,6" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:OrganizeRow">
+                            <StackPanel>
+                                <TextBlock
+                                    Text="{x:Bind Old}"
+                                    FontSize="12"
+                                    Foreground="{StaticResource SecondaryTextBrush}"
+                                    TextTrimming="CharacterEllipsis"
+                                    MaxLines="1" />
+                                <TextBlock Text="{x:Bind New}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <TextBlock
+                                    Text="{x:Bind Problem}"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                    Visibility="{x:Bind HasProblem}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Grid>
+
+        <!-- Tombol dan kemajuan -->
+        <Border
+            Grid.Row="2"
+            Margin="24,12,24,24"
+            Padding="16,12"
+            CornerRadius="8"
+            Background="#0DFFFFFF"
+            BorderBrush="#1FFFFFFF"
+            BorderThickness="1">
+            <Grid ColumnSpacing="16" RowSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="SummaryText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Button x:Name="ApplyButton" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" Click="Apply_Click" />
+                    <Button x:Name="CancelButton" Content="Cancel" Visibility="Collapsed" Click="Cancel_Click" />
+                </StackPanel>
+                <StackPanel x:Name="ProgressPanel" Grid.Row="1" Grid.ColumnSpan="2" Spacing="4" Visibility="Collapsed">
+                    <TextBlock x:Name="ProgressText" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar x:Name="ProgressBar" Maximum="1" />
+                </StackPanel>
+                <TextBlock
+                    x:Name="ResultText"
+                    Grid.Row="1"
+                    Grid.ColumnSpan="2"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed" />
+            </Grid>
+        </Border>
+    </Grid>
+</Page>
