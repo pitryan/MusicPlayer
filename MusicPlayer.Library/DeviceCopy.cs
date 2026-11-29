@@ -122,7 +122,7 @@ public static class DeviceCopy
     private const int BufferSize = 1 << 20;
 
     // Penanda file sementara: "01 a.copying.flac". Ekstensi aslinya tetap di belakang supaya TagLib mengenali formatnya.
-    private const string TemporaryMarker = ".copying";
+    internal const string TemporaryMarker = ".copying";
 
     // Durasi lagu yang sama bisa berbeda sedikit antara dua rip atau dua format
     private const double DurationTolerance = 2;
@@ -374,7 +374,7 @@ public static class DeviceCopy
         }
     }
 
-    private static bool SameStamp(DeviceCopyRecord record, FileInfo source) =>
+    internal static bool SameStamp(DeviceCopyRecord record, FileInfo source) =>
         record.SourceSize == source.Length && Math.Abs(record.SourceModifiedUtcTicks - source.LastWriteTimeUtc.Ticks) <= TimeTolerance;
 
     private static bool SameTime(DateTime a, DateTime b) => Math.Abs((a - b).Ticks) <= TimeTolerance;
@@ -461,7 +461,7 @@ public static class DeviceCopy
     internal static string Normalize(string? text) => text is null ? "" : new string(text.Normalize(NormalizationForm.FormKC)
         .ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && !char.IsPunctuation(c)).ToArray());
 
-    private static DeviceFile Describe(Track track, FileInfo info) => new(
+    internal static DeviceFile Describe(Track track, FileInfo info) => new(
         info.Length, info.LastWriteTimeUtc.Ticks,
         track.Title ?? Path.GetFileNameWithoutExtension(info.Name), track.Artist ?? "", track.Album ?? "", track.Duration.TotalSeconds)
     {
@@ -541,7 +541,7 @@ public static class DeviceCopy
         }
     }
 
-    private static void TryDelete(string path)
+    internal static void TryDelete(string path)
     {
         try
         {
