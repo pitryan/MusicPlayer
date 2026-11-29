@@ -406,10 +406,13 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             case Tab.Update:
             {
                 var songs = selected.SelectMany(r => r.Songs).ToList();
-                // Lagu baru, ditambah satu batch lagu yang di-update: versi barunya tersalin sebelum versi lamanya dihapus
+                // Lagu baru; lagu yang pindah folder butuh tempat untuk satu batch (versi barunya tersalin sebelum versi lamanya
+                // dihapus); lagu yang diganti di tempatnya cukup tempat untuk satu salinan sementara
+                var updates = songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate).ToList();
+                bool InPlace(DeviceSongState s) => string.Equals(s.DevicePath, s.Target, StringComparison.OrdinalIgnoreCase);
                 long needed = songs.Where(s => s.Status == DeviceSongStatus.PcOnly).Sum(s => s.Track.FileSize)
-                              + songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate).OrderByDescending(s => s.Track.FileSize)
-                                  .Take(DeviceSync.BatchSize).Sum(s => s.Track.FileSize);
+                              + updates.Where(s => !InPlace(s)).OrderByDescending(s => s.Track.FileSize).Take(DeviceSync.BatchSize).Sum(s => s.Track.FileSize)
+                              + updates.Where(InPlace).Select(s => s.Track.FileSize).DefaultIfEmpty(0).Max();
                 if (FreeSpace(drive) is { } free && needed > free)
                 {
                     ShowResult($"These songs need {Formatters.FileSize(needed)}, but {drive.ShortName} only has {Formatters.FileSize(free)} free.");
@@ -550,9 +553,10 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (playlist, tracks) in lists)
             {
-                // Nama file yang sama untuk dua playlist ("AC/DC" dan "AC_DC"): yang kedua diberi nomor
+                // Nama file yang sama untuk dua playlist ("AC/DC" dan "AC_DC"), di kiriman ini atau yang sudah ada di perangkat
+                // dari playlist lain (dilihat dari baris #PLAYLIST-nya): yang ini diberi nomor
                 string fileName = PlaylistFiles.SafeFileName(playlist.Name);
-                for (int n = 2; !names.Add(fileName); n++)
+                for (int n = 2; !names.Add(fileName) || BelongsToAnother(Path.Combine(drive.Root, fileName + ".m3u"), playlist.Name); n++)
                     fileName = $"{PlaylistFiles.SafeFileName(playlist.Name)} ({n})";
 
                 var entries = tracks
@@ -569,13 +573,35 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
                     .ToList();
                 string text = M3uPlaylist.WriteForDevice(entries, playlist.Name, drive.Root);
                 string path = Path.Combine(drive.Root, fileName + ".m3u");
-                await File.WriteAllTextAsync(path + ".tmp", text, new UTF8Encoding(false), token);
-                File.Move(path + ".tmp", path, overwrite: true);
+                try
+                {
+                    await File.WriteAllTextAsync(path + ".tmp", text, new UTF8Encoding(false), token);
+                    File.Move(path + ".tmp", path, overwrite: true);
+                }
+                catch
+                {
+                    try { File.Delete(path + ".tmp"); } catch (Exception) { } // misalnya playlist yang read-only
+                    throw;
+                }
                 written++;
             }
             return $"{Formatters.Count(written, "playlist")} saved on {drive.ShortName}"
                    + (result.Copied > 0 ? $", with {Formatters.Count(result.Copied, "song")} copied." : ".");
         });
+    }
+
+    /// <summary>File .m3u ini milik playlist dengan nama lain (baris #PLAYLIST berbeda), jadi tidak boleh ditimpa.</summary>
+    private static bool BelongsToAnother(string path, string name)
+    {
+        try
+        {
+            return File.Exists(path) && M3uPlaylist.ReadTitle(File.ReadAllText(path)) is { } title
+                   && !string.Equals(title, name, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static string PlaylistPath(RemovableDrive drive, string name) =>

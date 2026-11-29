@@ -250,7 +250,8 @@ public static class DeviceCopy
         DeviceManifest manifest)
     {
         root = LibraryPaths.NormalizeFolder(root);
-        var device = new DeviceLookup(manifest, libraryFolders, root);
+        var device = new DeviceLookup(manifest, libraryFolders, root, libraryOnly: false);
+        var libraryOnDevice = new DeviceLookup(manifest, libraryFolders, root, libraryOnly: true);
         var sources = manifest.Copies
             .GroupBy(c => c.Value.Source, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -327,6 +328,16 @@ public static class DeviceCopy
 
                 playlist.Add(new DevicePlaylistEntry(track, matchPath));
                 AddLyricsIfMissing(track, matchPath, overwrite: manifest.Copies.ContainsKey(match));
+                onDevice++;
+                continue;
+            }
+
+            // Lagu yang sama ada di folder library yang berada di perangkat itu sendiri: sudah ada di sana, jadi tidak disalin
+            // dobel. File itu milik library, jadi tidak pernah dicatat sebagai salinan, ditimpa, atau diberi lirik.
+            if (FindOnDevice(track, libraryOnDevice, relative, claimed) is { } libraryMatch)
+            {
+                claimed.Add(libraryMatch);
+                playlist.Add(new DevicePlaylistEntry(track, root + libraryMatch));
                 onDevice++;
                 continue;
             }
@@ -440,10 +451,11 @@ public static class DeviceCopy
     /// File di folder library yang berada di perangkat itu sendiri (folder library di kartu SD) tidak ikut: file itu lagu
     /// library tersendiri, bukan salinan yang boleh diganti atau dihapus.
     /// </remarks>
-    private sealed class DeviceLookup(DeviceManifest manifest, IReadOnlyList<string> libraryFolders, string root)
+    private sealed class DeviceLookup(DeviceManifest manifest, IReadOnlyList<string> libraryFolders, string root, bool libraryOnly)
     {
+        // libraryOnly: justru hanya file di folder library di perangkat (lihat Plan)
         private readonly List<KeyValuePair<string, DeviceFile>> _files = manifest.Files
-            .Where(f => !libraryFolders.Any(l => LibraryPaths.IsUnder(root + f.Key, LibraryPaths.NormalizeFolder(l))))
+            .Where(f => libraryFolders.Any(l => LibraryPaths.IsUnder(root + f.Key, LibraryPaths.NormalizeFolder(l))) == libraryOnly)
             .ToList();
 
         public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByFileName => field ??= _files
@@ -486,8 +498,12 @@ public static class DeviceCopy
     /// Kalau diisi, cover di salinan lagu yang terlalu besar untuk pemutar portabel (lihat <see cref="DeviceCover.NeedsShrink"/>)
     /// diganti dengan hasilnya. File asli di library tidak diubah. Null dari fungsi ini: cover dibiarkan.
     /// </param>
+    /// <param name="accept">
+    /// Kalau diisi, dipanggil untuk setiap lagu dengan path salinan sementaranya, sebelum salinan itu menggantikan apa pun. False:
+    /// salinan dibuang dan penyalinan berhenti dengan IOException, jadi file lama di tempat tujuan tetap utuh.
+    /// </param>
     public static async Task CopyAsync(DeviceCopyPlan plan, DeviceManifest manifest, Func<byte[], Task<byte[]?>>? shrinkCover,
-        IProgress<DeviceCopyProgress>? progress, CancellationToken cancellation)
+        IProgress<DeviceCopyProgress>? progress, CancellationToken cancellation, Func<DeviceCopyItem, string, bool>? accept = null)
     {
         var files = plan.ToCopy;
         long total = plan.BytesToCopy, done = 0;
@@ -515,6 +531,9 @@ public static class DeviceCopy
                     done = before;
                     await CopyFileAsync(file.Source, temporary, i + 1);
                 }
+
+                if (file.IsSong && accept is not null && !accept(file, temporary))
+                    throw new IOException($"The copy of \"{name}\" doesn't match the song on this PC, so nothing was replaced.");
 
                 var source = new FileInfo(file.Source);
                 File.SetLastWriteTimeUtc(temporary, source.LastWriteTimeUtc);

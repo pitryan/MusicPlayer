@@ -155,7 +155,7 @@ public sealed class DeviceSyncTests : IDisposable
         await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
 
         Assert.Equal(before, File.ReadAllBytes(libraryFile));
-        Assert.True(File.Exists(Path.Combine(_device, "Japan", "a.flac"))); // dikirim sebagai salinan biasa
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "a.flac"))); // sudah ada di sana, tidak disalin dobel
     }
 
     [Fact]
@@ -272,6 +272,66 @@ public sealed class DeviceSyncTests : IDisposable
     private sealed class Sync<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
+    }
+
+    [Fact]
+    public async Task AnotherSongWithTheSameFileName_IsNeverDeleted()
+    {
+        // "Japan\Other\Disc 1\01.flac" di perangkat adalah lagu lain (judul, artis, album berbeda) dengan nama file, durasi,
+        // dan nama folder induk yang sama dengan lagu library "Mine\Disc 1\01.flac"
+        var mine = Song(Path.Combine(_library, "Mine", "Disc 1", "01.flac"), "Mine", "Me", "My Album", 1);
+        string other = Path.Combine(_device, "Japan", "Other", "Disc 1", "01.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.Copy(mine.FilePath, other);
+        Tag(other, "Something Else", "Someone", "Their Album", 1);
+
+        var state = Analyze(mine);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.True(File.Exists(other));
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "Mine", "Disc 1", "01.flac")));
+    }
+
+    [Fact]
+    public async Task CopyThatFailsVerification_NeverReplacesTheFileOnTheDevice()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+        string copy = Path.Combine(_device, "Japan", "a.flac");
+        byte[] before = File.ReadAllBytes(copy);
+
+        // Lagu di PC berubah, dan salinan barunya rusak (cover yang "dikecilkan" mengganti judulnya)
+        Tag(track.FilePath, "A", "B", "C (Deluxe)", 1);
+        File.SetLastWriteTimeUtc(track.FilePath, DateTime.UtcNow.AddMinutes(5));
+        track = TagReader.Read(track.FilePath, FileStamp.From(new FileInfo(track.FilePath)), out _);
+        state = Analyze(track);
+        var manifest = state.Manifest;
+        var plan = new DeviceCopyPlan(state.Root, [new DeviceCopyItem(track.FilePath, copy, track.FileSize, IsSong: true, Overwrite: true)],
+            [new DevicePlaylistEntry(track, copy)], 0, 1, 0, 0, []);
+
+        await Assert.ThrowsAsync<IOException>(() => DeviceCopy.CopyAsync(plan, manifest, null, null, CancellationToken.None,
+            accept: (_, _) => false));
+
+        Assert.Equal(before, File.ReadAllBytes(copy));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void SongAlreadyInALibraryFolderOnTheDevice_IsNotCopiedAgain()
+    {
+        var pc = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string onDeviceLibrary = Path.Combine(_device, "Vocaloid");
+        Directory.CreateDirectory(onDeviceLibrary);
+        File.Copy(pc.FilePath, Path.Combine(onDeviceLibrary, "a.flac"));
+
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        var state = DeviceSync.Analyze([pc], [_library, onDeviceLibrary], _device, manifest);
+
+        var song = Assert.Single(state.Songs);
+        Assert.Equal(DeviceSongStatus.Synced, song.Status);
+        Assert.Empty(manifest.Copies); // file library tidak pernah dicatat sebagai salinan
     }
 
     private DeviceSyncState Analyze(params Track[] tracks)

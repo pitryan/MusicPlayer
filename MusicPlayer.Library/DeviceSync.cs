@@ -97,13 +97,14 @@ public static class DeviceSync
             }
 
             onDevice.Add(entry.DevicePath);
-            bool libraryOnDevice = LibraryPaths.IsUnder(track.FilePath, root);
+            bool libraryOnDevice = LibraryPaths.IsUnder(track.FilePath, root)
+                || libraryFolders.Any(f => LibraryPaths.IsUnder(entry.DevicePath, LibraryPaths.NormalizeFolder(f)));
             bool synced = libraryOnDevice
                 || (manifest.Copies.TryGetValue(entry.DevicePath[root.Length..], out var record)
                     && string.Equals(record.Source, track.FilePath, StringComparison.OrdinalIgnoreCase)
                     && DeviceCopy.SameStamp(record, new FileInfo(track.FilePath)));
             songs.Add(new DeviceSongState(track, synced ? DeviceSongStatus.Synced : DeviceSongStatus.NeedsUpdate,
-                entry.DevicePath, libraryOnDevice ? track.FilePath : target));
+                entry.DevicePath, libraryOnDevice ? entry.DevicePath : target));
         }
 
         // Tidak ada di daftar putar rencana: tempat salinannya sudah berisi file lain
@@ -204,9 +205,17 @@ public static class DeviceSync
             long bytesOffset = bytesBefore;
             var batchProgress = progress is null ? null : new Relay<DeviceCopyProgress>(p => progress.Report(
                 new DeviceCopyProgress(p.FileNumber + filesOffset, totalFiles, p.BytesDone + bytesOffset, totalBytes, p.FileName)));
+            bool failed = false;
             try
             {
-                await DeviceCopy.CopyAsync(plan, manifest, shrinkCover, batchProgress, cancellation).ConfigureAwait(false);
+                // Setiap salinan diverifikasi sebelum menggantikan apa pun di perangkat
+                await DeviceCopy.CopyAsync(plan, manifest, shrinkCover, batchProgress, cancellation,
+                    accept: (item, temporary) => Verify(item.Source, temporary)).ConfigureAwait(false);
+            }
+            catch
+            {
+                failed = true;
+                throw;
             }
             finally
             {
@@ -216,7 +225,8 @@ public static class DeviceSync
                 copied += done;
                 removed += gone;
                 TrySave(manifest, root);
-                if (error is not null && !cancellation.IsCancellationRequested)
+                // Error dari penyalinan sendiri (misalnya perangkat penuh) yang dilaporkan, bukan error susulan dari sini
+                if (error is not null && !failed && !cancellation.IsCancellationRequested)
                     throw error;
             }
             filesBefore += items.Count;
@@ -247,10 +257,16 @@ public static class DeviceSync
                     || !File.Exists(song.Target))
                     continue; // belum tersalin
 
-                if (!Verify(song.Track, song.Target))
+                if (!Verify(song.Track.FilePath, song.Target))
                 {
-                    // Salinan yang tidak cocok tidak dianggap salinan: dikirim lagi lain kali, dan versi lamanya tetap ada
+                    // Salinan yang tidak cocok tidak dianggap salinan: dikirim lagi lain kali, dan versi lamanya tetap ada. Salinan
+                    // di tempat baru dibuang, supaya tidak dipakai sebagai lagu itu.
                     manifest.Copies.Remove(relative);
+                    if (song.DevicePath is not { } existing || !string.Equals(existing, song.Target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Delete(song.Target);
+                        manifest.Files.Remove(relative);
+                    }
                     error ??= new IOException($"The copy of \"{Path.GetFileName(song.Target)}\" doesn't match the song on this PC. It'll be copied again next time.");
                     continue;
                 }
@@ -396,9 +412,9 @@ public static class DeviceSync
     /// PC itu sendiri (bukan database), dan judul dirapikan dulu: tag MP3 yang ditulis ulang sebagai ID3v2.3 (cover yang
     /// dikecilkan) bisa sedikit berbeda penulisannya, misalnya nilai ganda "AC/DC".
     /// </summary>
-    private static bool Verify(Track track, string copyPath)
+    private static bool Verify(string sourcePath, string copyPath)
     {
-        var source = TagReader.Read(track.FilePath, FileStamp.From(new FileInfo(track.FilePath)), out _);
+        var source = TagReader.Read(sourcePath, FileStamp.From(new FileInfo(sourcePath)), out _);
         var copy = TagReader.Read(copyPath, FileStamp.From(new FileInfo(copyPath)), out string? error);
         return error is null
                && Math.Abs(copy.Duration.TotalSeconds - source.Duration.TotalSeconds) <= 0.05
@@ -407,17 +423,24 @@ public static class DeviceSync
     }
 
     /// <summary>
-    /// Pengaman sebelum menghapus versi lama: file itu memang versi lain dari lagu ini (durasinya hampir sama, dan judul atau nama
-    /// file-nya sama), bukan lagu lain yang kebetulan dipasangkan.
+    /// Pengaman sebelum menghapus versi lama: file itu memang versi lain dari lagu ini, menurut tag-nya sendiri. Judulnya sama dan
+    /// artis atau album-nya sama; atau, untuk lagu yang tag-nya diedit di PC, nama file sama, durasi praktis sama, dan judul,
+    /// artis, atau album-nya masih sama. Lagu lain yang kebetulan bernama file sama ("01.flac") tidak pernah dihapus.
     /// </summary>
     private static bool IsCounterpart(Track track, string oldPath, string root, DeviceManifest manifest)
     {
         if (!manifest.Files.TryGetValue(oldPath[root.Length..], out var old))
             return false;
-        bool sameLength = Math.Abs(old.Seconds - track.Duration.TotalSeconds) <= 5;
-        bool sameName = string.Equals(Path.GetFileName(oldPath), Path.GetFileName(track.FilePath), StringComparison.OrdinalIgnoreCase)
-                        || DeviceCopy.NormalizeTitle(old.Title) == DeviceCopy.NormalizeTitle(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
-        return sameLength && sameName;
+
+        double difference = Math.Abs(old.Seconds - track.Duration.TotalSeconds);
+        bool sameTitle = DeviceCopy.NormalizeTitle(old.Title)
+                         == DeviceCopy.NormalizeTitle(track.Title ?? Path.GetFileNameWithoutExtension(track.FilePath));
+        bool sameArtist = DeviceCopy.Normalize(old.Artist) == DeviceCopy.Normalize(track.Artist);
+        bool sameAlbum = DeviceCopy.Normalize(old.Album) == DeviceCopy.Normalize(track.Album);
+        bool sameFile = string.Equals(Path.GetFileName(oldPath), Path.GetFileName(track.FilePath), StringComparison.OrdinalIgnoreCase);
+
+        return (difference <= 5 && sameTitle && (sameArtist || sameAlbum))
+               || (difference <= 0.5 && sameFile && (sameTitle || sameArtist || sameAlbum));
     }
 
     private static void DeleteOld(string old, string target, string root, DeviceManifest manifest)
@@ -498,8 +521,16 @@ public static class DeviceSync
                     continue;
 
                 string temporary = list + ".tmp";
-                File.WriteAllText(temporary, string.Join("\r\n", lines), new UTF8Encoding(bom));
-                File.Move(temporary, list, overwrite: true);
+                try
+                {
+                    File.WriteAllText(temporary, string.Join("\r\n", lines), new UTF8Encoding(bom));
+                    File.Move(temporary, list, overwrite: true);
+                }
+                catch
+                {
+                    DeviceCopy.TryDelete(temporary); // misalnya playlist yang read-only
+                    throw;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
