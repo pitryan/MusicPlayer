@@ -250,7 +250,7 @@ public static class DeviceCopy
         DeviceManifest manifest)
     {
         root = LibraryPaths.NormalizeFolder(root);
-        var device = new DeviceLookup(manifest);
+        var device = new DeviceLookup(manifest, libraryFolders, root);
         var sources = manifest.Copies
             .GroupBy(c => c.Value.Source, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -436,13 +436,21 @@ public static class DeviceCopy
     }
 
     /// <summary>Isi perangkat yang dikelompokkan untuk <see cref="FindOnDevice"/>: menurut nama file, dan menurut judul.</summary>
-    private sealed class DeviceLookup(DeviceManifest manifest)
+    /// <remarks>
+    /// File di folder library yang berada di perangkat itu sendiri (folder library di kartu SD) tidak ikut: file itu lagu
+    /// library tersendiri, bukan salinan yang boleh diganti atau dihapus.
+    /// </remarks>
+    private sealed class DeviceLookup(DeviceManifest manifest, IReadOnlyList<string> libraryFolders, string root)
     {
-        public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByFileName { get; } = manifest.Files
+        private readonly List<KeyValuePair<string, DeviceFile>> _files = manifest.Files
+            .Where(f => !libraryFolders.Any(l => LibraryPaths.IsUnder(root + f.Key, LibraryPaths.NormalizeFolder(l))))
+            .ToList();
+
+        public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByFileName => field ??= _files
             .GroupBy(f => Path.GetFileName(f.Key), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByTitle { get; } = manifest.Files
+        public Dictionary<string, List<KeyValuePair<string, DeviceFile>>> ByTitle => field ??= _files
             .GroupBy(f => NormalizeTitle(f.Value.Title), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
     }

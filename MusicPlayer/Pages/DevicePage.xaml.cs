@@ -151,6 +151,8 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             var (state, folders) = await Task.Run(() =>
             {
                 var folders = App.Database.GetFolders();
+                if (DeviceCopy.IsInsideLibrary(drive.Root, folders))
+                    return ((DeviceSyncState?)null, folders);
                 var tracks = App.Database.GetTracks();
                 var manifest = DeviceManifest.Load(drive.Root);
                 DeviceCopy.RefreshIndex(drive.Root, manifest, null, cts.Token);
@@ -158,8 +160,13 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             }, cts.Token);
             if (cts.IsCancellationRequested)
                 return;
-            _state = state;
             _folders = folders;
+            if (state is null)
+            {
+                SummaryText.Text = $"{drive.DisplayName} is part of your library, so it can't be synced. Sync a portable player or SD card that isn't a library folder.";
+                return;
+            }
+            _state = state;
         }
         catch (OperationCanceledException)
         {
@@ -375,6 +382,19 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
 
     private async void Action_Click(object sender, RoutedEventArgs e)
     {
+        // async void: error apa pun ditampilkan di halaman, tidak boleh membuat aplikasi berhenti
+        try
+        {
+            await ActAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowResult($"Something went wrong: {ex.Message}");
+        }
+    }
+
+    private async Task ActAsync()
+    {
         if (_state is not { } state || _drive is not { } drive)
             return;
         var selected = SelectedRows;
@@ -386,7 +406,10 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             case Tab.Update:
             {
                 var songs = selected.SelectMany(r => r.Songs).ToList();
-                long needed = songs.Where(s => s.Status == DeviceSongStatus.PcOnly).Sum(s => s.Track.FileSize);
+                // Lagu baru, ditambah satu batch lagu yang di-update: versi barunya tersalin sebelum versi lamanya dihapus
+                long needed = songs.Where(s => s.Status == DeviceSongStatus.PcOnly).Sum(s => s.Track.FileSize)
+                              + songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate).OrderByDescending(s => s.Track.FileSize)
+                                  .Take(DeviceSync.BatchSize).Sum(s => s.Track.FileSize);
                 if (FreeSpace(drive) is { } free && needed > free)
                 {
                     ShowResult($"These songs need {Formatters.FileSize(needed)}, but {drive.ShortName} only has {Formatters.FileSize(free)} free.");
@@ -458,9 +481,24 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
                 if (await picker.PickSingleFolderAsync() is not { } folder)
                     return;
                 other = folder.Path;
+                if (string.IsNullOrWhiteSpace(other))
+                {
+                    ShowResult("That folder can't be used. Choose a folder on this PC.");
+                    return;
+                }
                 if (DeviceCopy.IsInsideLibrary(drive.Root, [other]) || LibraryPaths.IsUnder(other, LibraryPaths.NormalizeFolder(drive.Root)))
                 {
                     ShowResult($"Choose a folder on this PC, not on {drive.ShortName}.");
+                    return;
+                }
+
+                // Folder yang berisi folder library lain akan menggabungkannya menjadi satu folder library, sehingga struktur
+                // folder di perangkat ikut berubah
+                string chosen = LibraryPaths.NormalizeFolder(other);
+                if (_folders.Any(f => !string.Equals(LibraryPaths.NormalizeFolder(f), chosen, StringComparison.OrdinalIgnoreCase)
+                                      && LibraryPaths.IsUnder(LibraryPaths.NormalizeFolder(f), chosen)))
+                {
+                    ShowResult("That folder contains other library folders. Choose a folder inside your library, or a new folder of its own next to your other music folders.");
                     return;
                 }
                 plan = DeviceSync.PlanImport(files, drive.Root, _folders, other);
@@ -509,21 +547,30 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             var skipped = new HashSet<string>(result.Skipped, StringComparer.OrdinalIgnoreCase);
 
             int written = 0;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (playlist, tracks) in lists)
             {
+                // Nama file yang sama untuk dua playlist ("AC/DC" dan "AC_DC"): yang kedua diberi nomor
+                string fileName = PlaylistFiles.SafeFileName(playlist.Name);
+                for (int n = 2; !names.Add(fileName); n++)
+                    fileName = $"{PlaylistFiles.SafeFileName(playlist.Name)} ({n})";
+
                 var entries = tracks
                     .Select(t => byPath.GetValueOrDefault(t.FilePath) is { } song
                         ? song.Status switch
                         {
                             DeviceSongStatus.Synced => new DevicePlaylistEntry(t, song.DevicePath!),
                             DeviceSongStatus.PcOnly or DeviceSongStatus.NeedsUpdate when !skipped.Contains(song.Target) => new DevicePlaylistEntry(t, song.Target),
+                            DeviceSongStatus.NeedsUpdate when song.DevicePath is { } stillThere => new DevicePlaylistEntry(t, stillThere),
                             _ => null,
                         }
                         : null)
                     .OfType<DevicePlaylistEntry>()
                     .ToList();
                 string text = M3uPlaylist.WriteForDevice(entries, playlist.Name, drive.Root);
-                await File.WriteAllTextAsync(PlaylistPath(drive, playlist.Name), text, new UTF8Encoding(false), token);
+                string path = Path.Combine(drive.Root, fileName + ".m3u");
+                await File.WriteAllTextAsync(path + ".tmp", text, new UTF8Encoding(false), token);
+                File.Move(path + ".tmp", path, overwrite: true);
                 written++;
             }
             return $"{Formatters.Count(written, "playlist")} saved on {drive.ShortName}"

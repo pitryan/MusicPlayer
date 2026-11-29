@@ -138,6 +138,142 @@ public sealed class DeviceSyncTests : IDisposable
         Assert.Single(plan.Conflicts);
     }
 
+    [Fact]
+    public async Task LibraryFolderOnTheDevice_IsNeverOverwrittenOrDeleted()
+    {
+        // Folder library kedua ada di perangkat itu sendiri, dan berisi lagu yang sama dengan lagu di PC
+        var pc = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string onDeviceLibrary = Path.Combine(_device, "Music");
+        string libraryFile = Path.Combine(onDeviceLibrary, "a.flac");
+        Directory.CreateDirectory(onDeviceLibrary);
+        File.Copy(pc.FilePath, libraryFile);
+        byte[] before = File.ReadAllBytes(libraryFile);
+
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        var state = DeviceSync.Analyze([pc], [_library, onDeviceLibrary], _device, manifest);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.Equal(before, File.ReadAllBytes(libraryFile));
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "a.flac"))); // dikirim sebagai salinan biasa
+    }
+
+    [Fact]
+    public async Task CancelledInTheMiddle_FinishedSongsAreStillCleanedUp_AndPlaylistsFollow()
+    {
+        var first = Song(Path.Combine(_library, "X", "01 a.flac"), "a", "X", "X", 1);
+        var second = Song(Path.Combine(_library, "X", "02 b.flac"), "b", "X", "X", 2);
+        string oldFirst = OldCopy(first, Path.Combine(_device, "Japan", "X [FLAC]", "01. a.flac"));
+        string oldSecond = OldCopy(second, Path.Combine(_device, "Japan", "X [FLAC]", "02. b.flac"));
+        File.WriteAllText(Path.Combine(_device, "Mix.m3u"), "Japan/X [FLAC]/01. a.flac\r\nJapan/X [FLAC]/02. b.flac\r\n");
+
+        var state = Analyze(first, second);
+        using var cancel = new CancellationTokenSource();
+        var progress = new Sync<DeviceCopyProgress>(p => { if (p.FileName.StartsWith("02")) cancel.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DeviceSync.SendAsync(state, state.Songs, null, progress, cancel.Token));
+
+        Assert.False(File.Exists(oldFirst));                                    // selesai: versi lama dihapus
+        Assert.True(File.Exists(oldSecond));                                    // belum: versi lama tetap
+        string playlist = File.ReadAllText(Path.Combine(_device, "Mix.m3u"));
+        Assert.Contains("Japan/X/01 a.flac", playlist);
+        Assert.Contains("Japan/X [FLAC]/02. b.flac", playlist);
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task UpdatedSongWithNewLyrics_IsSentWithItsLyricsOnce()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Tag(track.FilePath, "A", "B", "C (Deluxe)", 1);
+        File.SetLastWriteTimeUtc(track.FilePath, DateTime.UtcNow.AddMinutes(5));
+        track = TagReader.Read(track.FilePath, FileStamp.From(new FileInfo(track.FilePath)), out _);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "[00:01.00]x");
+
+        state = Analyze(track);
+        Assert.Equal(DeviceSongStatus.NeedsUpdate, Assert.Single(state.Songs).Status);
+        Assert.Empty(state.NewLyrics); // lirik ikut bersama lagunya
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None, includeNewLyrics: true);
+
+        Assert.Equal(1, result.Copied);
+        Assert.True(File.Exists(Path.Combine(_device, "Japan", "a.lrc")));
+    }
+
+    [Fact]
+    public async Task Mp3WithSeveralArtists_IsVerifiedAfterItsTagIsRewritten()
+    {
+        string path = Path.Combine(_library, "a.mp3");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Tags", "silence.mp3"), path);
+        using (var file = TagLib.File.Create(path))
+        {
+            file.Tag.Title = "Thunderstruck";
+            file.Tag.Performers = ["AC/DC"];
+            file.Tag.Pictures = [new TagLib.Picture(new TagLib.ByteVector(new byte[] { 0xFF, 0xD8, 0xFF, 0xC2, 0x00, 0x11, 0x08, 0x05, 0x78, 0x05, 0x78, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9 })) { Type = TagLib.PictureType.FrontCover }];
+            file.Save();
+        }
+        var track = TagReader.Read(path, FileStamp.From(new FileInfo(path)), out _);
+
+        var state = Analyze(track);
+        var result = await DeviceSync.SendAsync(state, state.Songs, _ => Task.FromResult<byte[]?>([0xFF, 0xD8, 0xFF, 0xD9]), null, CancellationToken.None);
+
+        Assert.Equal(1, result.Copied);
+    }
+
+    [Fact]
+    public async Task SongImportedIntoAChosenFolder_IsSyncedAfterwards()
+    {
+        var track = Song(Path.Combine(_library, "a.flac"), "A", "B", "C", 1);
+        string niki = Path.Combine(_device, "NIKI", "BUZZ", "01 Afraid.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(niki)!);
+        File.Copy(track.FilePath, niki);
+        Tag(niki, "Afraid", "NIKI", "BUZZ", 1);
+        string english = Path.Combine(_root, "music", "English");
+
+        var state = Analyze(track);
+        var plan = DeviceSync.PlanImport(state.DeviceOnly, _device, [_library], english);
+        await DeviceSync.ImportAsync(state, plan, null, CancellationToken.None);
+
+        string imported = Path.Combine(english, "NIKI", "BUZZ", "01 Afraid.flac");
+        var importedTrack = TagReader.Read(imported, FileStamp.From(new FileInfo(imported)), out _);
+        var manifest = DeviceManifest.Load(_device);
+        DeviceCopy.RefreshIndex(_device, manifest);
+        var after = DeviceSync.Analyze([track, importedTrack], [_library, english], _device, manifest);
+
+        Assert.Equal(DeviceSongStatus.Synced, after.Songs.Single(s => s.Track.FilePath == imported).Status);
+    }
+
+    [Fact]
+    public async Task PlaylistsThatArentUtf8_AreLeftAlone_AndRootRelativeLinesAreUpdated()
+    {
+        var track = Song(Path.Combine(_library, "X", "01 a.flac"), "a", "X", "X", 1);
+        OldCopy(track, Path.Combine(_device, "Japan", "X [FLAC]", "01. a.flac"));
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var shiftJis = System.Text.Encoding.GetEncoding(932);
+        byte[] legacy = shiftJis.GetBytes("#EXTINF:1,夜に駆ける\r\nJapan/X [FLAC]/01. a.flac\r\n");
+        File.WriteAllBytes(Path.Combine(_device, "Old.m3u"), legacy);
+        File.WriteAllText(Path.Combine(_device, "Root.m3u"), "/Japan/X [FLAC]/01. a.flac\r\n");
+
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
+
+        Assert.Equal(legacy, File.ReadAllBytes(Path.Combine(_device, "Old.m3u")));
+        Assert.Contains("/Japan/X/01 a.flac", File.ReadAllText(Path.Combine(_device, "Root.m3u")));
+    }
+
+    private static string OldCopy(Track track, string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.Copy(track.FilePath, path);
+        return path;
+    }
+
+    private sealed class Sync<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
     private DeviceSyncState Analyze(params Track[] tracks)
     {
         var manifest = DeviceManifest.Load(_device);
