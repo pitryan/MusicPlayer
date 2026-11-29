@@ -145,6 +145,12 @@ public sealed partial class SettingsPage : Page
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
     {
+        // Organize Files sedang memindah file library: daftar folder tidak diubah di tengahnya
+        if (LibraryScanState.IsPaused)
+        {
+            StatusText.Text = "Wait for Organize Files to finish, then try again.";
+            return;
+        }
         var picker = new FolderPicker();
         picker.FileTypeFilter.Add("*");
 
@@ -174,6 +180,12 @@ public sealed partial class SettingsPage : Page
 
     private void RemoveFolder_Click(object sender, RoutedEventArgs e)
     {
+        // Organize Files sedang memindah file library: daftar folder tidak diubah di tengahnya
+        if (LibraryScanState.IsPaused)
+        {
+            StatusText.Text = "Wait for Organize Files to finish, then try again.";
+            return;
+        }
         if ((sender as Button)?.Tag is string folder)
         {
             int removed = App.Database.RemoveFolder(folder);
@@ -214,8 +226,9 @@ public sealed partial class SettingsPage : Page
         if (!await Dialogs.ConfirmAsync("Change Folder Location?", DescribeRelocation(preview, newFolder), "Change Location"))
             return;
 
-        // Scan yang dimulai selama dialog terbuka sudah membaca daftar folder yang lama
-        if (LibraryScanState.IsRunning)
+        // Scan yang dimulai selama dialog terbuka sudah membaca daftar folder yang lama; Organize Files juga tidak boleh
+        // sedang memindah file
+        if (LibraryScanState.IsRunning || LibraryScanState.IsPaused)
         {
             StatusText.Text = "Wait for the library scan to finish, then try again.";
             return;

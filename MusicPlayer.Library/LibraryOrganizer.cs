@@ -115,16 +115,17 @@ public static partial class LibraryOrganizer
 
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "CON", "PRN", "AUX", "NUL",
-        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
     };
 
     // "(feat. GUMI)", "[ft. X]", "（feat. X）" di judul, dan " feat. X" di akhir judul
     [GeneratedRegex(@"\s*[\(\[（［]\s*(feat\.?|ft\.?|featuring)\s[^\)\]）］]*[\)\]）］]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FeaturingInBrackets();
 
-    [GeneratedRegex(@"\s+(feat\.|ft\.|featuring)\s.*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Hanya dengan titik: "Music Featuring Love" adalah judul, bukan artis tamu
+    [GeneratedRegex(@"\s+(feat\.|ft\.)\s.*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FeaturingAtEnd();
 
     // Pemisah kredit yang pasti berarti artis tamu
@@ -232,9 +233,13 @@ public static partial class LibraryOrganizer
         // Dua lagu dengan tujuan yang sama, atau dengan nama yang sama tanpa ekstensi ("01 A.flac" dan "01 A.mp3", yang akan
         // berbagi satu .lrc) dan salah satunya punya .lrc: keduanya dilewati
         var sameTarget = moving.GroupBy(i => targets[i]!, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).SelectMany(g => g);
-        var sameLyrics = moving.GroupBy(i => LyricsFor(targets[i]!), StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1 && g.Any(i => fileExists(LyricsFor(tracks[i].FilePath))))
-            .SelectMany(g => g);
+        // Termasuk lagu yang tidak pindah (di luar cakupan, atau sudah di tempatnya): tempat akhir setiap lagu dibandingkan
+        var movingSet = moving.ToHashSet();
+        string FinalPath(int i) => movingSet.Contains(i) ? targets[i]! : tracks[i].FilePath;
+        var sameLyrics = Enumerable.Range(0, tracks.Count)
+            .GroupBy(i => LyricsFor(FinalPath(i)), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1 && g.Any(movingSet.Contains) && g.Any(i => fileExists(LyricsFor(tracks[i].FilePath))))
+            .SelectMany(g => g.Where(movingSet.Contains));
         foreach (int i in sameTarget.Concat(sameLyrics).ToList())
             problems[i] = OrganizeProblem.SameTarget;
 

@@ -102,7 +102,10 @@ public sealed class LibraryOrganizerPlanTests
     public void ReservedDeviceNames_AreChanged()
     {
         var song = Song(@"x\y\01 a.flac", "CON", "aux", "Title");
-        Assert.Equal(@"CON_\aux_\01 Title.flac", Target(Plan(RomajiNames.None, song), song));
+        var lpt = Song(@"x\z\01 a.flac", "COM0", "LPT0", "Title");
+        var plan = Plan(RomajiNames.None, song, lpt);
+        Assert.Equal(@"CON_\aux_\01 Title.flac", Target(plan, song));
+        Assert.Equal(@"COM0_\LPT0_\01 Title.flac", Target(plan, lpt));
     }
 
     [Fact]
@@ -205,6 +208,28 @@ public sealed class LibraryOrganizerPlanTests
         var plan = LibraryOrganizer.Plan([song], RomajiNames.None, fileExists: existing.Contains);
 
         Assert.Equal(OrganizeProblem.LyricsExist, Assert.Single(plan.Skipped).Problem);
+    }
+
+    [Fact]
+    public void LyricsThatWouldBeSharedWithASongThatStays_BlockTheMove()
+    {
+        var moving = Song(@"A\X\x.flac", "A", "X", "One");
+        var staying = Song(@"A\X\01 One.mp3", "A", "X", "One");
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { moving.FilePath, staying.FilePath, Path.Combine(Japan, @"A\X\x.lrc") };
+
+        var plan = LibraryOrganizer.Plan([moving, staying], RomajiNames.None, fileExists: existing.Contains);
+
+        Assert.Empty(plan.Moves);
+        Assert.Equal((moving.FilePath, OrganizeProblem.SameTarget), (Assert.Single(plan.Skipped).Source, plan.Skipped[0].Problem));
+    }
+
+    [Theory]
+    [InlineData("Music Featuring Love", "Music Featuring Love")]
+    [InlineData("Song feat. Someone", "Song")]
+    public void TitlesAndReservedNames(string title, string expected)
+    {
+        var song = Song(@"A\X\x.flac", "A", "X", title);
+        Assert.Equal($@"A\X\01 {expected}.flac", Target(Plan(RomajiNames.None, song), song));
     }
 
     [Fact]
@@ -407,21 +432,120 @@ public sealed class LibraryOrganizerApplyTests : IDisposable
         File.WriteAllText(Path.ChangeExtension(song, ".lrc"), "lyrics");
         string target = Path.Combine(_library, "A", "Y", "01 a.flac");
         string untouched = Add(@"A\X\b.flac", "b");
-        File.WriteAllText(_journal, $$"""
-            {"version":1,"moves":[
-              {"source":{{System.Text.Json.JsonSerializer.Serialize(song)}},"target":{{System.Text.Json.JsonSerializer.Serialize(target)}}},
-              {"source":{{System.Text.Json.JsonSerializer.Serialize(untouched)}},"target":{{System.Text.Json.JsonSerializer.Serialize(untouched + ".flac")}}}]}
-            """);
+        string other = Add(@"A\X\c.flac", "c");
 
-        // Aplikasi tertutup setelah file pindah, sebelum database diperbarui (dan sebelum .lrc-nya ikut pindah)
+        // b.flac menunggu (tidak pindah), lalu aplikasi tertutup tepat setelah a.flac pindah: sebelum .lrc-nya ikut pindah,
+        // sebelum baris "selesai", dan sebelum database diperbarui
+        WriteJournal("run1", (untouched, untouched + ".flac", false), (song, target, false));
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         File.Move(song, target);
 
         Assert.Equal(1, LibraryOrganizer.Recover(_journal, _database, () => Now));
 
-        Assert.Equal([untouched, target], _database.GetTracks().Select(t => t.FilePath).Order());
+        Assert.Equal([untouched, other, target], _database.GetTracks().Select(t => t.FilePath).Order());
         Assert.True(File.Exists(Path.ChangeExtension(target, ".lrc")));
         Assert.False(File.Exists(_journal));
+    }
+
+    [Fact]
+    public void InterruptedChain_GivesEachSongItsOwnHistory()
+    {
+        // A mengambil nama lama B, B pindah lebih dulu; keduanya selesai di disk, belum di database
+        string a = Add(@"A\X\a.flac"), b = Add(@"A\X\b.flac", "b");
+        string c = Path.Combine(_library, "A", "Y", "c.flac");
+        _database.SetFavourite(b, true, Now);
+        _database.RecordPlay(a, Now);
+        Directory.CreateDirectory(Path.GetDirectoryName(c)!);
+        File.Move(b, c);
+        File.Move(a, b);
+        WriteJournal("run2", (b, c, true), (a, b, true));
+
+        Assert.Equal(2, LibraryOrganizer.Recover(_journal, _database, () => Now));
+
+        Assert.Equal([b, c], _database.GetTracks().Select(t => t.FilePath).Order());
+        Assert.Equal([c], _database.GetFavouritePaths());
+        Assert.Equal(b, Assert.Single(_database.GetMostPlayed()).Track.FilePath);
+        Assert.Equal("b", File.ReadAllText(c));
+    }
+
+    [Fact]
+    public void Recover_SkipsWhatTheDatabaseAlreadyRecorded()
+    {
+        string a = Add(@"A\X\a.flac"), b = Add(@"A\X\b.flac", "b");
+        string c = Path.Combine(_library, "A", "Y", "c.flac");
+        _database.SetFavourite(b, true, Now);
+        Directory.CreateDirectory(Path.GetDirectoryName(c)!);
+        File.Move(b, c);
+        _database.MoveFiles([(b, c)], Now, "run3", 1); // batch pertama sudah tercatat
+        File.Move(a, b);
+        WriteJournal("run3", (b, c, true), (a, b, true));
+
+        Assert.Equal(1, LibraryOrganizer.Recover(_journal, _database, () => Now));
+
+        Assert.Equal([c], _database.GetFavouritePaths()); // B→c tidak diterapkan dua kali (yang akan memindah A ke c)
+        Assert.Equal([b, c], _database.GetTracks().Select(t => t.FilePath).Order());
+    }
+
+    [Fact]
+    public void Recover_KeepsTheJournal_WhileTheDriveIsMissing()
+    {
+        string a = Add(@"A\X\a.flac");
+        string? missing = Enumerable.Range('D', 23).Select(l => $"{(char)l}:\\").FirstOrDefault(d => !Directory.Exists(d));
+        Assert.NotNull(missing);
+        string moved = Path.Combine(_library, "A", "Y", "a.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
+        File.Move(a, moved);
+        WriteJournal("run4", (a, moved, true), (missing + @"music\x.flac", missing + @"music\y.flac", false));
+
+        Assert.Equal(1, LibraryOrganizer.Recover(_journal, _database, () => Now));
+        Assert.True(File.Exists(_journal));
+        Assert.Equal(moved, Assert.Single(_database.GetTracks()).FilePath);
+
+        // Lain kali: yang sudah tercatat tidak diterapkan lagi, dan Organize Files baru menunggu
+        Assert.Equal(0, LibraryOrganizer.Recover(_journal, _database, () => Now));
+        Assert.Throws<InvalidOperationException>(() => Apply());
+    }
+
+    [Fact]
+    public void LyricsWithAMacStyleName_MoveWithTheSong()
+    {
+        string song = Add(@"A\X\ド.flac");
+        string lyrics = Path.Combine(_library, "A", "X", "ド".Normalize(System.Text.NormalizationForm.FormD) + ".lrc");
+        File.WriteAllText(lyrics, "lyrics");
+        string target = Path.Combine(_library, "A", "Y", "01 ド.flac");
+
+        var result = Apply(new OrganizeMove(song, target, "A"));
+
+        Assert.Single(result.Moved);
+        Assert.Empty(result.LyricsLeft);
+        Assert.Equal("lyrics", File.ReadAllText(Path.ChangeExtension(target, ".lrc")));
+        Assert.False(Directory.Exists(Path.Combine(_library, "A", "X")));
+    }
+
+    [Fact]
+    public void LyricsOfAnotherSongAtTheNewName_StopTheMove()
+    {
+        string song = Add(@"A\X\a.flac");
+        string target = Path.Combine(_library, "A", "X", "01 One.flac");
+        File.WriteAllText(Path.ChangeExtension(target, ".lrc"), "another song's lyrics");
+
+        var result = Apply(new OrganizeMove(song, target, "A"));
+
+        Assert.Empty(result.Moved);
+        Assert.True(File.Exists(song));
+    }
+
+    /// <summary>Jurnal Apply seperti yang ditulis LibraryOrganizer (satu baris JSON per langkah).</summary>
+    private void WriteJournal(string run, params (string Source, string Target, bool Done)[] entries)
+    {
+        var lines = new List<string> { System.Text.Json.JsonSerializer.Serialize(new { version = 2, run }) };
+        foreach (var (source, target, done) in entries)
+        {
+            lines.Add(System.Text.Json.JsonSerializer.Serialize(new { source, target }));
+            if (done)
+                lines.Add("{\"done\":true}");
+        }
+        File.WriteAllText(_journal, string.Join("\n", lines) + "\n");
     }
 
     [Fact]

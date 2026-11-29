@@ -257,12 +257,19 @@ public sealed class LibraryDatabase
     /// dicatat di riwayat pindah (<see cref="GetPathMoves"/>) untuk Device sync. Aman dijalankan ulang untuk pasangan yang
     /// sama (pemulihan setelah aplikasi tertutup di tengah jalan): baris yang sudah di path barunya tidak berubah.
     /// </summary>
-    public void MoveFiles(IReadOnlyList<(string Old, string New)> moves, DateTime nowUtc)
+    /// <param name="run">Jurnal Organize Files asal pemindahan ini; jumlah yang sudah dicatat (<paramref name="committed"/>)
+    /// disimpan di transaksi yang sama (lihat <see cref="GetOrganizeCommitted"/>).</param>
+    public void MoveFiles(IReadOnlyList<(string Old, string New)> moves, DateTime nowUtc, string? run = null, int committed = 0)
     {
-        if (moves.Count == 0)
+        if (moves.Count == 0 && run is null)
             return;
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
+        if (run is not null)
+        {
+            Execute(connection, "INSERT OR REPLACE INTO organize_runs (run_id, committed) VALUES ($run, $committed)",
+                ("$run", run), ("$committed", committed));
+        }
         foreach (var (old, moved) in moves)
         {
             if (string.Equals(old, moved, StringComparison.Ordinal))
@@ -274,17 +281,32 @@ public sealed class LibraryDatabase
             MovePath(connection, "playlist_items", old, moved);
             MovePath(connection, "quality_reports", old, moved);
 
-            // Riwayat pindah tetap satu langkah: yang dulu pindah ke path lama sekarang menunjuk ke path baru, dan path baru
-            // yang dulu pernah ditinggalkan bukan "path lama" lagi
+            // Riwayat pindah tetap satu langkah: yang dulu pindah ke path lama sekarang menunjuk ke path baru. Catatan file
+            // lain yang dulu meninggalkan path baru ini tetap ada (file itu masih di tempat barunya); DeviceCopy.CurrentSource
+            // membedakannya dari file yang sekarang ada di sana lewat stempel salinannya.
             Execute(connection, "UPDATE path_moves SET new_path = $new, moved_utc = $now WHERE new_path = $old",
                 ("$new", moved), ("$old", old), ("$now", nowUtc.Ticks));
-            Execute(connection, "DELETE FROM path_moves WHERE old_path = $new", ("$new", moved));
             Execute(connection, "INSERT OR REPLACE INTO path_moves (old_path, new_path, moved_utc) VALUES ($old, $new, $now)",
                 ("$old", old), ("$new", moved), ("$now", nowUtc.Ticks));
-            Execute(connection, "DELETE FROM path_moves WHERE old_path = new_path");
         }
+        if (moves.Count > 0)
+            Execute(connection, "DELETE FROM path_moves WHERE old_path = new_path");
         transaction.Commit();
     }
+
+    /// <summary>Berapa pemindahan dari jurnal Organize Files ini yang sudah dicatat di database (0 kalau belum ada).</summary>
+    public int GetOrganizeCommitted(string run)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT committed FROM organize_runs WHERE run_id = $run";
+        command.Parameters.AddWithValue("$run", run);
+        return command.ExecuteScalar() is long count ? (int)count : 0;
+    }
+
+    /// <summary>Jurnal Organize Files ini sudah selesai dan dihapus.</summary>
+    public void ForgetOrganizeRun(string run) =>
+        WithConnection(connection => Execute(connection, "DELETE FROM organize_runs WHERE run_id = $run", ("$run", run)));
 
     /// <summary>
     /// Mengganti satu path di satu tabel. Kalau path barunya sudah dipakai baris lain di tabel yang path-nya unik, baris
@@ -1683,6 +1705,13 @@ public sealed class LibraryDatabase
                 moved_utc INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS ix_path_moves_new ON path_moves(new_path);
+
+            -- Organize Files yang sedang berjalan: berapa pemindahan dari jurnalnya yang sudah dicatat di database. Ditulis
+            -- di transaksi yang sama dengan path-nya, jadi pemulihan tidak pernah menerapkan satu pemindahan dua kali.
+            CREATE TABLE IF NOT EXISTS organize_runs (
+                run_id    TEXT PRIMARY KEY,
+                committed INTEGER NOT NULL
+            );
             """);
 
         // Migrasi: setiap perubahan skema menaikkan user_version satu angka

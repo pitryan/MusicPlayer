@@ -29,6 +29,9 @@ public static partial class LibraryOrganizer
     // File buatan Windows yang tidak menghalangi folder kosong dihapus
     private static readonly HashSet<string> DisposableFiles = new(StringComparer.OrdinalIgnoreCase) { "Thumbs.db", "desktop.ini" };
 
+    // Satu Apply dalam satu waktu: jurnalnya satu file untuk seluruh aplikasi
+    private static int _applying;
+
     /// <summary>
     /// Membaca tag ALBUMARTISTS dan MUSICBRAINZ_ALBUMARTISTID dari file (bukan dari database, yang tidak menyimpannya).
     /// File yang tidak terbaca dikembalikan apa adanya.
@@ -55,18 +58,39 @@ public static partial class LibraryOrganizer
         new("albumartists", "Album Artists", TagGroup.Details, "ALBUMARTISTS", "TXXX:ALBUMARTISTS", "----:ALBUMARTISTS", MultiValue: true);
 
     /// <summary>
-    /// Memindah lagu-lagu ini (beserta .lrc bernama sama) ke tempat barunya, tanpa pernah menimpa file, lalu memperbarui
-    /// database. Semua langkah dicatat dulu di <paramref name="journalPath"/>, jadi kalau aplikasi tertutup di tengah jalan,
-    /// <see cref="Recover"/> menyelesaikan pembaruan database untuk file yang sudah pindah. Lagu yang tempatnya ditempati
+    /// Memindah lagu-lagu ini (beserta .lrc-nya) ke tempat barunya, tanpa pernah menimpa file, lalu memperbarui database.
+    /// Setiap pemindahan dicatat di <paramref name="journalPath"/> sebelum dan sesudahnya (langsung ke disk), dan database
+    /// mencatat sampai pemindahan ke berapa yang sudah diterapkan, jadi kalau aplikasi tertutup atau ada error di tengah
+    /// jalan, <see cref="Recover"/> menerapkan sisanya tepat sekali, dengan urutan yang sama. Lagu yang tempatnya ditempati
     /// lagu lain yang juga pindah dicoba lagi setelah tempat itu kosong. Setelah selesai (juga kalau dibatalkan), folder lama
     /// yang kosong dihapus, sampai folder library-nya. Lagu di luar folder library, atau yang pindah ke folder library lain,
     /// tidak disentuh.
     /// </summary>
+    /// <exception cref="InvalidOperationException">Apply lain sedang berjalan, atau pemindahan sebelumnya belum bisa diselesaikan
+    /// (misalnya drive library-nya sedang tidak tersambung).</exception>
     public static OrganizeResult Apply(IReadOnlyList<OrganizeMove> moves, IReadOnlyList<string> libraryFolders, LibraryDatabase database,
         string journalPath, IProgress<OrganizeProgress>? progress, CancellationToken cancellation, Func<DateTime>? clock = null)
     {
-        clock ??= () => DateTime.UtcNow;
+        if (Interlocked.Exchange(ref _applying, 1) == 1)
+            throw new InvalidOperationException("Organize Files is already running.");
+        try
+        {
+            return ApplyAlone(moves, libraryFolders, database, journalPath, progress, cancellation, clock ?? (() => DateTime.UtcNow));
+        }
+        finally
+        {
+            Volatile.Write(ref _applying, 0);
+        }
+    }
+
+    private static OrganizeResult ApplyAlone(IReadOnlyList<OrganizeMove> moves, IReadOnlyList<string> libraryFolders,
+        LibraryDatabase database, string journalPath, IProgress<OrganizeProgress>? progress, CancellationToken cancellation,
+        Func<DateTime> clock)
+    {
         Recover(journalPath, database, clock);
+        if (File.Exists(journalPath))
+            throw new InvalidOperationException(
+                "An earlier Organize Files run couldn't be finished yet. Connect the drive with your music and try again.");
 
         var folders = libraryFolders.Select(LibraryPaths.NormalizeFolder).ToList();
         var failed = new List<(string Path, string Error)>();
@@ -79,104 +103,132 @@ public static partial class LibraryOrganizer
                 pending.Add(move);
         }
 
-        WriteJournal(journalPath, pending);
+        string run = Guid.NewGuid().ToString("N");
         var moved = new List<(string Old, string New)>();
         var batch = new List<(string Old, string New)>();
         var lyricsLeft = new List<string>();
         var retry = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool cancelled = false;
-
-        // Kalau ada error (misalnya database terkunci), jurnalnya tetap ada: Recover menyelesaikan pembaruan database untuk
-        // file yang sudah pindah, saat aplikasi dibuka lagi atau sebelum Apply berikutnya
+        try
         {
-            // Diulang selama masih ada yang berhasil: lagu yang tempatnya baru dikosongkan lagu lain bisa pindah di putaran berikutnya
-            int total = pending.Count;
-            bool progressMade = true;
-            while (pending.Count > 0 && progressMade && !cancelled)
+            using (var journal = Journal.Create(journalPath, run))
             {
-                progressMade = false;
-                var next = new List<OrganizeMove>();
-                foreach (var move in pending)
+                // Diulang selama masih ada yang berhasil: lagu yang tempatnya baru dikosongkan lagu lain bisa pindah di putaran berikutnya
+                int total = pending.Count;
+                bool progressMade = true;
+                while (pending.Count > 0 && progressMade && !cancelled)
                 {
-                    if (cancellation.IsCancellationRequested)
+                    progressMade = false;
+                    var next = new List<OrganizeMove>();
+                    foreach (var move in pending)
                     {
-                        cancelled = true;
-                        break;
+                        if (cancellation.IsCancellationRequested)
+                        {
+                            cancelled = true;
+                            break;
+                        }
+                        progress?.Report(new OrganizeProgress(moved.Count + 1, total, Path.GetFileName(move.Target)));
+                        journal.Intend(move.Source, move.Target);
+                        switch (MoveOne(move, lyricsLeft, out string? error))
+                        {
+                            case MoveOutcome.Moved:
+                                journal.Done();
+                                moved.Add((move.Source, move.Target));
+                                batch.Add((move.Source, move.Target));
+                                retry.Remove(move.Source);
+                                progressMade = true;
+                                if (batch.Count >= BatchSize)
+                                {
+                                    database.MoveFiles(batch, clock(), run, moved.Count);
+                                    batch.Clear();
+                                }
+                                break;
+                            case MoveOutcome.Wait:
+                                retry[move.Source] = error!;
+                                next.Add(move);
+                                break;
+                            default:
+                                failed.Add((move.Source, error!));
+                                break;
+                        }
                     }
-                    progress?.Report(new OrganizeProgress(moved.Count + 1, total, Path.GetFileName(move.Target)));
-                    switch (MoveOne(move, lyricsLeft, out string? error))
-                    {
-                        case MoveOutcome.Moved:
-                            moved.Add((move.Source, move.Target));
-                            batch.Add((move.Source, move.Target));
-                            retry.Remove(move.Source);
-                            progressMade = true;
-                            if (batch.Count >= BatchSize)
-                            {
-                                database.MoveFiles(batch, clock());
-                                batch.Clear();
-                            }
-                            break;
-                        case MoveOutcome.Wait:
-                            retry[move.Source] = error!;
-                            next.Add(move);
-                            break;
-                        default:
-                            failed.Add((move.Source, error!));
-                            break;
-                    }
+                    pending = cancelled ? [] : next;
                 }
-                pending = cancelled ? [] : next;
+                failed.AddRange(pending.Select(m => (m.Source, retry.GetValueOrDefault(m.Source) ?? "Another file is already in its place.")));
+                database.MoveFiles(batch, clock(), run, moved.Count);
+                batch.Clear();
             }
-            failed.AddRange(pending.Select(m => (m.Source, retry.GetValueOrDefault(m.Source) ?? "Another file is already in its place.")));
-
-            database.MoveFiles(batch, clock());
-            batch.Clear();
+            TryDelete(journalPath);
+            database.ForgetOrganizeRun(run);
         }
-        TryDelete(journalPath);
+        catch
+        {
+            // Misalnya database terkunci: yang sudah pindah dicatat sekarang, sebelum scan berikutnya sempat melihatnya
+            // sebagai lagu baru. Kalau itu juga gagal, jurnalnya tetap ada untuk saat aplikasi dibuka lagi.
+            try
+            {
+                Recover(journalPath, database, clock);
+            }
+            catch (Exception)
+            {
+            }
+            throw;
+        }
 
         int removed = CleanUp(moved, failed, folders);
         return new OrganizeResult(moved, failed, lyricsLeft, removed, cancelled);
     }
 
     /// <summary>
-    /// Menyelesaikan rencana yang terputus (aplikasi tertutup atau error di tengah <see cref="Apply"/>): file yang sudah
-    /// berada di tempat barunya dicatat di database (dan .lrc-nya ikut dipindah kalau masih tertinggal), lalu jurnalnya
-    /// dihapus. Tidak melakukan apa-apa kalau tidak ada jurnal. Mengembalikan jumlah lagu yang dicatat.
+    /// Menyelesaikan Apply yang terputus (aplikasi tertutup atau error di tengah jalan): pemindahan yang tercatat selesai di
+    /// jurnal tapi belum di database diterapkan ke database, dengan urutan yang sama (.lrc yang tertinggal ikut dipindah).
+    /// Pemindahan terakhir yang belum tercatat selesai dicek di disk. Jurnalnya dihapus kalau semuanya sudah jelas; kalau
+    /// drive library-nya sedang tidak tersambung, jurnalnya tetap ada untuk lain kali. Tidak melakukan apa-apa kalau tidak
+    /// ada jurnal. Mengembalikan jumlah lagu yang dicatat.
     /// </summary>
     public static int Recover(string journalPath, LibraryDatabase database, Func<DateTime>? clock = null)
     {
         if (!File.Exists(journalPath))
             return 0;
-        List<(string Source, string Target)> entries;
+        JournalContent? content;
         try
         {
-            using var json = JsonDocument.Parse(File.ReadAllBytes(journalPath));
-            entries = json.RootElement.GetProperty("moves").EnumerateArray()
-                .Select(e => (e.GetProperty("source").GetString()!, e.GetProperty("target").GetString()!))
-                .ToList();
+            content = Journal.Read(journalPath);
         }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            TryDelete(journalPath); // jurnal yang tidak utuh: ditulis lewat file sementara, jadi ini bukan jurnal yang sedang dipakai
+            return 0; // tidak terbaca sekarang (misalnya sedang dipakai): dicoba lagi lain kali
+        }
+        if (content is null)
+        {
+            TryDelete(journalPath); // bukan jurnal yang bisa dibaca sama sekali
             return 0;
         }
 
-        var done = new List<(string Old, string New)>();
-        foreach (var (source, target) in entries)
+        var done = content.Entries.Where(e => e.Done).Select(e => (e.Source, e.Target)).ToList();
+        bool unresolved = false;
+        if (content.Entries.Count > 0 && content.Entries[^1] is { Done: false } last)
         {
-            bool sameFile = string.Equals(source, target, StringComparison.OrdinalIgnoreCase);
-            if (!File.Exists(target) || (!sameFile && File.Exists(source)))
-                continue;
-            if (sameFile && !string.Equals(ActualName(target), Path.GetFileName(target), StringComparison.Ordinal))
-                continue; // ganti huruf besar-kecil yang belum terjadi
-            done.Add((source, target));
-            string lyrics = LyricsFor(source), lyricsTarget = LyricsFor(target);
-            if (!sameFile && File.Exists(lyrics) && !File.Exists(lyricsTarget))
+            // Terputus di tengah pemindahan terakhir: hanya dicek di disk, dan hanya yang ini
+            bool sameFile = string.Equals(last.Source, last.Target, StringComparison.OrdinalIgnoreCase);
+            bool sourceThere = File.Exists(last.Source), targetThere = File.Exists(last.Target);
+            if (sameFile ? string.Equals(ActualName(last.Target), Path.GetFileName(last.Target), StringComparison.Ordinal)
+                         : !sourceThere && targetThere)
+                done.Add((last.Source, last.Target));
+            else if (!sourceThere && !targetThere && !Directory.Exists(Path.GetPathRoot(last.Source)))
+                unresolved = true; // drive-nya tidak tersambung
+        }
+
+        int committed = Math.Min(database.GetOrganizeCommitted(content.Run), done.Count);
+        var remaining = done.Skip(committed).ToList();
+        foreach (var (source, target) in remaining)
+        {
+            // .lrc yang tertinggal (terputus antara lagu dan liriknya)
+            if (File.Exists(target) && FindLyrics(source) is { } lyrics && !File.Exists(LyricsFor(target)))
             {
                 try
                 {
-                    File.Move(lyrics, lyricsTarget, overwrite: false);
+                    File.Move(lyrics, LyricsFor(target), overwrite: false);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -184,9 +236,13 @@ public static partial class LibraryOrganizer
                 }
             }
         }
-        database.MoveFiles(done, (clock ?? (() => DateTime.UtcNow))());
-        TryDelete(journalPath);
-        return done.Count;
+        database.MoveFiles(remaining, (clock ?? (() => DateTime.UtcNow))(), content.Run, done.Count);
+        if (!unresolved)
+        {
+            TryDelete(journalPath);
+            database.ForgetOrganizeRun(content.Run);
+        }
+        return remaining.Count;
     }
 
     private enum MoveOutcome { Moved, Wait, Failed }
@@ -206,6 +262,9 @@ public static partial class LibraryOrganizer
         return null;
     }
 
+    /// <summary>File .lrc lagu ini, seperti dicari pemutar: nama yang sama, atau yang sama setelah dirapikan (nama dari Mac).</summary>
+    private static string? FindLyrics(string audioPath) => LyricsFinder.FindLrcFile(audioPath);
+
     private static MoveOutcome MoveOne(OrganizeMove move, List<string> lyricsLeft, out string? error)
     {
         error = null;
@@ -221,11 +280,13 @@ public static partial class LibraryOrganizer
             return MoveOutcome.Wait;
         }
 
-        string lyrics = LyricsFor(move.Source), lyricsTarget = LyricsFor(move.Target);
-        bool lyricsSameFile = string.Equals(lyrics, lyricsTarget, StringComparison.OrdinalIgnoreCase);
-        if (File.Exists(lyrics) && !lyricsSameFile && File.Exists(lyricsTarget))
+        // .lrc di tempat baru yang milik file lain: lagu ini tidak boleh mengambil liriknya, dan liriknya sendiri tidak menimpanya
+        string? lyrics = FindLyrics(move.Source);
+        string lyricsTarget = LyricsFor(move.Target);
+        bool lyricsSameFile = lyrics is not null && string.Equals(lyrics, lyricsTarget, StringComparison.OrdinalIgnoreCase);
+        if (!lyricsSameFile && File.Exists(lyricsTarget))
         {
-            error = "A lyrics file is already in its place.";
+            error = "A lyrics file with the new name already belongs to another file.";
             return MoveOutcome.Wait;
         }
 
@@ -245,7 +306,7 @@ public static partial class LibraryOrganizer
             return MoveOutcome.Failed;
         }
 
-        if (File.Exists(lyrics))
+        if (lyrics is not null && !string.Equals(lyrics, lyricsTarget, StringComparison.Ordinal))
         {
             try
             {
@@ -332,30 +393,6 @@ public static partial class LibraryOrganizer
         }
     }
 
-    private static void WriteJournal(string journalPath, IReadOnlyList<OrganizeMove> moves)
-    {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream))
-        {
-            writer.WriteStartObject();
-            writer.WriteNumber("version", 1);
-            writer.WriteStartArray("moves");
-            foreach (var move in moves)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("source", move.Source);
-                writer.WriteString("target", move.Target);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
-            writer.WriteEndObject();
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(journalPath))!);
-        string temporary = journalPath + ".tmp";
-        File.WriteAllBytes(temporary, stream.ToArray());
-        File.Move(temporary, journalPath, overwrite: true);
-    }
-
     private static void TryDelete(string path)
     {
         try
@@ -364,6 +401,93 @@ public static partial class LibraryOrganizer
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+        }
+    }
+
+    private sealed record JournalEntry(string Source, string Target, bool Done);
+
+    private sealed record JournalContent(string Run, IReadOnlyList<JournalEntry> Entries);
+
+    /// <summary>
+    /// Jurnal Apply: satu baris JSON per langkah, langsung ditulis ke disk (WriteThrough). Baris pertama berisi id-nya,
+    /// lalu untuk setiap lagu satu baris "akan dipindah" (path lama dan baru) dan, setelah lagu dan .lrc-nya pindah, satu
+    /// baris "selesai". Baris terakhir yang terpotong (listrik mati di tengah penulisan) diabaikan.
+    /// </summary>
+    private sealed class Journal : IDisposable
+    {
+        private readonly FileStream _stream;
+
+        private Journal(FileStream stream) => _stream = stream;
+
+        public static Journal Create(string path, string run)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough);
+            var journal = new Journal(stream);
+            journal.Write(new Dictionary<string, object> { ["version"] = 2, ["run"] = run });
+            return journal;
+        }
+
+        public void Intend(string source, string target) =>
+            Write(new Dictionary<string, object> { ["source"] = source, ["target"] = target });
+
+        public void Done() => Write(new Dictionary<string, object> { ["done"] = true });
+
+        private void Write(Dictionary<string, object> line)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(line) + "\n");
+            _stream.Write(bytes);
+            _stream.Flush(flushToDisk: true);
+        }
+
+        public void Dispose() => _stream.Dispose();
+
+        /// <summary>Isi jurnal, atau null kalau baris pertamanya bukan jurnal versi ini.</summary>
+        public static JournalContent? Read(string path)
+        {
+            string[] lines;
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+                lines = reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+            string? run = null;
+            var entries = new List<JournalEntry>();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                JsonElement line;
+                try
+                {
+                    using var json = JsonDocument.Parse(lines[i]);
+                    line = json.RootElement.Clone();
+                }
+                catch (JsonException) when (i == lines.Length - 1 && i > 0)
+                {
+                    break; // baris terakhir yang terpotong
+                }
+                catch (JsonException)
+                {
+                    return null;
+                }
+
+                if (i == 0)
+                {
+                    if (!line.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number
+                        || version.GetInt32() != 2 || !line.TryGetProperty("run", out var id) || id.GetString() is not { Length: > 0 } runId)
+                        return null;
+                    run = runId;
+                }
+                else if (line.TryGetProperty("done", out _))
+                {
+                    if (entries.Count > 0 && !entries[^1].Done)
+                        entries[^1] = entries[^1] with { Done = true };
+                }
+                else if (line.TryGetProperty("source", out var source) && line.TryGetProperty("target", out var target)
+                         && source.GetString() is { } from && target.GetString() is { } to)
+                {
+                    entries.Add(new JournalEntry(from, to, false));
+                }
+            }
+            return run is null ? null : new JournalContent(run, entries);
         }
     }
 }

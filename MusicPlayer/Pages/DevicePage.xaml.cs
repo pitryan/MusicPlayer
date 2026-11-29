@@ -412,7 +412,8 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
                 var songs = selected.SelectMany(r => r.Songs).ToList();
                 // Lagu baru; lagu yang pindah folder butuh tempat untuk satu batch (versi barunya tersalin sebelum versi lamanya
                 // dihapus); lagu yang diganti di tempatnya cukup tempat untuk satu salinan sementara
-                var updates = songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate).ToList();
+                // Lagu yang hanya dipindah (Moved) tidak butuh tempat
+                var updates = songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate && !s.Moved).ToList();
                 bool InPlace(DeviceSongState s) => string.Equals(s.DevicePath, s.Target, StringComparison.OrdinalIgnoreCase);
                 long needed = songs.Where(s => s.Status == DeviceSongStatus.PcOnly).Sum(s => s.Track.FileSize)
                               + updates.Where(s => !InPlace(s)).OrderByDescending(s => s.Track.FileSize).Take(DeviceSync.BatchSize).Sum(s => s.Track.FileSize)

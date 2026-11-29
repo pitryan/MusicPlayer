@@ -22,7 +22,7 @@ namespace MusicPlayer.Pages;
 /// setiap kali cakupan atau romaji berubah. Romaji yang belum diketahui dicari di MusicBrainz di belakang layar, satu artis
 /// per permintaan; rencananya sudah bisa dipakai sebelum itu selesai.
 /// </summary>
-public sealed partial class OrganizePage : Page
+public sealed partial class OrganizePage : Page, IUnsavedChanges
 {
     private const string AllFolders = "All library folders";
     private const string AllArtists = "All artists";
@@ -42,6 +42,12 @@ public sealed partial class OrganizePage : Page
     {
         InitializeComponent();
     }
+
+    // Tidak ada yang perlu disimpan, tapi selama file dipindah halaman ini tidak boleh ditinggalkan dan aplikasi tidak boleh
+    // ditutup (lihat MainWindow): pemindahan yang terputus baru diselesaikan saat aplikasi dibuka lagi
+    public bool HasUnsavedChanges => false;
+
+    public bool IsSaving => _busy;
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -283,7 +289,9 @@ public sealed partial class OrganizePage : Page
     {
         _lookupCts?.Cancel();
         var cts = _lookupCts = new CancellationTokenSource();
-        var plan = await Task.Run(() => LibraryOrganizer.Plan(_tracks, CurrentRomaji()), cts.Token);
+        var tracks = _tracks;
+        var known = CurrentRomaji(); // di UI thread: _romaji juga diubah di sini
+        var plan = await Task.Run(() => LibraryOrganizer.Plan(tracks, known), cts.Token);
         var missing = plan.Artists
             .Where(a => a.NeedsRomaji && a.Source == RomajiSource.None
                         && !(_romaji.TryGetValue(a.Name, out var row) && row.FetchedUtc is not null))
@@ -376,8 +384,8 @@ public sealed partial class OrganizePage : Page
             return;
         var moves = _moves.ToList();
 
-        // Scan yang sedang berjalan sudah membaca daftar file lama
-        if (LibraryScanState.IsRunning)
+        // Scan yang sedang berjalan sudah membaca daftar file lama; Organize Files lain (halaman lain) sedang berjalan
+        if (LibraryScanState.IsRunning || LibraryScanState.IsPaused)
         {
             ShowResult("Wait for the library scan to finish, then try again.");
             return;
@@ -387,7 +395,7 @@ public sealed partial class OrganizePage : Page
                 "Their folders and file names change as shown. Lyric files move with them, and their play history, favourites, and playlists follow. Tags aren't changed, and no file is ever overwritten.",
                 "Organize"))
             return;
-        if (LibraryScanState.IsRunning)
+        if (LibraryScanState.IsRunning || LibraryScanState.IsPaused)
         {
             ShowResult("Wait for the library scan to finish, then try again.");
             return;
@@ -452,9 +460,19 @@ public sealed partial class OrganizePage : Page
         }
 
         ShowResult(error is not null
-            ? $"Stopped: {error} Songs that were already moved keep their new names, and the app finishes recording them next time it opens."
+            ? $"Stopped: {error} Songs that were already moved keep their new names, with their history, favourites, and playlists."
             : Describe(result!));
-        await ReplanAsync();
+
+        // Setelah error, yang sudah pindah dicatat oleh LibraryOrganizer.Recover: lagu diantrean dan daftar ini dibaca ulang
+        if (error is not null)
+        {
+            ReloadQueuePaths();
+            await LoadAsync();
+        }
+        else
+        {
+            await ReplanAsync();
+        }
     }
 
     private static string Describe(OrganizeResult result)
@@ -471,6 +489,24 @@ public sealed partial class OrganizePage : Page
         if (result.Moved.Count > 0)
             text.Append(" Your device follows the next time you sync it.");
         return text.ToString();
+    }
+
+    /// <summary>Lagu di antrean yang file-nya sudah dipindah (menurut riwayat pindah) memakai path barunya.</summary>
+    private static void ReloadQueuePaths()
+    {
+        try
+        {
+            var moves = App.Database.GetPathMoves();
+            App.Playback.MoveTracks(moves.Where(m => !File.Exists(m.Key) && File.Exists(m.Value))
+                .ToDictionary(m => m.Key, m => m.Value, StringComparer.OrdinalIgnoreCase));
+            App.Favourites.Reload();
+            App.Playlists.NotifyChanged();
+            App.TagEdits.MarkLibraryChanged();
+        }
+        catch (Exception)
+        {
+            // Database tidak bisa dibaca sekarang: antrean diperbaiki saat aplikasi dibuka lagi
+        }
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
