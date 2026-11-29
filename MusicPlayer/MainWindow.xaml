@@ -148,6 +148,12 @@
                     <FontIcon Glyph="&#xE95E;" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
+            <!-- Sync seluruh library dengan pemutar portabel atau kartu SD -->
+            <NavigationViewItem Content="Device" Tag="device">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE88E;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
             <!-- Playlists, seperti Apple Music. Playlist buatan sendiri dan "New Playlist" ditambahkan dari kode
                  (RefreshPlaylistItems) tepat di bawah Favourite Songs. -->
             <NavigationViewItemHeader Content="Playlists" />

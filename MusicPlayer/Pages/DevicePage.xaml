@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Device: sync seluruh library dengan pemutar portabel atau kartu SD (lihat DeviceSync). Drive lepas dikenali sendiri saat
+    dicolok. Empat tab: lagu yang belum ada di perangkat, lagu yang hanya ada di perangkat, lagu yang berbeda dari versi PC,
+    dan playlist. Yang dipilih dikerjakan lewat tombol di bawah, dengan kemajuan di halaman ini (bukan dialog), jadi lagu
+    tetap bisa diputar selama penyalinan.
+-->
+<Page
+    x:Class="MusicPlayer.Pages.DevicePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:MusicPlayer.Controls"
+    xmlns:helpers="using:MusicPlayer.Helpers"
+    xmlns:vm="using:MusicPlayer.ViewModels">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <controls:PageHeader Title="Device" />
+            <Grid ColumnSpacing="12" Margin="24,12,24,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox
+                    x:Name="DriveCombo"
+                    MinWidth="260"
+                    PlaceholderText="No device connected"
+                    AutomationProperties.Name="Device"
+                    SelectionChanged="DriveCombo_SelectionChanged">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="helpers:RemovableDrive">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock x:Name="StorageText" Foreground="{StaticResource SecondaryTextBrush}" />
+                    <ProgressBar x:Name="StorageBar" Maximum="1" MaxWidth="320" HorizontalAlignment="Left" Width="320" Visibility="Collapsed" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <ProgressRing x:Name="ReadingRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" />
+                    <Button x:Name="RefreshButton" Content="Refresh" Click="Refresh_Click" />
+                </StackPanel>
+            </Grid>
+            <TextBlock
+                x:Name="SummaryText"
+                Margin="24,12,24,0"
+                TextWrapping="Wrap"
+                Foreground="{StaticResource SecondaryTextBrush}" />
+        </StackPanel>
+
+        <SelectorBar x:Name="Tabs" Grid.Row="1" Margin="16,8,16,0" SelectionChanged="Tabs_SelectionChanged">
+            <SelectorBarItem x:Name="PcOnlyTab" Text="Only on This PC" IsSelected="True" />
+            <SelectorBarItem x:Name="DeviceOnlyTab" Text="Only on Device" />
+            <SelectorBarItem x:Name="UpdateTab" Text="Needs Update" />
+            <SelectorBarItem x:Name="PlaylistsTab" Text="Playlists" />
+        </SelectorBar>
+
+        <Grid Grid.Row="2" Margin="24,8,24,0" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <StackPanel Spacing="4">
+                <TextBlock x:Name="TabDescription" TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" />
+                <CheckBox
+                    x:Name="HideExtrasBox"
+                    Content="Hide instrumental, off vocal, and TV size versions"
+                    Checked="HideExtras_Changed"
+                    Unchecked="HideExtras_Changed" />
+            </StackPanel>
+
+            <!-- Tidak ada perangkat, atau tab yang kosong -->
+            <TextBlock
+                x:Name="EmptyText"
+                Grid.Row="1"
+                Margin="0,24,0,0"
+                TextWrapping="Wrap"
+                HorizontalAlignment="Center"
+                TextAlignment="Center"
+                Foreground="{StaticResource SecondaryTextBrush}"
+                Visibility="Collapsed" />
+
+            <ListView
+                x:Name="RowList"
+                Grid.Row="1"
+                SelectionMode="Multiple"
+                SelectionChanged="RowList_SelectionChanged">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="MinHeight" Value="52" />
+                        <Setter Property="CornerRadius" Value="4" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DeviceRow">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <TextBlock
+                                    Text="{x:Bind Subtitle}"
+                                    FontSize="12"
+                                    Foreground="{StaticResource SecondaryTextBrush}"
+                                    TextTrimming="CharacterEllipsis"
+                                    MaxLines="1" />
+                            </StackPanel>
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="{x:Bind Detail}"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource SecondaryTextBrush}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
+
+        <!-- Tombol dan kemajuan -->
+        <Border
+            Grid.Row="3"
+            Margin="24,12,24,24"
+            Padding="16,12"
+            CornerRadius="8"
+            Background="#0DFFFFFF"
+            BorderBrush="#1FFFFFFF"
+            BorderThickness="1">
+            <Grid ColumnSpacing="16" RowSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <CheckBox
+                    x:Name="ResizeBox"
+                    VerticalAlignment="Center"
+                    Checked="Resize_Changed"
+                    Unchecked="Resize_Changed">
+                    <TextBlock x:Name="ResizeText" TextWrapping="Wrap" />
+                </CheckBox>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectionText" VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}" />
+                    <Button x:Name="SelectAllButton" Content="Select All" Click="SelectAll_Click" />
+                    <Button x:Name="ActionButton" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" Click="Action_Click" />
+                    <Button x:Name="CancelButton" Content="Cancel" Visibility="Collapsed" Click="Cancel_Click" />
+                </StackPanel>
+                <StackPanel x:Name="ProgressPanel" Grid.Row="1" Grid.ColumnSpan="2" Spacing="4" Visibility="Collapsed">
+                    <TextBlock x:Name="ProgressText" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar x:Name="ProgressBar" Maximum="1" />
+                </StackPanel>
+                <TextBlock
+                    x:Name="ResultText"
+                    Grid.Row="1"
+                    Grid.ColumnSpan="2"
+                    TextWrapping="Wrap"
+                    IsTextSelectionEnabled="True"
+                    Visibility="Collapsed" />
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

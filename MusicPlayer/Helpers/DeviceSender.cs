@@ -23,7 +23,7 @@ namespace MusicPlayer.Helpers;
 /// </summary>
 public static class DeviceSender
 {
-    private const string ResizeCoversKey = "DeviceResizeCovers";
+    internal const string ResizeCoversKey = "DeviceResizeCovers";
     private const double JpegQuality = 0.9;
 
     public static async Task SendAsync(string name, IReadOnlyList<Track> tracks)
@@ -122,7 +122,7 @@ public static class DeviceSender
             TrySave(manifest, root);
         }
 
-        // 4. Playlist .m3u di root perangkat, UTF-8 tanpa BOM: dikenali pemutar portabel seperti FiiO/SNOWSKY Echo Mini
+        // 4. Playlist .m3u di root perangkat, UTF-8 tanpa BOM: dikenali pemutar portabel (diuji dengan FiiO/SNOWSKY Echo Mini)
         string playlistPath = Path.Combine(root, PlaylistFiles.SafeFileName(name) + ".m3u");
         try
         {
@@ -179,7 +179,7 @@ public static class DeviceSender
             {
                 Content = new TextBlock
                 {
-                    Text = $"Resize covers for the device: a {DeviceCover.MaxSide} px JPEG that portable players like the Echo Mini can show. Only the copies change; your library stays as it is.",
+                    Text = $"Resize covers for the device: a {DeviceCover.MaxSide} px JPEG that portable players can show. Only the copies change; your library stays as it is.",
                     TextWrapping = TextWrapping.Wrap,
                 },
                 IsChecked = AppSettings.Get(ResizeCoversKey, true),
@@ -209,7 +209,7 @@ public static class DeviceSender
     /// Cover baru untuk salinan di perangkat: JPEG baseline (enkoder JPEG Windows tidak menulis progressive), sisi terpanjang
     /// paling besar 500 px dengan perbandingan sisi yang sama. Null kalau gambarnya tidak bisa dibaca: cover dibiarkan.
     /// </summary>
-    private static async Task<byte[]?> ShrinkCoverAsync(byte[] image)
+    internal static async Task<byte[]?> ShrinkCoverAsync(byte[] image)
     {
         try
         {

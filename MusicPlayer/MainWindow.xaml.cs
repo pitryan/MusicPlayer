@@ -508,6 +508,10 @@ public sealed partial class MainWindow : Window
         // terakhir disimpan sekarang
         if (message == WM_ENDSESSION && wParam != 0)
             App.Session.SaveNow();
+
+        // Pemutar portabel atau kartu SD dicolok atau dicabut (halaman Device)
+        if (message == RemovableDrives.WM_DEVICECHANGE)
+            RemovableDrives.OnDeviceChange(wParam);
         return null;
     }
 
@@ -798,6 +802,9 @@ public sealed partial class MainWindow : Window
                 break;
             case "health":
                 ContentFrame.Navigate(typeof(LibraryHealthPage));
+                break;
+            case "device":
+                ContentFrame.Navigate(typeof(DevicePage));
                 break;
             case AllPlaylistsTag:
                 ContentFrame.Navigate(typeof(AllPlaylistsPage));
