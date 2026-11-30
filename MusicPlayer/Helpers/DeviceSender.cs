@@ -65,7 +65,8 @@ public static class DeviceSender
             {
                 manifest = DeviceManifest.Load(root);
                 DeviceCopy.RefreshIndex(root, manifest, null, token);
-                return DeviceCopy.Plan(tracks, libraryFolders, root, manifest);
+                // Riwayat pindah dari Organize Files: salinan lagu yang dipindah di PC tidak disalin dobel
+                return DeviceCopy.Plan(tracks, libraryFolders, root, manifest, App.Database.GetPathMoves());
             }, token);
         });
         if (error is not null || plan is null)

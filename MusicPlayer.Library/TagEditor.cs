@@ -69,6 +69,31 @@ public static class TagEditor
     }
 
     /// <summary>
+    /// Membaca beberapa field saja dari tag utama, tanpa gambar dan tanpa properti audio (jauh lebih ringan dari
+    /// <see cref="Read"/> untuk ratusan file). Field yang kosong tidak ada di hasilnya. Field boleh di luar TagFields.All,
+    /// misalnya tag Picard lain seperti ALBUMARTISTS.
+    /// </summary>
+    internal static Dictionary<string, string[]> ReadFields(string path, IReadOnlyList<TagField> fields)
+    {
+        using var file = TagLib.File.Create(path, ReadStyle.None);
+        var format = FormatOf(file);
+        var result = new Dictionary<string, string[]>();
+        foreach (var field in fields.Where(f => f.IsSupported(format)))
+        {
+            string[] values = format switch
+            {
+                TagFormat.Vorbis => file.GetTag(TagTypes.Xiph, false) is TagLib.Ogg.XiphComment xiph ? ReadVorbis(xiph, field) : [],
+                TagFormat.Mp4 => file.GetTag(TagTypes.Apple, false) is TagLib.Mpeg4.AppleTag apple ? ReadMp4(apple, field) : [],
+                _ => file.GetTag(TagTypes.Id3v2, false) is TagLib.Id3v2.Tag id3 ? ReadId3(id3, field) : [],
+            };
+            var clean = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(field.Trim).ToArray();
+            if (clean.Length > 0)
+                result[field.Key] = clean;
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Menulis perubahan. Hanya field di <paramref name="changes"/> yang disentuh; nilai kosong menghapus field itu.
     /// <paramref name="pictures"/> null berarti gambar tidak diubah, daftar kosong berarti semua gambar dihapus.
     /// Dengan <paramref name="frontCoverOnly"/>, <paramref name="pictures"/> hanya menggantikan cover depan: gambar lain

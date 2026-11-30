@@ -52,6 +52,9 @@ public partial class App : Application
     /// <summary>Scan otomatis saat isi folder library berubah.</summary>
     public static LibraryWatcher LibraryWatcher { get; private set; } = null!;
 
+    /// <summary>Jurnal Organize Files (lihat LibraryOrganizer.Apply), untuk menyelesaikan pemindahan yang terputus.</summary>
+    public static string OrganizeJournalPath => Path.Combine(ApplicationData.Current.LocalFolder.Path, "organize-journal.json");
+
     /// <summary>Klien MusicBrainz untuk editor tag (Look up on MusicBrainz). Satu instance, supaya batas 1 permintaan per detik berlaku di seluruh aplikasi.</summary>
     public static MusicBrainzClient MusicBrainz { get; } = new(new HttpClient { Timeout = TimeSpan.FromSeconds(20) });
 
@@ -95,6 +98,17 @@ public partial class App : Application
         // Aplikasi packaged punya folder data sendiri, terpisah dari database LibraryLab
         string databasePath = Path.Combine(ApplicationData.Current.LocalFolder.Path, "library.db");
         Database = new LibraryDatabase(databasePath);
+
+        // Organize Files yang terputus (aplikasi tertutup di tengah jalan): file yang sudah pindah dicatat di database dulu,
+        // sebelum sesi terakhir dipulihkan dan sebelum scan pertama, supaya riwayat, favorit, dan playlist-nya tidak terputus
+        try
+        {
+            LibraryOrganizer.Recover(OrganizeJournalPath, Database);
+        }
+        catch (Exception)
+        {
+            // Apa pun yang gagal di sini tidak boleh menghentikan aplikasi: dicoba lagi lain kali (jurnalnya tetap ada)
+        }
         Favourites = new FavouritesService(Database);
         Playlists = new PlaylistsService(Database);
         Playback = new PlaybackService(DispatcherQueue.GetForCurrentThread(), Database);

@@ -24,6 +24,12 @@ public sealed record DeviceCopyPlan(
     IReadOnlyList<string> Conflicts)
 {
     public long BytesToCopy => ToCopy.Sum(i => i.Size);
+
+    /// <summary>
+    /// Salinan di perangkat (path relatif) yang tercatat dari path PC lama sebuah lagu yang sudah dipindah di PC (Organize
+    /// Files). Lagunya dianggap ada di sana; DeviceSync memindahkannya ke tempat barunya.
+    /// </summary>
+    public IReadOnlySet<string> MovedCopies { get; init; } = new HashSet<string>();
 }
 
 /// <summary>Kemajuan penyalinan: file ke berapa, byte yang sudah disalin, dan nama file yang sedang disalin.</summary>
@@ -246,15 +252,29 @@ public static class DeviceCopy
     /// waktu ubah sama, di tempat salinannya) langsung dicatat sebagai salinan di <paramref name="manifest"/>, supaya perubahan di PC
     /// nanti ikut terkirim.
     /// </summary>
+    /// <param name="movedOnPc">
+    /// Riwayat pindah file library (path lama → path sekarang, LibraryDatabase.GetPathMoves). Salinan yang tercatat dari path
+    /// lama yang sudah tidak ada dianggap salinan lagu di path sekarang, dan masuk <see cref="DeviceCopyPlan.MovedCopies"/>.
+    /// </param>
     public static DeviceCopyPlan Plan(IReadOnlyList<Track> tracks, IReadOnlyList<string> libraryFolders, string root,
-        DeviceManifest manifest)
+        DeviceManifest manifest, IReadOnlyDictionary<string, string>? movedOnPc = null)
     {
         root = LibraryPaths.NormalizeFolder(root);
         var device = new DeviceLookup(manifest, libraryFolders, root, libraryOnly: false);
         var libraryOnDevice = new DeviceLookup(manifest, libraryFolders, root, libraryOnly: true);
-        var sources = manifest.Copies
-            .GroupBy(c => c.Value.Source, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        // Salinan yang tercatat langsung dari path lagu, dan salinan yang tercatat dari path lama lagu yang dipindah di PC
+        // (Salinan dari path lama milik lagu yang sudah pindah bukan salinan file yang sekarang ada di path itu.)
+        var recorded = manifest.Copies.Select(c => (Copy: c, Now: CurrentSource(c.Value, manifest.Files.GetValueOrDefault(c.Key), movedOnPc))).ToList();
+        bool Moved((KeyValuePair<string, DeviceCopyRecord> Copy, string Now) c) =>
+            !string.Equals(c.Now, c.Copy.Value.Source, StringComparison.OrdinalIgnoreCase);
+        var sources = recorded.Where(c => !Moved(c))
+            .GroupBy(c => c.Copy.Value.Source, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Copy, StringComparer.OrdinalIgnoreCase);
+        var movedSources = recorded.Where(Moved)
+            .GroupBy(c => c.Now, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Select(c => c.Copy).ToList(), StringComparer.OrdinalIgnoreCase);
+        var movedCopies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var normalizedLibrary = libraryFolders.Select(LibraryPaths.NormalizeFolder).ToList();
 
         // Folder library bisa berada di perangkat itu sendiri (misalnya H:\Music): file di sana milik library, tidak pernah ditulis
@@ -294,8 +314,25 @@ public static class DeviceCopy
             }
 
             // Salinan dari aplikasi ini: sama selama lagu aslinya tidak berubah sejak disalin
-            if (sources.TryGetValue(track.FilePath, out var copied) && manifest.Files.ContainsKey(copied.Key))
+            // Lagu yang dipindah di PC: salinannya tetap dianggap lagu ini di tempat lamanya, kalau isinya sama (stempel sama)
+            // atau tag-nya cocok. DeviceSync memindahkannya ke tempat barunya (atau menyalin ulang kalau lagunya juga
+            // berubah); di sini tidak ada yang disalin. Salinan langsung yang masih sama didahulukan.
+            bool hasDirect = sources.TryGetValue(track.FilePath, out var direct) && manifest.Files.ContainsKey(direct.Key);
+            if (!(hasDirect && SameStamp(direct.Value, source))
+                && movedSources.TryGetValue(track.FilePath, out var candidates)
+                && candidates.FirstOrDefault(c => manifest.Files.TryGetValue(c.Key, out var file) && !InLibrary(root + c.Key)
+                                                  && (SameStamp(c.Value, source) || IsSameSong(track, file, SameTrackDuration)))
+                    is { Key: not null } movedCopy)
             {
+                movedCopies.Add(movedCopy.Key);
+                playlist.Add(new DevicePlaylistEntry(track, root + movedCopy.Key));
+                onDevice++;
+                continue;
+            }
+
+            if (hasDirect)
+            {
+                var copied = direct;
                 string copyPath = root + copied.Key;
                 if (SameStamp(copied.Value, source))
                 {
@@ -354,7 +391,7 @@ public static class DeviceCopy
             copies++;
         }
 
-        return new DeviceCopyPlan(root, toCopy, playlist, onDevice, copies, changed, missing, conflicts);
+        return new DeviceCopyPlan(root, toCopy, playlist, onDevice, copies, changed, missing, conflicts) { MovedCopies = movedCopies };
 
         void AddCopy(Track track, FileInfo source, string destination, bool overwrite)
         {
@@ -384,6 +421,26 @@ public static class DeviceCopy
             if (destinations.Add(lyricsCopy))
                 toCopy.Add(new DeviceCopyItem(lyrics, lyricsCopy, from.Length, IsSong: false, Overwrite: there.Exists));
         }
+    }
+
+    /// <summary>
+    /// Path lagu sekarang untuk sumber sebuah salinan: path lama yang tercatat di riwayat pindah diganti path barunya,
+    /// kecuali file yang sekarang ada di path lama itu memang file asal salinan ini: stempelnya sama (file lain yang kemudian
+    /// dipindah ke path itu dan disalin dari sana), atau tag-nya lagu yang sama dengan salinannya (<paramref name="copy"/>;
+    /// misalnya rip baru lagu itu yang ditaruh lagi di sana).
+    /// </summary>
+    internal static string CurrentSource(DeviceCopyRecord record, DeviceFile? copy, IReadOnlyDictionary<string, string>? movedOnPc)
+    {
+        if (movedOnPc is null || !movedOnPc.TryGetValue(record.Source, out string? current))
+            return record.Source;
+        var there = new FileInfo(record.Source);
+        if (!there.Exists)
+            return current;
+        if (SameStamp(record, there))
+            return record.Source;
+        return copy is not null && IsSameSong(TagReader.Read(record.Source, FileStamp.From(there), out _), copy, SameTrackDuration)
+            ? record.Source
+            : current;
     }
 
     internal static bool SameStamp(DeviceCopyRecord record, FileInfo source) =>

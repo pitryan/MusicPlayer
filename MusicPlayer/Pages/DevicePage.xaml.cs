@@ -156,7 +156,8 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
                 var tracks = App.Database.GetTracks();
                 var manifest = DeviceManifest.Load(drive.Root);
                 DeviceCopy.RefreshIndex(drive.Root, manifest, null, cts.Token);
-                return (DeviceSync.Analyze(tracks, folders, drive.Root, manifest), folders);
+                // Riwayat pindah dari Organize Files: salinan lagu yang dipindah di PC cukup dipindah di perangkat
+                return (DeviceSync.Analyze(tracks, folders, drive.Root, manifest, App.Database.GetPathMoves()), folders);
             }, cts.Token);
             if (cts.IsCancellationRequested)
                 return;
@@ -285,7 +286,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
 
             case Tab.Update:
                 rows = AlbumRows(state.Songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate));
-                TabDescription.Text = $"Songs on {drive.ShortName} that differ from this PC: edited tags, another version, or another folder. Update replaces them with the version on this PC, in the same folders as on this PC."
+                TabDescription.Text = $"Songs on {drive.ShortName} that differ from this PC: edited tags, another version, or another folder. Update replaces them with the version on this PC, in the same folders as on this PC. Songs that were only renamed on this PC are moved on {drive.ShortName} without copying them again."
                     + (state.NewLyrics.Count > 0 ? $" {Formatters.Count(state.NewLyrics.Count, "new lyrics file")} for songs already there are sent too." : "");
                 empty = state.NewLyrics.Count > 0
                     ? $"Only lyrics to send: {Formatters.Count(state.NewLyrics.Count, "new lyrics file")}."
@@ -341,7 +342,10 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
         {
             Title = g.Key.Album,
             Subtitle = g.Key.Artist,
-            Detail = $"{Formatters.Count(g.Count(), "song")} · {Formatters.FileSize(g.Sum(s => s.Track.FileSize))}",
+            // Lagu yang hanya dipindah di PC tidak disalin ulang, jadi ukurannya tidak dihitung
+            Detail = g.All(s => s.Moved)
+                ? $"{Formatters.Count(g.Count(), "song")} · renamed on this PC"
+                : $"{Formatters.Count(g.Count(), "song")} · {Formatters.FileSize(g.Where(s => !s.Moved).Sum(s => s.Track.FileSize))}",
             Songs = g.OrderBy(s => s.Track.DiscNumber).ThenBy(s => s.Track.TrackNumber).ToList(),
         })
         .ToList();
@@ -408,7 +412,8 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
                 var songs = selected.SelectMany(r => r.Songs).ToList();
                 // Lagu baru; lagu yang pindah folder butuh tempat untuk satu batch (versi barunya tersalin sebelum versi lamanya
                 // dihapus); lagu yang diganti di tempatnya cukup tempat untuk satu salinan sementara
-                var updates = songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate).ToList();
+                // Lagu yang hanya dipindah (Moved) tidak butuh tempat
+                var updates = songs.Where(s => s.Status == DeviceSongStatus.NeedsUpdate && !s.Moved).ToList();
                 bool InPlace(DeviceSongState s) => string.Equals(s.DevicePath, s.Target, StringComparison.OrdinalIgnoreCase);
                 long needed = songs.Where(s => s.Status == DeviceSongStatus.PcOnly).Sum(s => s.Track.FileSize)
                               + updates.Where(s => !InPlace(s)).OrderByDescending(s => s.Track.FileSize).Take(DeviceSync.BatchSize).Sum(s => s.Track.FileSize)
@@ -440,10 +445,13 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
     {
         var text = new StringBuilder(result.Copied switch
         {
+            0 when result.Moved > 0 => "",
             0 when update => "Lyrics sent.",
             0 => "Nothing was copied.",
             _ => $"{Formatters.Count(result.Copied, "song")} {(update ? "updated on" : "copied to")} {drive.ShortName}.",
         });
+        if (result.Moved > 0)
+            text.Append($"{(text.Length > 0 ? " " : "")}{Formatters.Count(result.Moved, "song")} moved to {(result.Moved == 1 ? "its" : "their")} new folder on {drive.ShortName}.");
         if (result.Removed > 0)
             text.Append($" {Formatters.Count(result.Removed, "old version")} in other folders {(result.Removed == 1 ? "was" : "were")} removed.");
         if (result.Skipped.Count > 0)
@@ -632,8 +640,11 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
 
         var progress = new Progress<DeviceCopyProgress>(p =>
         {
-            ProgressText.Text = $"Copying {p.FileNumber} of {p.FileCount} · {Formatters.FileSize(p.BytesDone)} of {Formatters.FileSize(p.BytesTotal)} · {p.FileName}";
-            ProgressBar.Value = p.BytesTotal > 0 ? (double)p.BytesDone / p.BytesTotal : 0;
+            // Lagu yang hanya dipindah (lihat DeviceSync.SendAsync) tidak punya byte untuk disalin
+            ProgressText.Text = p.BytesTotal > 0
+                ? $"Copying {p.FileNumber} of {p.FileCount} · {Formatters.FileSize(p.BytesDone)} of {Formatters.FileSize(p.BytesTotal)} · {p.FileName}"
+                : $"Moving {p.FileNumber} of {p.FileCount} · {p.FileName}";
+            ProgressBar.Value = p.BytesTotal > 0 ? (double)p.BytesDone / p.BytesTotal : p.FileCount > 0 ? (double)p.FileNumber / p.FileCount : 0;
         });
 
         string message;

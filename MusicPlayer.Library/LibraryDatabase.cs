@@ -15,6 +15,13 @@ public sealed record RelocateFolderResult(RelocateFolderStatus Status, string Fo
 /// <summary>Hasil PreviewRelocation: jumlah lagu di folder lama, dan berapa di antaranya ada di lokasi baru.</summary>
 public sealed record RelocationPreview(int Songs, int Found);
 
+/// <summary>
+/// Romaji nama artis yang tersimpan: dari MusicBrainz (<paramref name="MusicBrainz"/> null dengan
+/// <paramref name="FetchedUtc"/> terisi berarti tidak ada alias yang cocok), dan pilihan pengguna (<paramref name="User"/>;
+/// teks kosong berarti sengaja tanpa romaji).
+/// </summary>
+public sealed record ArtistRomaji(string Name, string? Mbid, string? MusicBrainz, DateTime? FetchedUtc, string? User);
+
 public sealed record LibraryStats(
     int Tracks, TimeSpan TotalDuration, int Flac, int Mp3, int HiRes,
     int Albums, int Artists, int WithCover, int WithLyrics);
@@ -242,6 +249,147 @@ public sealed class LibraryDatabase
             Execute(connection, $"DELETE FROM {table} WHERE rowid = $id", ("$id", row.RowId));
         }
         return rows.Count;
+    }
+
+    /// <summary>
+    /// File library yang sudah dipindah atau diganti namanya di disk (Organize Files): path lagunya diganti, beserta riwayat
+    /// putar, favorit, isi playlist, dan hasil pemeriksaan kualitasnya, seperti <see cref="RelocateFolder"/>. Perpindahannya
+    /// dicatat di riwayat pindah (<see cref="GetPathMoves"/>) untuk Device sync. Aman dijalankan ulang untuk pasangan yang
+    /// sama (pemulihan setelah aplikasi tertutup di tengah jalan): baris yang sudah di path barunya tidak berubah.
+    /// </summary>
+    /// <param name="run">Jurnal Organize Files asal pemindahan ini; jumlah yang sudah dicatat (<paramref name="committed"/>)
+    /// disimpan di transaksi yang sama (lihat <see cref="GetOrganizeCommitted"/>).</param>
+    public void MoveFiles(IReadOnlyList<(string Old, string New)> moves, DateTime nowUtc, string? run = null, int committed = 0)
+    {
+        if (moves.Count == 0 && run is null)
+            return;
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        if (run is not null)
+        {
+            Execute(connection, "INSERT OR REPLACE INTO organize_runs (run_id, committed) VALUES ($run, $committed)",
+                ("$run", run), ("$committed", committed));
+        }
+        foreach (var (old, moved) in moves)
+        {
+            if (string.Equals(old, moved, StringComparison.Ordinal))
+                continue;
+            MovePath(connection, "tracks", old, moved, keepEarliest: "added_utc",
+                extraSet: ", folder = $folder", ("$folder", Path.GetDirectoryName(moved) ?? ""));
+            MovePath(connection, "plays", old, moved);
+            MovePath(connection, "favourites", old, moved, keepEarliest: "added_utc");
+            MovePath(connection, "playlist_items", old, moved);
+            MovePath(connection, "quality_reports", old, moved);
+
+            // Riwayat pindah tetap satu langkah: yang dulu pindah ke path lama sekarang menunjuk ke path baru. Catatan file
+            // lain yang dulu meninggalkan path baru ini tetap ada (file itu masih di tempat barunya); DeviceCopy.CurrentSource
+            // membedakannya dari file yang sekarang ada di sana lewat stempel salinannya.
+            Execute(connection, "UPDATE path_moves SET new_path = $new, moved_utc = $now WHERE new_path = $old",
+                ("$new", moved), ("$old", old), ("$now", nowUtc.Ticks));
+            Execute(connection, "INSERT OR REPLACE INTO path_moves (old_path, new_path, moved_utc) VALUES ($old, $new, $now)",
+                ("$old", old), ("$new", moved), ("$now", nowUtc.Ticks));
+        }
+        if (moves.Count > 0)
+            Execute(connection, "DELETE FROM path_moves WHERE old_path = new_path");
+        transaction.Commit();
+    }
+
+    /// <summary>Berapa pemindahan dari jurnal Organize Files ini yang sudah dicatat di database (0 kalau belum ada).</summary>
+    public int GetOrganizeCommitted(string run)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT committed FROM organize_runs WHERE run_id = $run";
+        command.Parameters.AddWithValue("$run", run);
+        return command.ExecuteScalar() is long count ? (int)count : 0;
+    }
+
+    /// <summary>Jurnal Organize Files ini sudah selesai dan dihapus.</summary>
+    public void ForgetOrganizeRun(string run) =>
+        WithConnection(connection => Execute(connection, "DELETE FROM organize_runs WHERE run_id = $run", ("$run", run)));
+
+    /// <summary>
+    /// Mengganti satu path di satu tabel. Kalau path barunya sudah dipakai baris lain di tabel yang path-nya unik, baris
+    /// lama dibuang (tanggal di <paramref name="keepEarliest"/> diambil yang paling awal), seperti MovePaths.
+    /// </summary>
+    private static void MovePath(SqliteConnection connection, string table, string old, string moved, string? keepEarliest = null,
+        string extraSet = "", params (string Name, object? Value)[] extra)
+    {
+        var parameters = new List<(string, object?)> { ("$old", old), ("$new", moved) };
+        parameters.AddRange(extra);
+        Execute(connection, $"UPDATE OR IGNORE {table} SET path = $new{extraSet} WHERE path = $old", parameters.ToArray());
+
+        // Masih ada di path lama: path barunya sudah dipakai baris lain (UNIQUE ... COLLATE NOCASE)
+        if (string.Equals(old, moved, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (keepEarliest is not null)
+        {
+            Execute(connection,
+                $"""
+                UPDATE {table} SET {keepEarliest} = min({keepEarliest}, (SELECT min({keepEarliest}) FROM {table} WHERE path = $old))
+                WHERE path = $new AND EXISTS (SELECT 1 FROM {table} WHERE path = $old)
+                """,
+                ("$old", old), ("$new", moved));
+        }
+        Execute(connection, $"DELETE FROM {table} WHERE path = $old", ("$old", old));
+    }
+
+    /// <summary>
+    /// Riwayat pindah dari <see cref="MoveFiles"/>: path lama → path sekarang. Untuk Device sync, yang mengenali salinan
+    /// di perangkat dari path PC saat disalin.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> GetPathMoves()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT old_path, new_path FROM path_moves";
+        using var reader = command.ExecuteReader();
+        var moves = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read())
+            moves.TryAdd(reader.GetString(0), reader.GetString(1));
+        return moves;
+    }
+
+    // ── Romaji nama artis (Organize Files) ───────────────────
+
+    public IReadOnlyList<ArtistRomaji> GetArtistRomaji()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name, mbid, musicbrainz, fetched_utc, user FROM artist_romaji";
+        using var reader = command.ExecuteReader();
+        var list = new List<ArtistRomaji>();
+        while (reader.Read())
+        {
+            list.Add(new ArtistRomaji(
+                reader.GetString(0),
+                Text(reader, 1),
+                Text(reader, 2),
+                reader.IsDBNull(3) ? null : new DateTime(reader.GetInt64(3), DateTimeKind.Utc),
+                Text(reader, 4)));
+        }
+        return list;
+    }
+
+    /// <summary>Hasil mencari romaji di MusicBrainz (null: tidak ada alias yang cocok). Pilihan pengguna tidak berubah.</summary>
+    public void SaveMusicBrainzRomaji(string name, string? mbid, string? romaji, DateTime nowUtc) =>
+        WithConnection(connection => Execute(connection, """
+            INSERT INTO artist_romaji (name, mbid, musicbrainz, fetched_utc) VALUES ($name, $mbid, $romaji, $now)
+            ON CONFLICT(name) DO UPDATE SET mbid = coalesce(excluded.mbid, mbid), musicbrainz = excluded.musicbrainz,
+                fetched_utc = excluded.fetched_utc
+            """, ("$name", name), ("$mbid", mbid), ("$romaji", romaji), ("$now", nowUtc.Ticks)));
+
+    /// <summary>Romaji pilihan pengguna: teks kosong berarti sengaja tanpa romaji, null berarti kembali ke yang otomatis.</summary>
+    public void SaveUserRomaji(string name, string? romaji) =>
+        WithConnection(connection => Execute(connection, """
+            INSERT INTO artist_romaji (name, user) VALUES ($name, $user)
+            ON CONFLICT(name) DO UPDATE SET user = excluded.user
+            """, ("$name", name), ("$user", romaji?.Trim())));
+
+    private void WithConnection(Action<SqliteConnection> action)
+    {
+        using var connection = Open();
+        action(connection);
     }
 
     /// <summary>
@@ -1538,6 +1686,32 @@ public sealed class LibraryDatabase
                 added_utc   INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS ix_playlist_items ON playlist_items(playlist_id, position);
+
+            -- Romaji nama artis untuk folder (Organize Files): dari alias MusicBrainz (musicbrainz NULL dengan fetched_utc
+            -- terisi berarti sudah dicari tapi tidak ada), dan pilihan pengguna (user; '' berarti sengaja tanpa romaji).
+            CREATE TABLE IF NOT EXISTS artist_romaji (
+                name        TEXT PRIMARY KEY COLLATE NOCASE,
+                mbid        TEXT,
+                musicbrainz TEXT,
+                fetched_utc INTEGER,
+                user        TEXT
+            );
+
+            -- File library yang dipindah atau diganti namanya oleh aplikasi ini (Organize Files): path lama dan path
+            -- sekarang, supaya Device sync tahu salinan di perangkat milik lagu yang mana dan cukup memindahkannya.
+            CREATE TABLE IF NOT EXISTS path_moves (
+                old_path  TEXT PRIMARY KEY COLLATE NOCASE,
+                new_path  TEXT NOT NULL COLLATE NOCASE,
+                moved_utc INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_path_moves_new ON path_moves(new_path);
+
+            -- Organize Files yang sedang berjalan: berapa pemindahan dari jurnalnya yang sudah dicatat di database. Ditulis
+            -- di transaksi yang sama dengan path-nya, jadi pemulihan tidak pernah menerapkan satu pemindahan dua kali.
+            CREATE TABLE IF NOT EXISTS organize_runs (
+                run_id    TEXT PRIMARY KEY,
+                committed INTEGER NOT NULL
+            );
             """);
 
         // Migrasi: setiap perubahan skema menaikkan user_version satu angka

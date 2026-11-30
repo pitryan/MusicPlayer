@@ -143,7 +143,7 @@ public sealed class LyricsFinder
     /// disalin dari Mac bisa menyimpan huruf seperti "ド" sebagai dua karakter (ト + tanda dakuten), sehingga terlihat
     /// sama tapi tidak sama persis.
     /// </summary>
-    private static string? FindLrcFile(string trackPath)
+    internal static string? FindLrcFile(string trackPath)
     {
         try
         {

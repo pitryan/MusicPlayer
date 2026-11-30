@@ -27,10 +27,53 @@ public static class LibraryScanState
     /// </summary>
     public static Task ScanAsync(LibraryDatabase database)
     {
+        // Selama file library dipindah (Organize Files), scan menunggu: scan di tengahnya akan melihat lagu di path baru
+        // sebagai lagu baru dan lagu di path lama sebagai lagu yang terhapus
+        if (_pauses > 0)
+        {
+            _afterPause ??= new TaskCompletionSource();
+            _pausedDatabase = database;
+            return _afterPause.Task;
+        }
+
         // IsRunning, bukan _running, yang menandai scan aktif: RunAsync sudah mengisinya sebelum await pertama
         if (!IsRunning)
             _running = RunAsync(database);
         return _running!;
+    }
+
+    private static int _pauses;
+    private static TaskCompletionSource? _afterPause;
+    private static LibraryDatabase? _pausedDatabase;
+
+    /// <summary>Ada yang sedang menahan scan (lihat <see cref="Pause"/>).</summary>
+    public static bool IsPaused => _pauses > 0;
+
+    /// <summary>
+    /// Menahan scan sampai hasilnya di-Dispose (di UI thread). Scan yang diminta selama itu dijalankan sesudahnya. Jangan
+    /// dipanggil selagi scan berjalan (<see cref="IsRunning"/>): scan itu tidak ikut tertahan.
+    /// </summary>
+    public static IDisposable Pause()
+    {
+        _pauses++;
+        return new Resume();
+    }
+
+    private sealed class Resume : IDisposable
+    {
+        private bool _done;
+
+        public void Dispose()
+        {
+            if (_done)
+                return;
+            _done = true;
+            if (--_pauses > 0 || _afterPause is not { } waiting || _pausedDatabase is not { } database)
+                return;
+            _afterPause = null;
+            _pausedDatabase = null;
+            _ = ScanAsync(database).ContinueWith(_ => waiting.TrySetResult(), TaskScheduler.FromCurrentSynchronizationContext());
+        }
     }
 
     private static async Task RunAsync(LibraryDatabase database)

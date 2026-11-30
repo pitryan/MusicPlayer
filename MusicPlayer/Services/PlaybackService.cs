@@ -1690,6 +1690,19 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// File lagu yang dipindah atau diganti namanya (Organize Files, path lama → path baru): lagu sekarang, antrean, dan
+    /// daftar Previous memakai path barunya, seperti <see cref="RelocateTracks"/>.
+    /// </summary>
+    public void MoveTracks(IReadOnlyDictionary<string, string> moved)
+    {
+        Track? Moved(Track track) => moved.TryGetValue(track.FilePath, out string? path)
+            ? track with { FilePath = path, FolderPath = System.IO.Path.GetDirectoryName(path) ?? "" }
+            : null;
+
+        ChangeQueue(() => _queue.ReplaceTracks(Moved));
+    }
+
+    /// <summary>
     /// Menjalankan perubahan antrean yang bisa mengganti lagu sekarang, lalu memberi tahu tampilan kalau memang berganti.
     /// Antrean tidak mengganti objek lagu yang isinya sama, jadi membandingkan objeknya sama dengan SetProperty.
     /// </summary>

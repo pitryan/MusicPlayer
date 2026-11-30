@@ -148,6 +148,12 @@
                     <FontIcon Glyph="&#xE95E;" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
+            <!-- Nama folder dan file library disusun ulang dari tag: artis utama (dengan romaji), album, nomor judul -->
+            <NavigationViewItem Content="Organize Files" Tag="organize">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
             <!-- Sync seluruh library dengan pemutar portabel atau kartu SD -->
             <NavigationViewItem Content="Device" Tag="device">
                 <NavigationViewItem.Icon>

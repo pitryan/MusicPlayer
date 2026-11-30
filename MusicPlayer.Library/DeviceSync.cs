@@ -20,7 +20,14 @@ public enum DeviceSongStatus
 
 /// <summary>Satu lagu library dan keadaannya: <paramref name="DevicePath"/> adalah file-nya di perangkat sekarang (null kalau belum
 /// ada), <paramref name="Target"/> adalah tempatnya menurut struktur folder PC.</summary>
-public sealed record DeviceSongState(Track Track, DeviceSongStatus Status, string? DevicePath, string Target);
+public sealed record DeviceSongState(Track Track, DeviceSongStatus Status, string? DevicePath, string Target)
+{
+    /// <summary>
+    /// Lagu ini dipindah atau diganti namanya di PC dan isinya sama dengan salinannya: <see cref="DeviceSync.SendAsync"/> cukup
+    /// memindahkan salinan di <see cref="DevicePath"/> ke <see cref="Target"/>, tanpa menyalin ulang audionya.
+    /// </summary>
+    public bool Moved { get; init; }
+}
 
 /// <summary>Lagu di perangkat yang tidak ada di library, dengan path relatif terhadap root perangkat dan tag-nya.</summary>
 public sealed record DeviceOnlyFile(string RelativePath, DeviceFile File);
@@ -35,6 +42,9 @@ public sealed record DeviceSyncState(
 {
     /// <summary>Folder library saat dibandingkan. File di folder library yang berada di perangkat itu sendiri tidak pernah ditulis.</summary>
     public IReadOnlyList<string> LibraryFolders { get; init; } = [];
+
+    /// <summary>Riwayat pindah file library saat dibandingkan (path lama → path sekarang).</summary>
+    public IReadOnlyDictionary<string, string> MovedOnPc { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>Hasil <see cref="DeviceSync.SendAsync"/>.</summary>
@@ -42,6 +52,9 @@ public sealed record DeviceSendResult(int Copied, int Removed, IReadOnlyList<str
 {
     /// <summary>Lagu yang salinannya tidak cocok dengan file PC-nya: tidak dipasang, dan dicoba lagi lain kali.</summary>
     public IReadOnlyList<string> Rejected { get; init; } = [];
+
+    /// <summary>Lagu yang dipindah atau diganti namanya di perangkat, mengikuti PC, tanpa disalin ulang.</summary>
+    public int Moved { get; init; }
 }
 
 /// <summary>Satu lagu dari perangkat yang disalin ke library.</summary>
@@ -73,14 +86,17 @@ public static class DeviceSync
     /// Membandingkan seluruh library dengan perangkat (<paramref name="manifest"/> sudah dibaca dengan RefreshIndex). Lagu yang
     /// identik di tempatnya dicatat sebagai salinan di <paramref name="manifest"/>, seperti DeviceCopy.Plan. Salinan tercatat yang
     /// lagu PC-nya tidak berubah dianggap sama walaupun tempatnya lain dari struktur PC (misalnya lagu yang disalin ke library dari
-    /// perangkat ke folder pilihan pengguna).
+    /// perangkat ke folder pilihan pengguna). Lagu yang dipindah di PC (<paramref name="movedOnPc"/>, riwayat dari
+    /// LibraryDatabase.GetPathMoves) berstatus NeedsUpdate dengan tempat barunya sebagai Target: salinannya dipindah
+    /// (<see cref="DeviceSongState.Moved"/>), atau disalin ulang kalau lagunya juga berubah.
     /// </summary>
     public static DeviceSyncState Analyze(IReadOnlyList<Track> library, IReadOnlyList<string> libraryFolders, string root,
-        DeviceManifest manifest)
+        DeviceManifest manifest, IReadOnlyDictionary<string, string>? movedOnPc = null)
     {
         root = LibraryPaths.NormalizeFolder(root);
+        movedOnPc ??= new Dictionary<string, string>();
         var available = library.Where(t => File.Exists(t.FilePath)).ToList();
-        var plan = DeviceCopy.Plan(available, libraryFolders, root, manifest);
+        var plan = DeviceCopy.Plan(available, libraryFolders, root, manifest, movedOnPc);
         var copies = plan.ToCopy.Where(i => i.IsSong).ToDictionary(i => i.Source, StringComparer.OrdinalIgnoreCase);
 
         var songs = new List<DeviceSongState>();
@@ -101,6 +117,36 @@ public static class DeviceSync
             }
 
             onDevice.Add(entry.DevicePath);
+
+            // Salinan lagu yang dipindah di PC: dipindah ke tempat barunya kalau isinya masih sama
+            string relative = entry.DevicePath[root.Length..];
+            if (plan.MovedCopies.Contains(relative) && manifest.Copies.TryGetValue(relative, out var movedRecord))
+            {
+                bool same = DeviceCopy.SameStamp(movedRecord, new FileInfo(track.FilePath));
+
+                // Salinan yang memang tidak mengikuti struktur PC (lagu yang disalin ke library dari perangkat, ke folder
+                // pilihan pengguna): tetap di tempatnya, seperti sebelum dipindah di PC
+                string oldTarget = DeviceCopy.DestinationFor(movedRecord.Source, libraryFolders, root);
+                bool chosenPlace = !string.Equals(entry.DevicePath, oldTarget, StringComparison.OrdinalIgnoreCase);
+                if (same && (chosenPlace || string.Equals(entry.DevicePath, target, StringComparison.Ordinal)))
+                {
+                    // Sudah di tempat barunya (misalnya dipindah dua kali), atau di tempat pilihan pengguna: cukup catatannya
+                    // yang diperbarui
+                    manifest.Copies[relative] = movedRecord with { Source = track.FilePath };
+                    songs.Add(new DeviceSongState(track, DeviceSongStatus.Synced, entry.DevicePath, chosenPlace ? entry.DevicePath : target));
+                }
+                else if (chosenPlace)
+                {
+                    // Lagunya juga berubah: diganti di tempatnya
+                    songs.Add(new DeviceSongState(track, DeviceSongStatus.NeedsUpdate, entry.DevicePath, entry.DevicePath));
+                }
+                else
+                {
+                    songs.Add(new DeviceSongState(track, DeviceSongStatus.NeedsUpdate, entry.DevicePath, target) { Moved = same });
+                }
+                continue;
+            }
+
             bool libraryOnDevice = LibraryPaths.IsUnder(track.FilePath, root)
                 || libraryFolders.Any(f => LibraryPaths.IsUnder(entry.DevicePath, LibraryPaths.NormalizeFolder(f)));
             bool synced = libraryOnDevice
@@ -130,7 +176,7 @@ public static class DeviceSync
             .Select(f => new DeviceOnlyFile(f.Key, f.Value))
             .OrderBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        return new DeviceSyncState(root, manifest, songs, deviceOnly, newLyrics) { LibraryFolders = libraryFolders };
+        return new DeviceSyncState(root, manifest, songs, deviceOnly, newLyrics) { LibraryFolders = libraryFolders, MovedOnPc = movedOnPc };
     }
 
     /// <summary>
@@ -152,7 +198,8 @@ public static class DeviceSync
 
         var work = new List<(DeviceSongState Song, List<DeviceCopyItem> Items)>();
         var skipped = new List<string>();
-        foreach (var song in songs.Where(s => s.Status is DeviceSongStatus.PcOnly or DeviceSongStatus.NeedsUpdate))
+        var moves = songs.Where(s => s is { Status: DeviceSongStatus.NeedsUpdate, Moved: true, DevicePath: not null }).ToList();
+        foreach (var song in songs.Where(s => s.Status is DeviceSongStatus.PcOnly or DeviceSongStatus.NeedsUpdate && !s.Moved))
         {
             string target = song.Target;
             bool inPlace = song.DevicePath is { } current && string.Equals(current, target, StringComparison.OrdinalIgnoreCase);
@@ -181,8 +228,62 @@ public static class DeviceSync
         var lyricsOnly = includeNewLyrics
             ? state.NewLyrics.Where(i => !sending.Contains(i.Destination) && !InLibrary(i.Destination)).ToList()
             : [];
-        int totalFiles = work.Sum(w => w.Items.Count) + lyricsOnly.Count;
+        int totalFiles = work.Sum(w => w.Items.Count) + lyricsOnly.Count + moves.Count;
         long totalBytes = work.Sum(w => w.Items.Sum(i => i.Size)) + lyricsOnly.Sum(i => i.Size);
+
+        // Lagu yang hanya dipindah di PC: salinannya cukup dipindah di perangkat, lebih dulu, karena cepat
+        int movedCount = 0;
+        if (moves.Count > 0)
+        {
+            var movedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                // Diulang selama masih ada yang berhasil: lagu yang tempat barunya baru dikosongkan lagu lain (dua lagu yang
+                // bertukar urutan di PC) dicoba lagi
+                var waiting = moves;
+                bool progressMade = true;
+                while (waiting.Count > 0 && progressMade)
+                {
+                    progressMade = false;
+                    var next = new List<DeviceSongState>();
+                    foreach (var song in waiting)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        progress?.Report(new DeviceCopyProgress(movedCount + 1, totalFiles, 0, totalBytes, Path.GetFileName(song.Target)));
+                        if (MoveOnDevice(song, root, manifest, InLibrary, state.MovedOnPc))
+                        {
+                            movedPaths[song.DevicePath!] = song.Target;
+                            movedCount++;
+                            progressMade = true;
+                            if (movedCount % BatchSize == 0)
+                                TrySave(manifest, root);
+                        }
+                        else
+                        {
+                            next.Add(song);
+                        }
+                    }
+                    waiting = next;
+                }
+                skipped.AddRange(waiting.Select(s => s.Target));
+            }
+            finally
+            {
+                TrySave(manifest, root);
+                if (movedPaths.Count > 0)
+                {
+                    try
+                    {
+                        UpdatePlaylists(root, movedPaths);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Perangkat terputus: playlist yang belum diperbarui menunjuk ke path lama
+                    }
+                }
+            }
+        }
+
         if (lyricsOnly.Count > 0)
         {
             var lyricsPlan = new DeviceCopyPlan(root, lyricsOnly, [], 0, 0, 0, 0, []);
@@ -198,7 +299,7 @@ public static class DeviceSync
             }
         }
 
-        int filesBefore = lyricsOnly.Count, copied = 0, removed = 0;
+        int filesBefore = lyricsOnly.Count + moves.Count, copied = 0, removed = 0;
         var rejected = new List<string>();
         long bytesBefore = lyricsOnly.Sum(i => i.Size);
         foreach (var batch in work.Chunk(BatchSize))
@@ -232,7 +333,7 @@ public static class DeviceSync
             {
                 // Juga kalau batch ini terputus: lagu yang sudah selesai tersalin dibereskan sekarang, supaya versi lamanya tidak
                 // tertinggal sebagai duplikat dan playlist tidak menunjuk ke file yang sudah dihapus
-                var (done, gone, error) = Finish(batch.Select(b => b.Song), root, manifest);
+                var (done, gone, error) = Finish(batch.Select(b => b.Song), root, manifest, state.MovedOnPc);
                 copied += done;
                 removed += gone;
                 TrySave(manifest, root);
@@ -244,7 +345,77 @@ public static class DeviceSync
             bytesBefore += items.Sum(i => i.Size);
         }
 
-        return new DeviceSendResult(copied, removed, skipped) { Rejected = rejected };
+        return new DeviceSendResult(copied, removed, skipped) { Rejected = rejected, Moved = movedCount };
+    }
+
+    /// <summary>
+    /// Memindah salinan lagu yang dipindah di PC ke tempat barunya di perangkat (beserta .lrc-nya), tanpa menyalin ulang.
+    /// Hanya kalau salinan itu tercatat dari lagu ini, file-nya tidak berubah sejak dibaca, lagu PC-nya masih sama dengan saat
+    /// disalin, dan tempat barunya kosong. False: tidak ada yang diubah.
+    /// </summary>
+    private static bool MoveOnDevice(DeviceSongState song, string root, DeviceManifest manifest, Func<string, bool> inLibrary,
+        IReadOnlyDictionary<string, string> movedOnPc)
+    {
+        string old = song.DevicePath!, target = song.Target;
+        if (!LibraryPaths.IsUnder(old, root) || !LibraryPaths.IsUnder(target, root) || inLibrary(old) || inLibrary(target)
+            || LibraryPaths.IsUnder(song.Track.FilePath, root))
+            return false;
+
+        string oldRelative = old[root.Length..], newRelative = target[root.Length..];
+        if (!manifest.Copies.TryGetValue(oldRelative, out var record) || !manifest.Files.TryGetValue(oldRelative, out var file)
+            || !IsCopyOf(record, file, song.Track, movedOnPc) || !DeviceCopy.SameStamp(record, new FileInfo(song.Track.FilePath)))
+            return false;
+
+        var info = new FileInfo(old);
+        bool sameFile = string.Equals(old, target, StringComparison.OrdinalIgnoreCase);
+        if (!info.Exists || info.Length != file.Size || (!sameFile && File.Exists(target)))
+            return false;
+
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Move(old, target, overwrite: false);
+        manifest.Files.Remove(oldRelative);
+        manifest.Copies.Remove(oldRelative);
+        manifest.Files[newRelative] = file;
+        manifest.Copies[newRelative] = record with { Source = song.Track.FilePath };
+
+        // Lirik ikut pindah, kecuali tempat barunya sudah berisi .lrc lain (dibiarkan, tidak ditimpa)
+        string oldLyrics = Path.ChangeExtension(old, ".lrc"), newLyrics = Path.ChangeExtension(target, ".lrc");
+        try
+        {
+            if (File.Exists(oldLyrics) && (sameFile || !File.Exists(newLyrics)))
+                File.Move(oldLyrics, newLyrics, overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Liriknya tertinggal di tempat lama; lagunya sudah pindah
+        }
+
+        if (!sameFile)
+            RemoveEmptyFolders(Path.GetDirectoryName(old), root);
+        return true;
+    }
+
+    /// <summary>Salinan ini tercatat dari lagu ini: dari path-nya sekarang, atau dari path lama yang sudah dipindah ke sana.</summary>
+    private static bool IsCopyOf(DeviceCopyRecord record, DeviceFile copy, Track track, IReadOnlyDictionary<string, string> movedOnPc) =>
+        string.Equals(DeviceCopy.CurrentSource(record, copy, movedOnPc), track.FilePath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Folder yang jadi kosong ikut dihapus, sampai root perangkat.</summary>
+    private static void RemoveEmptyFolders(string? folder, string root)
+    {
+        // Folder yang tidak bisa dihapus (misalnya sedang dibuka Windows) dibiarkan: lagunya sudah beres, dan error di sini
+        // tidak boleh menghentikan sync lagu berikutnya
+        try
+        {
+            while (folder is not null && folder.Length > root.Length && Directory.Exists(folder)
+                   && !Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                Directory.Delete(folder);
+                folder = Path.GetDirectoryName(folder);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>
@@ -252,7 +423,8 @@ public static class DeviceSync
     /// dan perbarui playlist. Lagu yang belum selesai dilewati. Error pertama dikembalikan, tidak dilempar, supaya pemanggil
     /// (sering di blok finally) tetap bisa menyimpan catatan sync.
     /// </summary>
-    private static (int Done, int Removed, Exception? Error) Finish(IEnumerable<DeviceSongState> songs, string root, DeviceManifest manifest)
+    private static (int Done, int Removed, Exception? Error) Finish(IEnumerable<DeviceSongState> songs, string root, DeviceManifest manifest,
+        IReadOnlyDictionary<string, string> movedOnPc)
     {
         int done = 0;
         var moved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -284,7 +456,7 @@ public static class DeviceSync
                 done++;
 
                 if (song.DevicePath is { } old && !string.Equals(old, song.Target, StringComparison.OrdinalIgnoreCase)
-                    && File.Exists(old) && IsCounterpart(song.Track, old, root, manifest))
+                    && File.Exists(old) && (IsCounterpart(song.Track, old, root, manifest) || IsMovedCopy(song.Track, old, root, manifest, movedOnPc)))
                 {
                     DeleteOld(old, song.Target, root, manifest);
                     moved[old] = song.Target;
@@ -472,6 +644,23 @@ public static class DeviceSync
                && album.Length > 0 && DeviceCopy.Normalize(old.Album) == album;
     }
 
+    /// <summary>
+    /// Salinan lama lagu yang dipindah di PC lalu diubah (misalnya tag-nya diedit, jadi disalin ulang ke tempat barunya):
+    /// catatan sync menyebut file itu salinan dari path lama lagu ini, file itu tidak berubah sejak disalin (catatan salinan
+    /// yang berubah ukurannya dibuang RefreshIndex), dan menurut tag-nya memang lagu ini (riwayat pindah hanya mencatat
+    /// path, dan path lama bisa dipakai lagu lain setelahnya).
+    /// </summary>
+    private static bool IsMovedCopy(Track track, string oldPath, string root, DeviceManifest manifest,
+        IReadOnlyDictionary<string, string> movedOnPc)
+    {
+        string relative = oldPath[root.Length..];
+        return manifest.Copies.TryGetValue(relative, out var record)
+               && manifest.Files.TryGetValue(relative, out var file)
+               && !string.Equals(record.Source, track.FilePath, StringComparison.OrdinalIgnoreCase)
+               && IsCopyOf(record, file, track, movedOnPc)
+               && DeviceCopy.IsSameSong(track, file, durationTolerance: 5);
+    }
+
     private static void DeleteOld(string old, string target, string root, DeviceManifest manifest)
     {
         if (File.Exists(old))
@@ -483,14 +672,7 @@ public static class DeviceSync
         manifest.Files.Remove(relative);
         manifest.Copies.Remove(relative);
 
-        // Folder yang jadi kosong ikut dihapus, sampai root perangkat
-        string? folder = Path.GetDirectoryName(old);
-        while (folder is not null && folder.Length > root.Length && Directory.Exists(folder)
-               && !Directory.EnumerateFileSystemEntries(folder).Any())
-        {
-            Directory.Delete(folder);
-            folder = Path.GetDirectoryName(folder);
-        }
+        RemoveEmptyFolders(Path.GetDirectoryName(old), root);
     }
 
     /// <summary>
