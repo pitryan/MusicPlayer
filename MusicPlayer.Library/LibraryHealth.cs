@@ -16,8 +16,14 @@ public sealed record SpareFileItem(string Path, long Bytes);
 /// </summary>
 public sealed record LyricFileItem(string Path, string? RenameTo);
 
-/// <summary>FLAC yang tidak bisa diputar di Windows karena cover-nya terlalu besar (lihat <see cref="CoverLimits"/>).</summary>
-public sealed record LargeCoverItem(string Path, long PictureBytes);
+/// <summary>
+/// FLAC yang tidak bisa diputar di Windows karena metadata-nya (biasanya cover) terlalu besar (lihat <see cref="CoverLimits"/>).
+/// <see cref="PaddingOnly"/>: cukup dibuang padding-nya, tanpa mengubah gambar.
+/// </summary>
+public sealed record LargeCoverItem(string Path, FlacMetadataSize Size)
+{
+    public bool PaddingOnly => CoverLimits.FitsWithoutPadding(Size);
+}
 
 /// <summary>Hasil <see cref="LibraryHealth.Scan"/>, masing-masing urut menurut path.</summary>
 public sealed record HealthReport(
@@ -31,10 +37,10 @@ public sealed record HealthReport(
 }
 
 /// <summary>
-/// Library Health: mencari yang tidak diperlukan lagi di folder musik, tanpa mengubah lagu dan artwork-nya. Empat
-/// jenis: padding FLAC yang besar, gambar cover di folder yang semua lagunya sudah punya cover tertanam, file .lrc yang
-/// namanya tidak cocok dengan lagunya, dan file backup atau salinan sementara yang tertinggal. Juga FLAC yang tidak bisa
-/// diputar di Windows karena cover-nya terlalu besar (diperbaiki aplikasi dengan mengecilkan cover-nya).
+/// Library Health: memeriksa folder musik. Lima jenis: FLAC yang tidak bisa diputar di Windows karena metadata-nya
+/// (biasanya cover) terlalu besar, padding FLAC yang besar, gambar cover di folder yang semua lagunya sudah punya cover
+/// tertanam, file .lrc yang namanya tidak cocok dengan lagunya, dan file backup atau salinan sementara yang tertinggal.
+/// Pemeriksaannya tidak mengubah apa pun; perbaikannya dijalankan dari halaman Library Health.
 /// </summary>
 public static class LibraryHealth
 {
@@ -120,11 +126,15 @@ public static class LibraryHealth
         {
             try
             {
-                long bytes = FlacArtwork.PaddingBytes(file.FullName);
-                if (bytes > PaddingThreshold)
-                    padding.Add(new PaddingItem(file.FullName, bytes));
-                if (CoverLimits.TooLargeToPlay(file.FullName) is { } picture)
-                    largeCovers.Add(new LargeCoverItem(file.FullName, picture));
+                // Satu kali baca untuk padding dan ukuran metadata. FLAC dengan gambar yang melewati batas blok 16 MiB tidak
+                // dicantumkan di keduanya: yang itu diperbaiki lewat Change Artwork.
+                if (FlacArtwork.Measure(file.FullName) is { Overflow: false } size)
+                {
+                    if (size.Padding > PaddingThreshold)
+                        padding.Add(new PaddingItem(file.FullName, size.Padding));
+                    if (size.Total > CoverLimits.WindowsFlacMetadataLimit)
+                        largeCovers.Add(new LargeCoverItem(file.FullName, size));
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {

@@ -10,13 +10,14 @@ using Microsoft.UI.Xaml.Navigation;
 using MusicPlayer.Controls;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
+using MusicPlayer.Services;
 using MusicPlayer.ViewModels;
 
 namespace MusicPlayer.Pages;
 
 /// <summary>
-/// Library Health: memeriksa folder musik setiap kali halaman dibuka, lalu menampilkan empat bagian yang bisa
-/// dibersihkan masing-masing (lihat <see cref="LibraryHealth"/>).
+/// Library Health: memeriksa folder musik setiap kali halaman dibuka, lalu menampilkan lima bagian yang bisa diperbaiki
+/// atau dibersihkan masing-masing (lihat <see cref="LibraryHealth"/>).
 /// </summary>
 public sealed partial class LibraryHealthPage : Page
 {
@@ -89,7 +90,8 @@ public sealed partial class LibraryHealthPage : Page
     private void Show(HealthReport report)
     {
         LargeCoversSection.Show(report.LargeCovers.Select(c =>
-                new HealthRow(c, Path.GetFileName(c.Path), FolderText(c.Path), $"Cover {Formatters.FileSize(c.PictureBytes)}")).ToList(),
+                new HealthRow(c, Path.GetFileName(c.Path), FolderText(c.Path),
+                    c.PaddingOnly ? $"Empty space {Formatters.FileSize(c.Size.Padding)}" : $"Cover art {Formatters.FileSize(c.Size.Pictures)}")).ToList(),
             Formatters.Count(report.LargeCovers.Count, "song"),
             "Every song can play");
         PaddingSection.Show(report.Padding.Select(p =>
@@ -143,43 +145,46 @@ public sealed partial class LibraryHealthPage : Page
     }
 
     /// <summary>
-    /// Mengecilkan cover lagu-lagu yang tidak bisa diputar: semua gambar di file dibaca, yang terlalu besar disimpan ulang
-    /// sebagai JPEG lewat CoverFitter (gambar yang sama dikecilkan sekali saja untuk satu album), lalu ditulis lewat editor tag
-    /// (salinan sementara, lagu yang sedang diputar dilepas sebentar). Gambar lain dan semua tag tetap.
+    /// Memperbaiki lagu yang tidak bisa diputar karena metadata-nya terlalu besar. Kalau membuang padding sudah cukup, hanya
+    /// itu yang dilakukan (gambar tidak berubah). Kalau tidak, semua gambar di file ditulis ulang lewat editor tag, yang
+    /// mengecilkan seperlunya (yang terbesar lebih dulu) supaya muat; jenis, deskripsi, urutan, dan tag lain tetap. Setelah itu
+    /// setiap lagu diukur lagi: yang masih terlalu besar dilaporkan.
     /// </summary>
     private async void LargeCovers_ActionClick(object? sender, EventArgs e)
     {
         var items = LargeCoversSection.SelectedRows.Select(r => (LargeCoverItem)r.Item).ToList();
-        if (items.Count == 0 || !await Dialogs.ConfirmAsync("Shrink Covers?",
-                $"The cover art in {Formatters.Count(items.Count, "song")} will be saved again as a smaller JPEG, so Windows can play "
-                + "them. It's the same picture, under 3 MB. The audio and the other tags stay as they are.",
-                "Shrink"))
+        int paddingOnly = items.Count(i => i.PaddingOnly);
+        var parts = new List<string>();
+        if (items.Count > paddingOnly)
+            parts.Add($"The cover art in {Formatters.Count(items.Count - paddingOnly, "song")} will be saved again as a smaller JPEG: the same picture, only as small as needed.");
+        if (paddingOnly > 0)
+            parts.Add($"{Formatters.Count(paddingOnly, "song")} only need their empty space removed; their cover art stays as it is.");
+        parts.Add("The audio and the other tags stay as they are.");
+        if (items.Count == 0 || !await Dialogs.ConfirmAsync("Make These Songs Playable?", string.Join(" ", parts), "Fix"))
             return;
 
         SetBusy(true);
         var failed = new List<(string Path, string Error)>();
-        var smaller = new Dictionary<string, byte[]?>(); // per gambar asli (hash), supaya cover satu album dikecilkan sekali
         int fixedCount = 0;
         for (int i = 0; i < items.Count; i++)
         {
             string path = items[i].Path;
-            LargeCoversSection.ShowStatus($"Shrinking {i + 1} of {items.Count}…");
+            LargeCoversSection.ShowStatus($"Fixing {i + 1} of {items.Count}…");
             try
             {
-                var pictures = await Task.Run(() => TagEditor.Read(path).Pictures);
-                var replaced = await CoverLimits.ShrinkOversizedAsync(pictures, async data =>
-                {
-                    string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data));
-                    if (!smaller.TryGetValue(key, out byte[]? result))
-                        smaller[key] = result = await CoverFitter.FitAsync(data);
-                    return result;
-                });
-                if (replaced is null)
-                    continue; // sudah kecil (misalnya diperbaiki di tempat lain sementara itu)
+                TagSaveResult result;
+                if (await Task.Run(() => CoverLimits.TooLargeToPlay(path)) is not { } size)
+                    result = new TagSaveResult([], []); // sudah bisa diputar (diperbaiki di tempat lain sementara itu)
+                else if (CoverLimits.FitsWithoutPadding(size))
+                    result = await App.TagEdits.RewriteAsync([path], LibraryHealth.RemovePadding);
+                else
+                    result = await App.TagEdits.SaveAsync([path], new Dictionary<string, string>(),
+                        await Task.Run(() => TagEditor.Read(path).Pictures));
 
-                var result = await App.TagEdits.SaveAsync([path], new Dictionary<string, string>(), replaced);
                 if (result.Failed.Count > 0)
                     failed.AddRange(result.Failed);
+                else if (await Task.Run(() => CoverLimits.TooLargeToPlay(path)) is not null)
+                    failed.Add((path, "it's still too large for Windows to play"));
                 else
                     fixedCount++;
             }
@@ -188,7 +193,7 @@ public sealed partial class LibraryHealthPage : Page
                 failed.Add((path, ex.Message));
             }
         }
-        await FinishAsync(LargeCoversSection, fixedCount > 0 ? $"Shrank the cover of {Formatters.Count(fixedCount, "song")}." : "", failed);
+        await FinishAsync(LargeCoversSection, fixedCount > 0 ? $"{Formatters.Count(fixedCount, "song")} can play again." : "", failed);
     }
 
     private async void Padding_ActionClick(object? sender, EventArgs e)

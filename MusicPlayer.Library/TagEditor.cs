@@ -113,6 +113,8 @@ public static class TagEditor
         // diputar. Jadi ditolak tanpa diubah, dengan pesan yang jelas.
         string extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         bool mp4 = extension is "m4a" or "mp4" or "m4b";
+        // Metadata FLAC sebelum ditulis, untuk pengaman CoverLimits di bawah
+        long metadataBefore = extension == "flac" ? FlacArtwork.MetadataBytes(path) : 0;
         if (extension == "flac")
             FlacArtwork.ValidatePictures(pictures);
         if (!mp4 && StartsWithFtyp(path))
@@ -146,6 +148,13 @@ public static class TagEditor
                 if (pictures is not null)
                     FlacArtwork.RemovePadding(temporary);
                 FlacArtwork.CheckReadable(temporary);
+
+                // Pengaman terakhir (aplikasi sudah mengecilkan cover lebih dulu, lihat TagEditService): hasil yang membuat lagu
+                // tidak bisa diputar di Windows, atau metadata yang sudah terlalu besar menjadi lebih besar, tidak dipakai
+                long metadataAfter = FlacArtwork.MetadataBytes(temporary);
+                if (metadataAfter > CoverLimits.WindowsFlacMetadataLimit && metadataAfter > metadataBefore)
+                    throw new InvalidDataException(
+                        "This change would make the song unplayable on Windows: its cover art and tags together would be over 4 MB. The song wasn't changed.");
             }
         });
     }
@@ -274,8 +283,15 @@ public static class TagEditor
 
         if (pictures is not null)
         {
+            // Gambar yang sama persis dengan yang sudah ada di file dipakai apa adanya, beserta keterangan ukurannya (lebar,
+            // tinggi, kedalaman warna di FLAC); gambar baru dibuat dari datanya
+            var current = file.Tag.Pictures ?? [];
             var written = pictures
-                .Select(p => (IPicture)new Picture(new ByteVector(p.Data)) { Type = p.Type, MimeType = p.MimeType, Description = p.Description });
+                .Select(p => current.FirstOrDefault(c => c.Type == p.Type && c.MimeType == p.MimeType && c.Description == p.Description
+                                                         && c.Data.Data.AsSpan().SequenceEqual(p.Data))
+                             ?? (IPicture)new Picture(new ByteVector(p.Data)) { Type = p.Type, MimeType = p.MimeType, Description = p.Description })
+                .ToList()
+                .AsEnumerable();
             if (frontCoverOnly)
             {
                 // Cover baru di depan (pemutar lain umumnya memakai gambar pertama), gambar lain dipertahankan

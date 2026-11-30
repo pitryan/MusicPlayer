@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Library Health: hal-hal di folder musik yang tidak diperlukan lagi, dikelompokkan dalam empat bagian. Lagu dan
-    artwork-nya tidak diubah; yang dibuang dipindah ke Recycle Bin, kecuali padding FLAC yang dibuang dari file-nya.
-    Bagian pertama: FLAC yang tidak bisa diputar karena cover-nya terlalu besar; cover-nya dikecilkan.
+    Library Health: lima bagian. Pertama, FLAC yang tidak bisa diputar di Windows karena metadata-nya (biasanya cover)
+    lebih dari 4 MB: padding-nya dibuang atau cover-nya dikecilkan. Sisanya hal-hal yang tidak diperlukan lagi; lagu dan
+    artwork-nya tidak diubah, dan yang dibuang dipindah ke Recycle Bin, kecuali padding FLAC yang dibuang dari file-nya.
 -->
 <Page
     x:Class="MusicPlayer.Pages.LibraryHealthPage"
@@ -41,8 +41,8 @@
                 <controls:HealthSection
                     x:Name="LargeCoversSection"
                     Title="Songs that can't play because of their cover"
-                    Description="Windows can't play a FLAC whose embedded cover art is 4 MB or more. The cover is saved again as a smaller JPEG: the same picture, under 3 MB. The audio and the other tags stay as they are."
-                    ActionText="Shrink Covers" />
+                    Description="Windows can't play a FLAC whose cover art, tags, and empty space add up to more than 4 MB. If removing the empty space is enough, only that is done. Otherwise the cover art is saved again as a smaller JPEG: the same picture, only as small as needed. The audio and the other tags stay as they are."
+                    ActionText="Fix Songs" />
                 <controls:HealthSection
                     x:Name="PaddingSection"
                     Title="Empty space in FLAC files"

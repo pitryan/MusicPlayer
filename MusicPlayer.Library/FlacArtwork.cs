@@ -23,18 +23,41 @@ internal static class FlacArtwork
             if (size > MaxBlockSize)
                 throw new InvalidDataException("This artwork is too large for FLAC (the picture and its description must fit in 16 MiB). Choose a smaller image.");
 
-            // Pengaman terakhir: aplikasi mengecilkan cover sebelum sampai sini (TagEditService), tapi FLAC dengan blok
-            // gambar sebesar ini tidak bisa diputar di Windows, jadi tidak pernah ditulis
-            if (size >= CoverLimits.WindowsFlacPictureLimit)
-                throw new InvalidDataException("This artwork is too large: Windows can't play a FLAC whose cover is 4 MB or more. Choose a smaller image.");
         }
     }
 
-    /// <summary>Ukuran blok gambar terbesar di FLAC ini (0 kalau tidak ada, atau file-nya bukan FLAC).</summary>
-    public static long LargestPictureBytes(string path)
+    /// <summary>
+    /// Ukuran metadata FLAC ini (lihat <see cref="FlacMetadataSize"/>), atau null kalau file-nya bukan FLAC. Setiap blok
+    /// dihitung beserta header 4 byte-nya.
+    /// </summary>
+    public static FlacMetadataSize? Measure(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        return Inspect(stream).Where(b => b.Type == 6).Select(b => b.Length).DefaultIfEmpty(0).Max();
+        var blocks = Inspect(stream);
+        if (blocks.Count == 0)
+            return null;
+        long Sum(IEnumerable<Block> items) => items.Sum(b => b.Length + 4);
+        var pictures = blocks.Where(b => b.Type == 6).ToList();
+        var slots = TagEditor.CoverSlots(pictures.Select(b => b.PictureType).ToList());
+        return new FlacMetadataSize(
+            Total: blocks[^1].Offset + 4 + blocks[^1].Length - blocks[0].Offset,
+            Padding: Sum(blocks.Where(b => b.Type == 1)),
+            Pictures: Sum(pictures),
+            OtherPictures: Sum(pictures.Where((_, i) => !slots[i])),
+            Overflow: blocks.Any(b => b.Overflow));
+    }
+
+    /// <summary>Total metadata (lihat <see cref="Measure"/>); <see cref="long.MaxValue"/> kalau tidak bisa diukur.</summary>
+    public static long MetadataBytes(string path)
+    {
+        try
+        {
+            return Measure(path)?.Total ?? 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return long.MaxValue;
+        }
     }
 
     public static void CheckReadable(string path)
@@ -73,17 +96,6 @@ internal static class FlacArtwork
         var kept = blocks.Where(b => b.Type != 1).ToList();
         if (kept.Count != blocks.Count)
             RetainBlocks(stream, blocks, kept);
-    }
-
-    /// <summary>
-    /// Ukuran blok padding di file ini (beserta header blok, jadi sama dengan yang dihemat kalau dibuang). 0 untuk file
-    /// yang bukan FLAC dan FLAC dengan artwork yang melewati batas blok: yang itu diperbaiki lewat Change Artwork.
-    /// </summary>
-    public static long PaddingBytes(string path)
-    {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var blocks = Inspect(stream);
-        return blocks.Any(b => b.Overflow) ? 0 : blocks.Where(b => b.Type == 1).Sum(b => b.Length + 4);
     }
 
     /// <summary>
