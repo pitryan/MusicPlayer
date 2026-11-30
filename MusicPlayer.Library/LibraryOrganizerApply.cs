@@ -404,7 +404,7 @@ public static partial class LibraryOrganizer
                         File.SetAttributes(junk, FileAttributes.Normal);
                         File.Delete(junk);
                     }
-                    Directory.Delete(current);
+                    DeleteEmptyFolder(current);
                     removed++;
                     current = Path.GetDirectoryName(current);
                 }
@@ -415,6 +415,26 @@ public static partial class LibraryOrganizer
             }
         }
         return removed;
+    }
+
+    /// <summary>
+    /// Menghapus folder kosong (tidak rekursif). Folder yang baru saja dikosongkan sering dibuka sebentar oleh Windows
+    /// (Explorer, pengindeks, antivirus), jadi dicoba beberapa kali sebelum menyerah.
+    /// </summary>
+    private static void DeleteEmptyFolder(string folder)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(folder);
+                return;
+            }
+            catch (IOException) when (attempt < 5 && Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                Thread.Sleep(200 * attempt);
+            }
+        }
     }
 
     /// <summary>Nama file seperti tersimpan di disk (huruf besar-kecilnya), atau null kalau tidak ada.</summary>
