@@ -296,28 +296,47 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
             .Where(a => a.NeedsRomaji && a.Source == RomajiSource.None
                         && !(_romaji.TryGetValue(a.Name, out var row) && row.FetchedUtc is not null))
             .ToList();
+        // MusicBrainz sering menolak atau lambat menjawab sesekali: artis yang gagal dilewati (tidak dicatat, jadi dicari lagi
+        // lain kali), dan pencarian baru berhenti kalau beberapa permintaan berturut-turut gagal
+        const int GiveUpAfter = 3;
+        int failed = 0, failedInARow = 0;
         try
         {
-            for (int i = 0; i < missing.Count && !cts.IsCancellationRequested; i++)
+            for (int i = 0; i < missing.Count && !cts.IsCancellationRequested && failedInARow < GiveUpAfter; i++)
             {
                 var artist = missing[i];
                 RomajiText.Text = $"Looking up romaji on MusicBrainz… {i + 1} of {missing.Count}";
-                var (romaji, mbid) = await ArtistRomajiFinder.FindAsync(App.MusicBrainz, artist.Name, artist.MusicBrainzId, cts.Token);
-                App.Database.SaveMusicBrainzRomaji(artist.Name, mbid, romaji, DateTime.UtcNow);
+                (string? Romaji, string? Mbid) found;
+                try
+                {
+                    found = await ArtistRomajiFinder.FindAsync(App.MusicBrainz, artist.Name, artist.MusicBrainzId, cts.Token);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cts.IsCancellationRequested)
+                {
+                    failed++;
+                    failedInARow++;
+                    continue;
+                }
+                failedInARow = 0;
+                App.Database.SaveMusicBrainzRomaji(artist.Name, found.Mbid, found.Romaji, DateTime.UtcNow);
                 _romaji[artist.Name] = App.Database.GetArtistRomaji().First(r => string.Equals(r.Name, artist.Name, StringComparison.OrdinalIgnoreCase));
-                if (romaji is not null)
+                if (found.Romaji is not null)
                     await ReplanAsync();
             }
-            RomajiText.Text = "Romaji comes from MusicBrainz. Change it if you'd like another spelling, or clear it to use only the original name.";
+            RomajiText.Text = failedInARow >= GiveUpAfter
+                ? "MusicBrainz isn't answering right now, so some artists keep only their original name for now. They're looked up again next time you open this page."
+                : failed > 0
+                    ? $"MusicBrainz didn't answer for {Formatters.Count(failed, "artist")}. They're looked up again next time you open this page."
+                    : "Romaji comes from MusicBrainz. Change it if you'd like another spelling, or clear it to use only the original name.";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             return;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cts.IsCancellationRequested)
+        catch (Exception ex)
         {
-            // Jaringan, batas waktu, atau jawaban yang tidak terbaca: dicoba lagi lain kali
-            RomajiText.Text = "Couldn't reach MusicBrainz, so some artists keep only their original name for now. It's tried again next time you open this page.";
+            // Database tidak bisa ditulis: dicoba lagi lain kali
+            RomajiText.Text = $"Couldn't save the romaji: {ex.Message}";
         }
         finally
         {
