@@ -402,11 +402,19 @@ public static class DeviceSync
     /// <summary>Folder yang jadi kosong ikut dihapus, sampai root perangkat.</summary>
     private static void RemoveEmptyFolders(string? folder, string root)
     {
-        while (folder is not null && folder.Length > root.Length && Directory.Exists(folder)
-               && !Directory.EnumerateFileSystemEntries(folder).Any())
+        // Folder yang tidak bisa dihapus (misalnya sedang dibuka Windows) dibiarkan: lagunya sudah beres, dan error di sini
+        // tidak boleh menghentikan sync lagu berikutnya
+        try
         {
-            Directory.Delete(folder);
-            folder = Path.GetDirectoryName(folder);
+            while (folder is not null && folder.Length > root.Length && Directory.Exists(folder)
+                   && !Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                Directory.Delete(folder);
+                folder = Path.GetDirectoryName(folder);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
