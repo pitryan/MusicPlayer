@@ -1028,8 +1028,16 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     };
 
     /// <summary>Alasan file lagu tidak bisa dibuka atau dibaca, untuk pesan di kanan atas.</summary>
-    private static string DescribeFileError(Exception ex) => ex switch
+    // HRESULT Media Foundation untuk file yang jenisnya tidak dikenali (MF_E_UNSUPPORTED_BYTESTREAM_TYPE)
+    private const int UnsupportedByteStream = unchecked((int)0xC00D36C4);
+
+    /// <param name="path">File lagunya: FLAC yang ditolak karena cover-nya terlalu besar mendapat penjelasan yang tepat.</param>
+    private static string DescribeFileError(Exception ex, string? path = null) => ex switch
     {
+        // Dekoder FLAC Windows menolak FLAC dengan cover 4 MB ke atas (lihat CoverLimits)
+        _ when path is not null && (ex.HResult == UnsupportedByteStream || ex.Message.Contains("byte stream type", StringComparison.OrdinalIgnoreCase))
+               && CoverLimits.TooLargeToPlay(path) is not null =>
+            "its cover art is too large for Windows to play it. Fix it in Library Health.",
         { HResult: FileNotFound or PathNotFound } => "the file wasn't found.",
         { HResult: DriveNotReady or NetworkPathNotFound } => "the drive it's on isn't available.",
         { HResult: AccessDenied } => "access to the file was denied.",
@@ -1404,7 +1412,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     private bool Unplayable(Track track, Exception ex, out string error)
     {
         _queue.Unplayable.Add(track.FilePath);
-        error = DescribeFileError(ex);
+        error = DescribeFileError(ex, track.FilePath);
         RefreshPosition();
         return false;
     }
@@ -1646,7 +1654,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     /// <summary>Lagu gagal dimuat lagi setelah edit tag. Tidak ada yang dimuat; tombol Play mencobanya lagi dari awal (lihat Resume).</summary>
     private void ShowResumeFailed(Track track, Exception ex)
     {
-        StatusText = $"Couldn't resume \"{track.DisplayTitle}\": {DescribeFileError(ex)}";
+        StatusText = $"Couldn't resume \"{track.DisplayTitle}\": {DescribeFileError(ex, track.FilePath)}";
         QualityVisibility = Visibility.Collapsed;
         ShowAppVolume();
     }
@@ -1762,7 +1770,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         {
             // Misalnya drive-nya belum tersambung: lagunya tetap tampil dengan pesannya, dan Play mencobanya lagi
             _queue.Unplayable.Add(track.FilePath);
-            StatusText = $"Couldn't open \"{track.DisplayTitle}\": {DescribeFileError(ex)}";
+            StatusText = $"Couldn't open \"{track.DisplayTitle}\": {DescribeFileError(ex, track.FilePath)}";
         }
         RefreshPosition();
         return true;

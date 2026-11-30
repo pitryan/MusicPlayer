@@ -8,7 +8,11 @@ using MusicPlayer.Library;
 namespace MusicPlayer.Services;
 
 /// <summary>Hasil menyimpan tag: lagu yang berhasil (data barunya) dan yang gagal beserta alasannya.</summary>
-public sealed record TagSaveResult(IReadOnlyList<Track> Saved, IReadOnlyList<(string Path, string Error)> Failed);
+public sealed record TagSaveResult(IReadOnlyList<Track> Saved, IReadOnlyList<(string Path, string Error)> Failed)
+{
+    /// <summary>Cover yang terlalu besar untuk diputar di Windows, jadi disimpan sebagai JPEG yang lebih kecil (lihat CoverLimits).</summary>
+    public bool CoverShrunk { get; init; }
+}
 
 /// <summary>
 /// Menyimpan hasil editor tag: menulis ke file (lagu yang sedang diputar dilepas sebentar), membaca ulang lagunya ke
@@ -21,17 +25,20 @@ public sealed class TagEditService
     private readonly PlaybackService _playback;
     private readonly Action<IEnumerable<string>> _invalidateCovers;
     private readonly Action _reloadLyrics;
+    private readonly Func<byte[], Task<byte[]?>> _fitCover;
 
     /// <param name="invalidateCovers">Melupakan cover lagu yang artwork-nya diganti (CoverCache.Invalidate).</param>
     /// <param name="reloadLyrics">Memuat ulang lirik lagu yang sedang diputar (App.Lyrics.Retry). Keduanya berupa
     /// parameter supaya layanan ini bisa diuji tanpa tampilan WinUI.</param>
+    /// <param name="fitCover">Mengecilkan cover yang terlalu besar (CoverFitter.FitAsync): null kalau tidak bisa.</param>
     public TagEditService(LibraryDatabase database, PlaybackService playback,
-        Action<IEnumerable<string>> invalidateCovers, Action reloadLyrics)
+        Action<IEnumerable<string>> invalidateCovers, Action reloadLyrics, Func<byte[], Task<byte[]?>> fitCover)
     {
         _database = database;
         _playback = playback;
         _invalidateCovers = invalidateCovers;
         _reloadLyrics = reloadLyrics;
+        _fitCover = fitCover;
     }
 
     /// <summary>Naik setiap kali isi library diubah editor; halaman yang di-cache memakainya untuk tahu kapan memuat ulang.</summary>
@@ -59,6 +66,26 @@ public sealed class TagEditService
     {
         var paths = edits.Select(e => e.Path).ToList();
         var failed = new List<(string Path, string Error)>();
+
+        // Cover 4 MB ke atas membuat FLAC tidak bisa diputar di Windows: yang lebih besar dari CoverLimits.TargetBytes
+        // disimpan sebagai JPEG yang lebih kecil (gambar yang sama), dari mana pun asalnya
+        bool shrunk = false;
+        if (pictures is not null)
+        {
+            try
+            {
+                if (await CoverLimits.ShrinkOversizedAsync(pictures, _fitCover) is { } smaller)
+                {
+                    pictures = smaller;
+                    shrunk = true;
+                }
+            }
+            catch (InvalidDataException ex)
+            {
+                return new TagSaveResult([], paths.Select(p => (p, ex.Message)).ToList());
+            }
+        }
+
         await _playback.WithFilesReleasedAsync(paths, () => Task.Run(() =>
         {
             foreach (var (path, changes) in edits)
@@ -87,7 +114,7 @@ public sealed class TagEditService
 
         if (saved.Count > 0)
             MarkLibraryChanged();
-        return new TagSaveResult(saved, failed);
+        return new TagSaveResult(saved, failed) { CoverShrunk = shrunk && saved.Count > 0 };
     }
 
     /// <summary>

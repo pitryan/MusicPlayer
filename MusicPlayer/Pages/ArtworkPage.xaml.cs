@@ -296,7 +296,9 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
     }
 
     /// <summary>Ukuran piksel dan format (dari header gambarnya) serta ukuran file cover yang dipilih.</summary>
-    private void ShowSize(TagPicture cover) => SetPreviewSize(Formatters.ImageQuality(cover.Data));
+    // Cover yang terlalu besar disebutkan: saat disimpan, TagEditService mengecilkannya (lihat CoverLimits)
+    private void ShowSize(TagPicture cover) => SetPreviewSize(Formatters.ImageQuality(cover.Data)
+        + (CoverLimits.NeedsShrink(cover) ? " · Saved as a smaller JPEG (under 3 MB), so Windows can play the songs" : ""));
 
     /// <summary>Keep original, Crop to square, atau Fit in square: pratinjau dan yang akan ditanam ikut berganti.</summary>
     private async void ShapeChoice_SelectionChanged(object sender, SelectionChangedEventArgs e)

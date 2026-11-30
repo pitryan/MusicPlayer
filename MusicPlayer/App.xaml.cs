@@ -114,7 +114,7 @@ public partial class App : Application
         Playback = new PlaybackService(DispatcherQueue.GetForCurrentThread(), Database);
         RestorePlaybackSettings();
         Lyrics = CreateLyrics();
-        TagEdits = new TagEditService(Database, Playback, CoverCache.Invalidate, () => Lyrics.Retry());
+        TagEdits = new TagEditService(Database, Playback, CoverCache.Invalidate, () => Lyrics.Retry(), CoverFitter.FitAsync);
         MediaControls = CreateMediaControls();
         QualityChecks = new QualityCheckService(Database, QualityCheckService.AnalyzeFile);
 

@@ -16,17 +16,25 @@ public sealed record SpareFileItem(string Path, long Bytes);
 /// </summary>
 public sealed record LyricFileItem(string Path, string? RenameTo);
 
+/// <summary>FLAC yang tidak bisa diputar di Windows karena cover-nya terlalu besar (lihat <see cref="CoverLimits"/>).</summary>
+public sealed record LargeCoverItem(string Path, long PictureBytes);
+
 /// <summary>Hasil <see cref="LibraryHealth.Scan"/>, masing-masing urut menurut path.</summary>
 public sealed record HealthReport(
     IReadOnlyList<PaddingItem> Padding,
     IReadOnlyList<SpareFileItem> SpareImages,
     IReadOnlyList<LyricFileItem> LyricFiles,
-    IReadOnlyList<SpareFileItem> Leftovers);
+    IReadOnlyList<SpareFileItem> Leftovers)
+{
+    /// <summary>FLAC yang cover-nya terlalu besar untuk diputar di Windows.</summary>
+    public IReadOnlyList<LargeCoverItem> LargeCovers { get; init; } = [];
+}
 
 /// <summary>
 /// Library Health: mencari yang tidak diperlukan lagi di folder musik, tanpa mengubah lagu dan artwork-nya. Empat
 /// jenis: padding FLAC yang besar, gambar cover di folder yang semua lagunya sudah punya cover tertanam, file .lrc yang
-/// namanya tidak cocok dengan lagunya, dan file backup atau salinan sementara yang tertinggal.
+/// namanya tidak cocok dengan lagunya, dan file backup atau salinan sementara yang tertinggal. Juga FLAC yang tidak bisa
+/// diputar di Windows karena cover-nya terlalu besar (diperbaiki aplikasi dengan mengecilkan cover-nya).
 /// </summary>
 public static class LibraryHealth
 {
@@ -51,6 +59,7 @@ public static class LibraryHealth
         var images = new List<SpareFileItem>();
         var lyrics = new List<LyricFileItem>();
         var leftovers = new List<SpareFileItem>();
+        var largeCovers = new List<LargeCoverItem>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folderOptions = new EnumerationOptions
         {
@@ -68,18 +77,21 @@ public static class LibraryHealth
                 ct.ThrowIfCancellationRequested();
                 // Folder library yang ada di dalam folder library lain cukup diperiksa sekali
                 if (seen.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder))))
-                    ScanFolder(folder, padding, images, lyrics, leftovers);
+                    ScanFolder(folder, padding, images, lyrics, leftovers, largeCovers);
             }
         }
 
         static IReadOnlyList<T> Sorted<T>(List<T> items, Func<T, string> path) =>
             items.OrderBy(path, StringComparer.CurrentCultureIgnoreCase).ToList();
         return new HealthReport(Sorted(padding, p => p.Path), Sorted(images, i => i.Path),
-            Sorted(lyrics, l => l.Path), Sorted(leftovers, l => l.Path));
+            Sorted(lyrics, l => l.Path), Sorted(leftovers, l => l.Path))
+        {
+            LargeCovers = Sorted(largeCovers, c => c.Path),
+        };
     }
 
     private static void ScanFolder(string folder, List<PaddingItem> padding, List<SpareFileItem> images,
-        List<LyricFileItem> lyrics, List<SpareFileItem> leftovers)
+        List<LyricFileItem> lyrics, List<SpareFileItem> leftovers, List<LargeCoverItem> largeCovers)
     {
         List<FileInfo> files;
         try
@@ -111,6 +123,8 @@ public static class LibraryHealth
                 long bytes = FlacArtwork.PaddingBytes(file.FullName);
                 if (bytes > PaddingThreshold)
                     padding.Add(new PaddingItem(file.FullName, bytes));
+                if (CoverLimits.TooLargeToPlay(file.FullName) is { } picture)
+                    largeCovers.Add(new LargeCoverItem(file.FullName, picture));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {

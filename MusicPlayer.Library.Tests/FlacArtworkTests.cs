@@ -179,7 +179,16 @@ public sealed class FlacArtworkTests : IDisposable
         string path = Fixture();
         byte[] large = new byte[6 * 1024 * 1024];
         Png.CopyTo(large, 0);
-        TagEditor.Write(path, new Dictionary<string, string>(), [Front with { Data = large }], true);
+        // Cover sebesar ini ditanam tagger lain (TagEditor sendiri menolaknya, lihat CoverLimits), lalu diganti di sini
+        using (var file = TagLib.File.Create(path))
+        {
+            file.Tag.Pictures =
+            [
+                new TagLib.Picture(new TagLib.ByteVector(large)) { Type = PictureType.FrontCover, MimeType = "image/png" },
+                .. file.Tag.Pictures,
+            ];
+            file.Save();
+        }
         // Blok APPLICATION tidak dikenal dan SEEKTABLE harus tetap utuh ketika offset audio berubah.
         byte[] application = "TESTopaque application data"u8.ToArray();
         byte[] seekTable = new byte[18];

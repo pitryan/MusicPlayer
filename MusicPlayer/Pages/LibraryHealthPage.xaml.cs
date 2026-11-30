@@ -27,13 +27,14 @@ public sealed partial class LibraryHealthPage : Page
     public LibraryHealthPage()
     {
         InitializeComponent();
+        LargeCoversSection.ActionClick += LargeCovers_ActionClick;
         PaddingSection.ActionClick += Padding_ActionClick;
         ImagesSection.ActionClick += Images_ActionClick;
         LyricsSection.ActionClick += Lyrics_ActionClick;
         LeftoversSection.ActionClick += Leftovers_ActionClick;
     }
 
-    private IEnumerable<HealthSection> Sections => [PaddingSection, ImagesSection, LyricsSection, LeftoversSection];
+    private IEnumerable<HealthSection> Sections => [LargeCoversSection, PaddingSection, ImagesSection, LyricsSection, LeftoversSection];
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -87,6 +88,10 @@ public sealed partial class LibraryHealthPage : Page
 
     private void Show(HealthReport report)
     {
+        LargeCoversSection.Show(report.LargeCovers.Select(c =>
+                new HealthRow(c, Path.GetFileName(c.Path), FolderText(c.Path), $"Cover {Formatters.FileSize(c.PictureBytes)}")).ToList(),
+            Formatters.Count(report.LargeCovers.Count, "song"),
+            "Every song can play");
         PaddingSection.Show(report.Padding.Select(p =>
                 new HealthRow(p, Path.GetFileName(p.Path), FolderText(p.Path), Formatters.FileSize(p.Bytes))).ToList(),
             $"{Formatters.Count(report.Padding.Count, "song")} · {Formatters.FileSize(report.Padding.Sum(p => p.Bytes))}",
@@ -104,7 +109,8 @@ public sealed partial class LibraryHealthPage : Page
             $"{Formatters.Count(report.Leftovers.Count, "file")} · {Formatters.FileSize(report.Leftovers.Sum(l => l.Bytes))}",
             "Nothing to clean up");
 
-        bool clean = report.Padding.Count + report.SpareImages.Count + report.LyricFiles.Count + report.Leftovers.Count == 0;
+        bool clean = report.LargeCovers.Count + report.Padding.Count + report.SpareImages.Count + report.LyricFiles.Count
+                     + report.Leftovers.Count == 0;
         ScanText.Text = clean ? "Everything looks clean." : "";
     }
 
@@ -134,6 +140,55 @@ public sealed partial class LibraryHealthPage : Page
         foreach (var section in Sections)
             section.IsBusy = busy;
         ScanButton.IsEnabled = !busy && !ScanRing.IsActive;
+    }
+
+    /// <summary>
+    /// Mengecilkan cover lagu-lagu yang tidak bisa diputar: semua gambar di file dibaca, yang terlalu besar disimpan ulang
+    /// sebagai JPEG lewat CoverFitter (gambar yang sama dikecilkan sekali saja untuk satu album), lalu ditulis lewat editor tag
+    /// (salinan sementara, lagu yang sedang diputar dilepas sebentar). Gambar lain dan semua tag tetap.
+    /// </summary>
+    private async void LargeCovers_ActionClick(object? sender, EventArgs e)
+    {
+        var items = LargeCoversSection.SelectedRows.Select(r => (LargeCoverItem)r.Item).ToList();
+        if (items.Count == 0 || !await Dialogs.ConfirmAsync("Shrink Covers?",
+                $"The cover art in {Formatters.Count(items.Count, "song")} will be saved again as a smaller JPEG, so Windows can play "
+                + "them. It's the same picture, under 3 MB. The audio and the other tags stay as they are.",
+                "Shrink"))
+            return;
+
+        SetBusy(true);
+        var failed = new List<(string Path, string Error)>();
+        var smaller = new Dictionary<string, byte[]?>(); // per gambar asli (hash), supaya cover satu album dikecilkan sekali
+        int fixedCount = 0;
+        for (int i = 0; i < items.Count; i++)
+        {
+            string path = items[i].Path;
+            LargeCoversSection.ShowStatus($"Shrinking {i + 1} of {items.Count}…");
+            try
+            {
+                var pictures = await Task.Run(() => TagEditor.Read(path).Pictures);
+                var replaced = await CoverLimits.ShrinkOversizedAsync(pictures, async data =>
+                {
+                    string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data));
+                    if (!smaller.TryGetValue(key, out byte[]? result))
+                        smaller[key] = result = await CoverFitter.FitAsync(data);
+                    return result;
+                });
+                if (replaced is null)
+                    continue; // sudah kecil (misalnya diperbaiki di tempat lain sementara itu)
+
+                var result = await App.TagEdits.SaveAsync([path], new Dictionary<string, string>(), replaced);
+                if (result.Failed.Count > 0)
+                    failed.AddRange(result.Failed);
+                else
+                    fixedCount++;
+            }
+            catch (Exception ex)
+            {
+                failed.Add((path, ex.Message));
+            }
+        }
+        await FinishAsync(LargeCoversSection, fixedCount > 0 ? $"Shrank the cover of {Formatters.Count(fixedCount, "song")}." : "", failed);
     }
 
     private async void Padding_ActionClick(object? sender, EventArgs e)

@@ -22,7 +22,19 @@ internal static class FlacArtwork
                 + Encoding.UTF8.GetByteCount(picture.Description) + picture.Data.LongLength;
             if (size > MaxBlockSize)
                 throw new InvalidDataException("This artwork is too large for FLAC (the picture and its description must fit in 16 MiB). Choose a smaller image.");
+
+            // Pengaman terakhir: aplikasi mengecilkan cover sebelum sampai sini (TagEditService), tapi FLAC dengan blok
+            // gambar sebesar ini tidak bisa diputar di Windows, jadi tidak pernah ditulis
+            if (size >= CoverLimits.WindowsFlacPictureLimit)
+                throw new InvalidDataException("This artwork is too large: Windows can't play a FLAC whose cover is 4 MB or more. Choose a smaller image.");
         }
+    }
+
+    /// <summary>Ukuran blok gambar terbesar di FLAC ini (0 kalau tidak ada, atau file-nya bukan FLAC).</summary>
+    public static long LargestPictureBytes(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return Inspect(stream).Where(b => b.Type == 6).Select(b => b.Length).DefaultIfEmpty(0).Max();
     }
 
     public static void CheckReadable(string path)
