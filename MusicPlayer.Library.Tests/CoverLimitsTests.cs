@@ -165,6 +165,32 @@ public sealed class CoverLimitsTests : IDisposable
         Assert.Equal("Title", file.Tag.Title);
     }
 
+    [Theory]
+    [InlineData(new[] { 6_600_000, 2_600_000, 1_800_000 })] // depan, belakang, booklet
+    [InlineData(new[] { 1_800_000, 1_800_000, 1_800_000, 1_800_000, 1_800_000 })] // lima halaman
+    [InlineData(new[] { 2_600_000, 2_600_000 })]
+    public async Task LibraryHealthRepair_MakesSongsWithSeveralPicturesPlayable(int[] sizes)
+    {
+        string path = Flac("song.flac", Jpeg(sizes[0]));
+        using (var file = TagLib.File.Create(path))
+        {
+            file.Tag.Pictures = [.. file.Tag.Pictures, .. sizes.Skip(1).Select((size, i) =>
+                new TagLib.Picture(new TagLib.ByteVector(Jpeg(size))) { Type = TagLib.PictureType.Other, MimeType = "image/jpeg", Description = $"page {i}" })];
+            file.Save();
+        }
+        Task<byte[]?> Shrink(byte[] data, int max) => Task.FromResult<byte[]?>(Jpeg(max));
+
+        // Sama seperti LibraryHealthPage: dikecilkan dengan ruang file itu sendiri, lalu TagEditService (yang untuk lagu yang
+        // sudah terlalu besar hanya membatasi per gambar) dan TagEditor menulisnya
+        var fitted = await CoverLimits.FitForRepairAsync(path, Shrink);
+        Assert.NotNull(fitted);
+        var service = await CoverLimits.ShrinkToFitAsync(fitted, long.MaxValue, Shrink) ?? fitted;
+        TagEditor.Write(path, new Dictionary<string, string>(), service);
+
+        Assert.Null(CoverLimits.TooLargeToPlay(path));
+        Assert.Equal(sizes.Length, TagEditor.Read(path).Pictures.Count);
+    }
+
     [Fact]
     public void ReplacingPicturesThatTogetherAreOver16MiB_GivesAValidFile()
     {

@@ -74,6 +74,20 @@ public static class CoverLimits
     public static long PictureBudget(FlacMetadataSize size, bool frontCoverOnly) =>
         WindowsFlacMetadataLimit - Margin - (size.Total - size.Padding - size.Pictures) - (frontCoverOnly ? size.OtherPictures : 0);
 
+    /// <summary>
+    /// Semua gambar FLAC ini, dikecilkan supaya lagunya bisa diputar lagi (untuk Library Health): ruangnya dihitung dari ukuran
+    /// metadata file itu sekarang, dengan seluruh daftar gambar ditulis ulang. Null kalau file-nya bukan FLAC yang terlalu
+    /// besar, atau gambarnya tidak perlu dikecilkan (cukup padding-nya dibuang). Tulis hasilnya dengan daftar gambar lengkap.
+    /// </summary>
+    /// <exception cref="InvalidDataException">Gambarnya tidak bisa dibuat cukup kecil.</exception>
+    public static async Task<IReadOnlyList<TagPicture>?> FitForRepairAsync(string path, Func<byte[], int, Task<byte[]?>> shrink)
+    {
+        if (TooLargeToPlay(path) is not { } size || FitsWithoutPadding(size))
+            return null;
+        var pictures = TagEditor.Read(path).Pictures;
+        return await ShrinkToFitAsync(pictures, PictureBudget(size, frontCoverOnly: false), shrink).ConfigureAwait(false);
+    }
+
     public static bool IsFlac(string path) => Path.GetExtension(path).Equals(".flac", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Ukuran blok gambar ini di FLAC, beserta header-nya.</summary>

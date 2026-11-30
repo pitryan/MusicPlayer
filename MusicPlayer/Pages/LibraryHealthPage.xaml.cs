@@ -147,7 +147,8 @@ public sealed partial class LibraryHealthPage : Page
     /// <summary>
     /// Memperbaiki lagu yang tidak bisa diputar karena metadata-nya terlalu besar. Kalau membuang padding sudah cukup, hanya
     /// itu yang dilakukan (gambar tidak berubah). Kalau tidak, semua gambar di file ditulis ulang lewat editor tag, yang
-    /// mengecilkan seperlunya (yang terbesar lebih dulu) supaya muat; jenis, deskripsi, urutan, dan tag lain tetap. Setelah itu
+    /// mengecilkan seperlunya (semua gambar besar dengan perbandingan yang sama, CoverLimits.FitForRepairAsync) supaya muat;
+    /// jenis, deskripsi, urutan, dan tag lain tetap. Setelah itu
     /// setiap lagu diukur lagi: yang masih terlalu besar dilaporkan.
     /// </summary>
     private async void LargeCovers_ActionClick(object? sender, EventArgs e)
@@ -177,9 +178,12 @@ public sealed partial class LibraryHealthPage : Page
                     result = new TagSaveResult([], []); // sudah bisa diputar (diperbaiki di tempat lain sementara itu)
                 else if (CoverLimits.FitsWithoutPadding(size))
                     result = await App.TagEdits.RewriteAsync([path], LibraryHealth.RemovePadding);
+                else if (await Task.Run(() => CoverLimits.FitForRepairAsync(path, CoverFitter.FitAsync)) is { } fitted)
+                    // Dikecilkan di sini dengan ruang file itu sendiri (TagEditService hanya membatasi per gambar untuk lagu
+                    // yang sudah terlalu besar), lalu ditulis sebagai daftar gambar lengkap
+                    result = await App.TagEdits.SaveAsync([path], new Dictionary<string, string>(), fitted);
                 else
-                    result = await App.TagEdits.SaveAsync([path], new Dictionary<string, string>(),
-                        await Task.Run(() => TagEditor.Read(path).Pictures));
+                    result = new TagSaveResult([], [(path, "its cover art couldn't be made smaller")]);
 
                 if (result.Failed.Count > 0)
                     failed.AddRange(result.Failed);
