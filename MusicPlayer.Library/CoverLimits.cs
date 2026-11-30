@@ -82,52 +82,55 @@ public static class CoverLimits
 
     /// <summary>
     /// Gambar-gambar ini, dikecilkan seperlunya supaya muat di FLAC: setiap gambar paling besar <see cref="PictureTargetBytes"/>,
-    /// dan semuanya bersama paling besar <paramref name="budget"/> (lihat <see cref="PictureBudget"/>); yang terbesar dikecilkan
-    /// lebih dulu, selalu dari gambar aslinya. Jenis (cover depan, belakang, …), deskripsi, dan urutan tetap; gambar yang tidak
-    /// perlu dikecilkan tidak berubah. Null kalau semuanya sudah muat.
+    /// dan semuanya bersama paling besar <paramref name="budget"/> (lihat <see cref="PictureBudget"/>). Kalau perlu, semua gambar
+    /// yang cukup besar dikecilkan dengan perbandingan yang sama (bukan satu gambar saja), beberapa putaran, selalu dari gambar
+    /// aslinya. Jenis (cover depan, belakang, …), deskripsi, dan urutan tetap; gambar yang tidak perlu dikecilkan tidak
+    /// berubah. Null kalau semuanya sudah muat, atau tidak ada gambar.
     /// </summary>
     /// <param name="shrink">Gambar baru (JPEG) paling besar sekian byte, atau null kalau tidak bisa.</param>
     /// <exception cref="InvalidDataException">Gambarnya tidak bisa dibuat cukup kecil.</exception>
     public static async Task<IReadOnlyList<TagPicture>?> ShrinkToFitAsync(IReadOnlyList<TagPicture> pictures, long budget,
         Func<byte[], int, Task<byte[]?>> shrink)
     {
+        if (pictures.Count == 0)
+            return null;
         var originals = pictures.ToList();
         var result = pictures.ToList();
-        bool changed = false;
-
-        async Task<bool> ShrinkAsync(int index, long maxBytes)
-        {
-            int target = (int)Math.Max(MinimumPictureBytes, Math.Min(maxBytes, PictureTargetBytes));
-            if (target >= result[index].Data.Length)
-                return false;
-            byte[]? smaller = await shrink(originals[index].Data, target).ConfigureAwait(false);
-            if (smaller is not { Length: > 0 } || smaller.Length > target || smaller.Length >= result[index].Data.Length)
-                return false;
-            result[index] = originals[index] with { Data = smaller, MimeType = "image/jpeg" };
-            changed = true;
-            return true;
-        }
-
-        for (int i = 0; i < result.Count; i++)
-        {
-            if (result[i].Data.Length > PictureTargetBytes && !await ShrinkAsync(i, PictureTargetBytes).ConfigureAwait(false))
-                throw new InvalidDataException("This artwork is too large, and it couldn't be made smaller. Choose a smaller image.");
-        }
-
-        var tried = new HashSet<int>();
+        var limits = originals.Select(p => (long)Math.Min(p.Data.Length, PictureTargetBytes)).ToArray();
         long Total() => result.Sum(BlockBytes);
-        while (Total() > budget)
+
+        // Putaran pertama: setiap gambar paling besar PictureTargetBytes. Berikutnya: semua gambar di atas batas bawah
+        // dikecilkan dengan perbandingan kelebihan yang sama, sampai muat.
+        for (int round = 0; round < 6; round++)
         {
-            // Gambar terbesar yang belum dicoba dikecilkan sebanyak kelebihannya
-            int largest = Enumerable.Range(0, result.Count).Where(i => !tried.Contains(i))
-                .OrderByDescending(i => result[i].Data.Length).DefaultIfEmpty(-1).First();
-            if (largest < 0)
-                throw new InvalidDataException(budget <= 0
-                    ? "This song's other tags are too large for Windows to play it, so its cover art can't fit."
-                    : "This artwork is too large for Windows to play the song, and it couldn't be made smaller. Choose a smaller image.");
-            tried.Add(largest);
-            await ShrinkAsync(largest, result[largest].Data.Length - (Total() - budget)).ConfigureAwait(false);
+            if (round > 0)
+            {
+                long excess = Total() - budget;
+                if (excess <= 0)
+                    break;
+                var shrinkable = Enumerable.Range(0, result.Count).Where(i => limits[i] > MinimumPictureBytes).ToList();
+                long room = shrinkable.Sum(i => result[i].Data.LongLength - MinimumPictureBytes);
+                if (room <= 0)
+                    break;
+                double keep = Math.Max(0, 1 - (double)excess / room);
+                foreach (int i in shrinkable)
+                    limits[i] = MinimumPictureBytes + (long)((result[i].Data.Length - MinimumPictureBytes) * keep * 0.97);
+            }
+
+            for (int i = 0; i < result.Count; i++)
+            {
+                if (result[i].Data.Length <= limits[i])
+                    continue;
+                byte[]? smaller = await shrink(originals[i].Data, (int)limits[i]).ConfigureAwait(false);
+                if (smaller is not { Length: > 0 } || smaller.Length > limits[i])
+                    throw new InvalidDataException("This artwork is too large, and it couldn't be made smaller. Choose a smaller image.");
+                result[i] = originals[i] with { Data = smaller, MimeType = "image/jpeg" };
+            }
         }
-        return changed ? result : null;
+
+        if (Total() > budget)
+            throw new InvalidDataException(
+                "There isn't room for this cover art: the song's other pictures and tags already take up almost 4 MB, the most Windows can play.");
+        return result.Where((p, i) => !ReferenceEquals(p, originals[i])).Any() ? result : null;
     }
 }

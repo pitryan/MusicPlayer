@@ -69,37 +69,61 @@ public sealed class CoverLimitsTests : IDisposable
     }
 
     [Fact]
-    public void TagEditsOnASongThatIsAlreadyTooLarge_StillWork()
+    public void TagEditsOnASongThatIsAlreadyTooLarge_StillWork_EvenWhenTheyAddALittle()
     {
         string path = Flac("song.flac", Jpeg(5 * MiB));
+        string lyrics = new('あ', 8000);
 
-        TagEditor.Write(path, new Dictionary<string, string> { ["title"] = "New" });
+        TagEditor.Write(path, new Dictionary<string, string> { ["title"] = "New", ["lyrics"] = lyrics });
 
-        Assert.Equal("New", TagEditor.Read(path).Get("title"));
+        var tags = TagEditor.Read(path);
+        Assert.Equal(("New", lyrics), (tags.Get("title"), tags.Get("lyrics")));
     }
 
     [Fact]
-    public async Task Pictures_AreShrunkOnlyAsMuchAsNeeded_LargestFirst_KeepingTypeDescriptionAndOrder()
+    public async Task Pictures_AreShrunkTogether_FromTheirOriginals_KeepingTypeDescriptionAndOrder()
     {
         var pictures = new List<TagPicture>
         {
             new(TagLib.PictureType.FrontCover, "image/png", Jpeg(2 * MiB), "front"),
-            new(TagLib.PictureType.BackCover, "image/jpeg", Jpeg(200_000), "back"),
+            new(TagLib.PictureType.BackCover, "image/jpeg", Jpeg(1 * MiB), "back"),
+            new(TagLib.PictureType.Other, "image/jpeg", Jpeg(50_000), "small"),
         };
-        var asked = new List<(int Original, int Max)>();
+        var originals = new List<int>();
 
-        var result = await CoverLimits.ShrinkToFitAsync(pictures, budget: 1 * MiB, (data, max) =>
+        var result = await CoverLimits.ShrinkToFitAsync(pictures, budget: 1_500_000, (data, max) =>
         {
-            asked.Add((data.Length, max));
-            return Task.FromResult<byte[]?>(Jpeg(max - 1000));
+            originals.Add(data.Length);
+            return Task.FromResult<byte[]?>(Jpeg(max));
         });
 
         Assert.NotNull(result);
-        Assert.Equal((TagLib.PictureType.FrontCover, "image/jpeg", "front"), (result[0].Type, result[0].MimeType, result[0].Description));
-        Assert.Same(pictures[1], result[1]); // yang kecil tidak disentuh
-        Assert.True(result.Sum(CoverLimits.BlockBytes) <= 1 * MiB);
-        Assert.Equal(2 * MiB, Assert.Single(asked).Original); // dikecilkan dari gambar aslinya, sekali
+        Assert.Equal([("front", "image/jpeg"), ("back", "image/jpeg"), ("small", "image/jpeg")], result.Select(p => (p.Description, p.MimeType)));
+        Assert.Same(pictures[2], result[2]); // yang kecil tidak disentuh
+        Assert.True(result.Sum(CoverLimits.BlockBytes) <= 1_500_000);
+        // Dikecilkan bersama dengan perbandingan yang sama (bukan satu gambar saja), selalu dari gambar aslinya
+        double front = result[0].Data.Length / (2.0 * MiB), back = result[1].Data.Length / (1.0 * MiB);
+        Assert.InRange(front / back, 0.8, 1.25);
+        Assert.All(originals, o => Assert.Contains(o, new[] { 2 * MiB, 1 * MiB }));
     }
+
+    [Fact]
+    public async Task FiveEqualPages_AreShrunkEvenly_SoTheFrontCoverIsNotCrushed()
+    {
+        var pictures = Enumerable.Range(0, 5)
+            .Select(i => new TagPicture(i == 0 ? TagLib.PictureType.FrontCover : TagLib.PictureType.Other, "image/jpeg", Jpeg(1_800_000), $"page {i}"))
+            .ToList();
+
+        var result = await CoverLimits.ShrinkToFitAsync(pictures, budget: 4 * MiB - 64 * 1024, (_, max) => Task.FromResult<byte[]?>(Jpeg(max)));
+
+        var sizes = result!.Select(p => p.Data.Length).ToList();
+        Assert.True(sizes.Min() > 600_000, string.Join(", ", sizes));
+        Assert.InRange((double)sizes.Max() / sizes.Min(), 1, 1.1);
+    }
+
+    [Fact]
+    public async Task NoPictures_NeedNoShrinking() =>
+        Assert.Null(await CoverLimits.ShrinkToFitAsync([], budget: -1, (_, _) => throw new InvalidOperationException()));
 
     [Fact]
     public async Task EveryPictureIsKeptUnder3MiB_EvenWhenTheBudgetIsLarger()
@@ -125,7 +149,7 @@ public sealed class CoverLimitsTests : IDisposable
     [Fact]
     public async Task FixingASong_MakesItPlayable_AndKeepsTheOtherPictureExactly()
     {
-        string path = Flac("song.flac", Jpeg(3 * MiB), back: Jpeg(2 * MiB), backWidth: 500);
+        string path = Flac("song.flac", Jpeg(5 * MiB), back: Jpeg(80_000), backWidth: 500);
         var size = CoverLimits.TooLargeToPlay(path)!;
         var pictures = TagEditor.Read(path).Pictures;
 
@@ -136,9 +160,47 @@ public sealed class CoverLimitsTests : IDisposable
         Assert.Null(CoverLimits.TooLargeToPlay(path));
         using var file = TagLib.File.Create(path);
         Assert.Equal([TagLib.PictureType.FrontCover, TagLib.PictureType.BackCover], file.Tag.Pictures.Select(p => p.Type));
-        Assert.Equal(2 * MiB, file.Tag.Pictures[1].Data.Count);
+        Assert.Equal(80_000, file.Tag.Pictures[1].Data.Count);
         Assert.Equal(500, ((TagLib.Flac.Picture)file.Tag.Pictures[1]).Width); // gambar yang tidak diganti tetap apa adanya
         Assert.Equal("Title", file.Tag.Title);
+    }
+
+    [Fact]
+    public void ReplacingPicturesThatTogetherAreOver16MiB_GivesAValidFile()
+    {
+        // TagLib menyisakan ruang gambar lama sebagai satu blok padding, yang rusak kalau lebih dari 16 MiB
+        string path = Flac("song.flac", Jpeg(9 * MiB), back: Jpeg(9 * MiB));
+
+        TagEditor.Write(path, new Dictionary<string, string>(),
+        [
+            new TagPicture(TagLib.PictureType.FrontCover, "image/jpeg", Jpeg(500_000)),
+            new TagPicture(TagLib.PictureType.BackCover, "image/jpeg", Jpeg(400_000)),
+        ]);
+
+        Assert.Null(CoverLimits.TooLargeToPlay(path));
+        var after = TagEditor.Read(path);
+        Assert.Equal([(TagLib.PictureType.FrontCover, 500_000), (TagLib.PictureType.BackCover, 400_000)],
+            after.Pictures.Select(p => (p.Type, p.Data.Length)));
+        Assert.Equal("Title", after.Get("title"));
+    }
+
+    [Fact]
+    public void ReplacingOnlyTheFrontCover_KeepsEveryOtherPicture()
+    {
+        string path = Flac("song.flac", Jpeg(9 * MiB), back: Jpeg(9 * MiB), backWidth: 300);
+        using (var file = TagLib.File.Create(path))
+        {
+            file.Tag.Pictures = [.. file.Tag.Pictures, new TagLib.Picture(new TagLib.ByteVector(Jpeg(2000))) { Type = TagLib.PictureType.Other, MimeType = "image/jpeg" }];
+            file.Save();
+        }
+
+        TagEditor.Write(path, new Dictionary<string, string>(),
+            [new TagPicture(TagLib.PictureType.FrontCover, "image/jpeg", Jpeg(500_000))], frontCoverOnly: true);
+
+        using var result = TagLib.File.Create(path);
+        Assert.Equal([(TagLib.PictureType.FrontCover, 500_000), (TagLib.PictureType.BackCover, 9 * MiB), (TagLib.PictureType.Other, 2000)],
+            result.Tag.Pictures.Select(p => (p.Type, p.Data.Count)));
+        Assert.Equal(300, ((TagLib.Flac.Picture)result.Tag.Pictures[1]).Width);
     }
 
     /// <summary>FLAC hening dengan judul dan cover depan (dan belakang) sebesar ini, ditulis lewat TagLib langsung.</summary>

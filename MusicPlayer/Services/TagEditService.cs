@@ -63,27 +63,41 @@ public sealed class TagEditService
         var paths = edits.Select(e => e.Path).ToList();
         var failed = new List<(string Path, string Error)>();
 
-        // FLAC yang metadata-nya lebih dari 4 MiB tidak bisa diputar di Windows (CoverLimits): untuk FLAC, cover yang terlalu
-        // besar untuk file itu disimpan sebagai JPEG yang lebih kecil (gambar yang sama), dari mana pun asalnya. Format lain
-        // mendapat gambarnya apa adanya. Satu daftar gambar untuk semua FLAC, dengan ruang dari file yang paling sempit.
-        var flacPictures = pictures;
-        if (pictures is not null && paths.Any(CoverLimits.IsFlac))
+        // FLAC yang metadata-nya lebih dari 4 MiB tidak bisa diputar di Windows (CoverLimits): untuk setiap FLAC, cover yang
+        // terlalu besar untuk file itu disimpan sebagai JPEG yang lebih kecil (gambar yang sama), dari mana pun asalnya. Format
+        // lain mendapat gambarnya apa adanya. Ruangnya dihitung per file (dibulatkan, supaya satu album cukup dikecilkan sekali);
+        // file yang tidak muat gagal sendiri, tanpa menghentikan yang lain. FLAC yang sudah terlalu besar hanya dibatasi per
+        // gambar: perubahan lain di sana tetap disimpan, dan lagunya diperbaiki lewat Library Health.
+        var picturesFor = new Dictionary<string, IReadOnlyList<TagPicture>?>(StringComparer.OrdinalIgnoreCase);
+        if (pictures is not null && pictures.Count > 0 && paths.Any(CoverLimits.IsFlac))
         {
-            try
+            const long Bucket = 256 * 1024;
+            var budgets = await Task.Run(() => paths.Where(CoverLimits.IsFlac).Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(p => p, p => CoverLimits.Measure(p) is { } size && size.Total <= CoverLimits.WindowsFlacMetadataLimit
+                    ? CoverLimits.PictureBudget(size, frontCoverOnly) / Bucket * Bucket
+                    : long.MaxValue, StringComparer.OrdinalIgnoreCase));
+            var fitted = new Dictionary<long, (IReadOnlyList<TagPicture>? Pictures, string? Error)>();
+            foreach (var (path, budget) in budgets)
             {
-                long budget = await Task.Run(() => paths.Where(CoverLimits.IsFlac)
-                    .Select(p => CoverLimits.Measure(p) is { } size ? CoverLimits.PictureBudget(size, frontCoverOnly) : long.MaxValue)
-                    .Min());
-                flacPictures = await CoverLimits.ShrinkToFitAsync(pictures, budget, _fitCover) ?? pictures;
+                if (!fitted.TryGetValue(budget, out var fit))
+                {
+                    try
+                    {
+                        fit = ((await CoverLimits.ShrinkToFitAsync(pictures, budget, _fitCover)) ?? pictures, null);
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        fit = (null, ex.Message);
+                    }
+                    fitted[budget] = fit;
+                }
+                picturesFor[path] = fit.Pictures;
+                if (fit.Error is not null)
+                    failed.Add((path, fit.Error));
             }
-            catch (InvalidDataException ex)
-            {
-                foreach (string path in paths.Where(CoverLimits.IsFlac))
-                    failed.Add((path, ex.Message));
-                edits = edits.Where(e => !CoverLimits.IsFlac(e.Path)).ToList();
-                if (edits.Count == 0)
-                    return new TagSaveResult([], failed);
-            }
+            edits = edits.Where(e => !failed.Any(f => string.Equals(f.Path, e.Path, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (edits.Count == 0)
+                return new TagSaveResult([], failed);
         }
 
         await _playback.WithFilesReleasedAsync(paths, () => Task.Run(() =>
@@ -92,7 +106,7 @@ public sealed class TagEditService
             {
                 try
                 {
-                    TagEditor.Write(path, changes, CoverLimits.IsFlac(path) ? flacPictures : pictures, frontCoverOnly);
+                    TagEditor.Write(path, changes, picturesFor.TryGetValue(path, out var fitted) ? fitted : pictures, frontCoverOnly);
                 }
                 catch (Exception ex)
                 {

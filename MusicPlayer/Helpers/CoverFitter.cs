@@ -18,7 +18,7 @@ internal static class CoverFitter
     private const double Quality = 0.92;
 
     // Paling banyak sekian kali encode; resolusi berikutnya ditaksir dari ukuran hasil sebelumnya
-    private const int Attempts = 6;
+    private const int Attempts = 8;
 
     /// <summary>
     /// JPEG paling besar <paramref name="maxBytes"/> dari gambar ini, atau null kalau gambarnya tidak bisa dibaca atau tetap
@@ -35,19 +35,34 @@ internal static class CoverFitter
             input.Seek(0);
             var decoder = await BitmapDecoder.CreateAsync(input);
 
-            double scale = 1;
+            // Resolusi asli dulu. Kalau terlalu besar, skala berikutnya ditaksir dari ukuran hasilnya (ukuran JPEG kira-kira
+            // sebanding dengan jumlah piksel); kalau hasil yang muat jauh di bawah batas, skala di antaranya dicoba, supaya
+            // gambarnya tidak dikecilkan lebih dari perlu
+            double scale = 1, tooLarge = double.NaN;
+            byte[]? best = null;
+            double bestScale = 0;
             for (int attempt = 0; attempt < Attempts; attempt++)
             {
                 byte[] jpeg = await EncodeAsync(decoder, scale);
                 if (jpeg.Length <= maxBytes)
-                    return jpeg;
-
-                // Ukuran JPEG kira-kira sebanding dengan jumlah piksel: perkecil secukupnya, dengan sedikit cadangan
-                scale *= Math.Min(0.9, Math.Sqrt((double)maxBytes / jpeg.Length) * 0.95);
-                if (Math.Max(decoder.PixelWidth, decoder.PixelHeight) * scale < 300)
-                    return null;
+                {
+                    if (best is null || scale > bestScale)
+                        (best, bestScale) = (jpeg, scale);
+                    if (double.IsNaN(tooLarge) || jpeg.Length >= maxBytes * 0.8)
+                        return best;
+                    scale = (scale + tooLarge) / 2;
+                }
+                else
+                {
+                    tooLarge = double.IsNaN(tooLarge) ? scale : Math.Min(tooLarge, scale);
+                    scale = best is not null
+                        ? (bestScale + tooLarge) / 2
+                        : scale * Math.Min(0.9, Math.Sqrt((double)maxBytes / jpeg.Length) * 0.97);
+                    if (best is null && Math.Max(decoder.PixelWidth, decoder.PixelHeight) * scale < 300)
+                        return null;
+                }
             }
-            return null;
+            return best;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
