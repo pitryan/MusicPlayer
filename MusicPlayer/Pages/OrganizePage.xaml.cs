@@ -30,6 +30,9 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
     private IReadOnlyList<string> _folders = [];
     private List<OrganizeTrack> _tracks = [];
     private Dictionary<string, ArtistRomaji> _romaji = new(StringComparer.OrdinalIgnoreCase);
+
+    // Romaji dari nama folder artis di perangkat yang tersambung saat halaman dibuka ("ヨルシカ (Yorushika)")
+    private IReadOnlyDictionary<string, string> _deviceRomaji = new Dictionary<string, string>();
     private OrganizePlan? _plan;
     private List<OrganizeMove> _moves = [];
     private List<OrganizeSkip> _skipped = [];
@@ -78,6 +81,8 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         try
         {
             (_folders, _tracks) = await Task.Run(() => ReadLibrary(progress, cts.Token), cts.Token);
+            var folders = _folders;
+            _deviceRomaji = await Task.Run(() => ReadDeviceRomaji(folders), cts.Token);
             _romaji = App.Database.GetArtistRomaji().ToDictionary(r => r.Name, StringComparer.OrdinalIgnoreCase);
         }
         catch (OperationCanceledException)
@@ -127,6 +132,34 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         return (folders, result);
     }
 
+    /// <summary>
+    /// Nama folder artis di setiap drive lepas yang tersambung, di folder bernama sama dengan folder library-nya
+    /// (H:\Japan\…, H:\Vocaloid\…), seperti struktur yang dipakai Device sync. Drive yang tidak terbaca dilewati.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> ReadDeviceRomaji(IReadOnlyList<string> libraryFolders)
+    {
+        var names = new List<string>();
+        foreach (var drive in RemovableDrives.GetDrives())
+        {
+            if (DeviceCopy.IsInsideLibrary(drive.Root, libraryFolders))
+                continue;
+            foreach (string folder in libraryFolders)
+            {
+                try
+                {
+                    string onDevice = Path.Combine(drive.Root, LibraryPaths.DisplayName(folder));
+                    if (Directory.Exists(onDevice))
+                        names.AddRange(Directory.EnumerateDirectories(onDevice).Select(Path.GetFileName).OfType<string>());
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Drive dicabut atau tidak bisa dibaca
+                }
+            }
+        }
+        return LibraryOrganizer.RomajiFromFolderNames(names);
+    }
+
     private void FillFolders()
     {
         _fillingCombos = true;
@@ -163,7 +196,10 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         var overrides = _romaji.Values.Where(r => r.User is not null)
             .ToDictionary(r => r.Name, r => r.User!, StringComparer.OrdinalIgnoreCase);
         var known = new Dictionary<string, ArtistRomaji>(_romaji, StringComparer.OrdinalIgnoreCase);
-        return new RomajiNames(overrides, (name, _) => known.TryGetValue(name, out var row) ? row.MusicBrainz : null);
+        return new RomajiNames(overrides, (name, _) => known.TryGetValue(name, out var row) ? row.MusicBrainz : null)
+        {
+            FromDevice = _deviceRomaji,
+        };
     }
 
     private async Task ReplanAsync()
@@ -273,6 +309,7 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         RomajiSource.User => artist.Romaji is null ? "Your choice: original name only" : "Your choice",
         RomajiSource.Folder => "From the current folder name",
         RomajiSource.MusicBrainz => "From MusicBrainz",
+        RomajiSource.Device => "From the folder name on your device",
         _ when _romaji.TryGetValue(artist.Name, out var row) && row.FetchedUtc is not null => "Not found on MusicBrainz",
         _ when _lookupCts is { IsCancellationRequested: false } => "Looking up on MusicBrainz…",
         _ => "No romaji yet",

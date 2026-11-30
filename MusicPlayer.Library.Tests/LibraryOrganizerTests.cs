@@ -219,6 +219,25 @@ public sealed class LibraryOrganizerPlanTests
     }
 
     [Fact]
+    public void RomajiFromTheDevicesFolderNames_ComesBeforeMusicBrainz()
+    {
+        var fromDevice = LibraryOrganizer.RomajiFromFolderNames(
+        [
+            "ヨルシカ (Yorushika)", "ヨルシカ", "結束バンド (Kessoku Band)", "戸松　遥 (Haruka Tomatsu)", "Aimer", "鈴木このみ (Konomi Suzuki",
+            "月詠み (Tsukuyomi)", "月詠み (Tsukoyomi)", // dua romaji berbeda: tidak dipakai
+        ]);
+        Assert.Equal(3, fromDevice.Count);
+
+        var yorushika = Song(@"ヨルシカ\盗作\14 花に亡霊.flac", "ヨルシカ", "盗作", "花に亡霊", 14);
+        var tomatsu = Song(@"戸松遥\x\01 a.flac", "戸松 遥", "x", "a");
+        var plan = Plan(Romaji(("ヨルシカ", "Yorushika (MB)")) with { FromDevice = fromDevice }, yorushika, tomatsu);
+
+        Assert.Equal(@"ヨルシカ (Yorushika)\盗作\14 花に亡霊.flac", Target(plan, yorushika));
+        Assert.Equal(@"戸松 遥 (Haruka Tomatsu)\x\01 a.flac", Target(plan, tomatsu));
+        Assert.Equal(RomajiSource.Device, plan.Artists.Single(a => a.Name == "ヨルシカ").Source);
+    }
+
+    [Fact]
     public void NoRomaji_KeepsTheJapaneseNameOnly()
     {
         var song = Song(@"x\結束バンド\01 青春コンプレックス.flac", "結束バンド", "結束バンド", "青春コンプレックス");

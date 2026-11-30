@@ -44,6 +44,9 @@ public enum RomajiSource
 
     /// <summary>Dari alias artis di MusicBrainz.</summary>
     MusicBrainz,
+
+    /// <summary>Dari nama folder artis di perangkat yang tersambung (buatan pengguna).</summary>
+    Device,
 }
 
 /// <summary>
@@ -53,6 +56,12 @@ public enum RomajiSource
 public sealed record RomajiNames(IReadOnlyDictionary<string, string> Overrides, Func<string, string?, string?> Lookup)
 {
     public static RomajiNames None { get; } = new(new Dictionary<string, string>(), (_, _) => null);
+
+    /// <summary>
+    /// Romaji dari nama folder artis di perangkat yang tersambung (misalnya "ヨルシカ (Yorushika)" di Echo Mini), buatan
+    /// pengguna sendiri; lihat <see cref="LibraryOrganizer.RomajiFromFolderNames"/>. Dipakai sebelum MusicBrainz.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> FromDevice { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>Artis utama di rencana, untuk daftar romaji yang bisa diedit.</summary>
@@ -382,6 +391,9 @@ public static partial class LibraryOrganizer
                 return (fromFolder, RomajiSource.Folder);
         }
 
+        if (romaji.FromDevice.TryGetValue(RomajiKey(name), out string? onDevice) && Usable(name, onDevice) is { } fromDevice)
+            return (fromDevice, RomajiSource.Device);
+
         return Usable(name, romaji.Lookup(name, id)) is { } found ? (found, RomajiSource.MusicBrainz) : (null, RomajiSource.None);
     }
 
@@ -429,6 +441,33 @@ public static partial class LibraryOrganizer
     }
 
     private static string WithoutSpaces(string text) => Whitespace().Replace(text, "");
+
+    // Nama artis untuk mencocokkan nama folder: tanpa spasi (termasuk spasi lebar), huruf besar-kecil diabaikan
+    private static string RomajiKey(string name) => WithoutSpaces(name).ToUpperInvariant();
+
+    /// <summary>
+    /// Romaji dari nama folder yang berbentuk "nama (romaji)", misalnya folder artis di pemutar portabel yang dulu diberi
+    /// nama sendiri: "ヨルシカ (Yorushika)" → ヨルシカ = Yorushika. Nama yang muncul dengan dua romaji berbeda tidak dipakai.
+    /// Kuncinya nama artis tanpa spasi dan tanpa membedakan huruf besar-kecil.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> RomajiFromFolderNames(IEnumerable<string> folderNames)
+    {
+        var found = new Dictionary<string, string?>();
+        foreach (string folder in folderNames)
+        {
+            if (NameWithRomaji().Match(folder.Trim()) is not { Success: true } match)
+                continue;
+            string name = match.Groups["name"].Value.Trim();
+            if (!NeedsRomaji(name) || Usable(name, match.Groups["romaji"].Value) is not { } romaji)
+                continue;
+            string key = RomajiKey(name);
+            if (found.TryGetValue(key, out string? existing) && !string.Equals(existing, romaji, StringComparison.OrdinalIgnoreCase))
+                found[key] = null; // dua romaji berbeda untuk satu nama: tidak ditebak
+            else
+                found.TryAdd(key, romaji);
+        }
+        return found.Where(f => f.Value is not null).ToDictionary(f => f.Key, f => f.Value!);
+    }
 
     /// <summary>Nama folder artis: "ヨルシカ (Yorushika)", atau namanya saja kalau tidak ada romaji.</summary>
     public static string ArtistFolder(string name, string? romaji)
