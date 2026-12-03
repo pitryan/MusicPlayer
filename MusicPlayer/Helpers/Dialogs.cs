@@ -8,6 +8,14 @@ namespace MusicPlayer.Helpers;
 /// <summary>Dialog kecil yang dipakai bersama: nama playlist, konfirmasi hapus, dan lagu yang sudah ada di playlist.</summary>
 public static class Dialogs
 {
+    /// <summary>
+    /// Ada ContentDialog yang sedang terbuka (misalnya "Still saving"). WinUI hanya bisa menampilkan satu sekaligus; dialog
+    /// kedua gagal dengan exception.
+    /// </summary>
+    public static bool IsAnyOpen =>
+        App.MainWindow.Content?.XamlRoot is { } root
+        && System.Linq.Enumerable.Any(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root), p => p.Child is ContentDialog);
+
     /// <summary>Menanyakan nama (playlist baru atau ganti nama). Null kalau dibatalkan.</summary>
     public static async Task<string?> AskNameAsync(string title, string primaryButton, string initialName = "")
     {

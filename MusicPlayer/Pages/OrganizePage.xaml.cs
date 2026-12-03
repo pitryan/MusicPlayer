@@ -80,10 +80,10 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         var progress = new Progress<(int Done, int Total)>(p => LoadingText.Text = $"Reading tags… {p.Done} of {p.Total}");
         try
         {
-            (_folders, _tracks) = await Task.Run(() => ReadLibrary(progress, cts.Token), cts.Token);
+            (_folders, _tracks) = await Task.Run(() => OrganizeRunner.ReadLibrary(progress, cts.Token), cts.Token);
             var folders = _folders;
-            _deviceRomaji = await Task.Run(() => ReadDeviceRomaji(folders), cts.Token);
-            _romaji = App.Database.GetArtistRomaji().ToDictionary(r => r.Name, StringComparer.OrdinalIgnoreCase);
+            _deviceRomaji = await Task.Run(() => OrganizeRunner.ReadDeviceRomaji(folders), cts.Token);
+            _romaji = OrganizeRunner.KnownRomaji();
         }
         catch (OperationCanceledException)
         {
@@ -108,56 +108,6 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
         FillFolders();
         await ReplanAsync();
         _ = LookUpRomajiAsync();
-    }
-
-    /// <summary>Lagu library yang file-nya ada, dengan folder library-nya dan tag album artist lengkapnya (dari file).</summary>
-    private static (IReadOnlyList<string> Folders, List<OrganizeTrack> Tracks) ReadLibrary(IProgress<(int, int)> progress,
-        CancellationToken cancellation)
-    {
-        var folders = App.Database.GetFolders();
-        var normalized = folders.Select(LibraryPaths.NormalizeFolder).ToList();
-        var tracks = App.Database.GetTracks();
-        var result = new List<OrganizeTrack>(tracks.Count);
-        for (int i = 0; i < tracks.Count; i++)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            var track = tracks[i];
-            string? folder = normalized.Where(f => LibraryPaths.IsUnder(track.FilePath, f)).OrderByDescending(f => f.Length).FirstOrDefault();
-            if (folder is null || !File.Exists(track.FilePath))
-                continue;
-            result.Add(LibraryOrganizer.WithArtistTags(OrganizeTrack.From(track, folder)));
-            if (i % 20 == 0)
-                progress.Report((i + 1, tracks.Count));
-        }
-        return (folders, result);
-    }
-
-    /// <summary>
-    /// Nama folder artis di setiap drive lepas yang tersambung, di folder bernama sama dengan folder library-nya
-    /// (H:\Japan\…, H:\Vocaloid\…), seperti struktur yang dipakai Device sync. Drive yang tidak terbaca dilewati.
-    /// </summary>
-    private static IReadOnlyDictionary<string, string> ReadDeviceRomaji(IReadOnlyList<string> libraryFolders)
-    {
-        var names = new List<string>();
-        foreach (var drive in RemovableDrives.GetDrives())
-        {
-            if (DeviceCopy.IsInsideLibrary(drive.Root, libraryFolders))
-                continue;
-            foreach (string folder in libraryFolders)
-            {
-                try
-                {
-                    string onDevice = Path.Combine(drive.Root, LibraryPaths.DisplayName(folder));
-                    if (Directory.Exists(onDevice))
-                        names.AddRange(Directory.EnumerateDirectories(onDevice).Select(Path.GetFileName).OfType<string>());
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // Drive dicabut atau tidak bisa dibaca
-                }
-            }
-        }
-        return LibraryOrganizer.RomajiFromFolderNames(names);
     }
 
     private void FillFolders()
@@ -191,16 +141,7 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
 
     // ── Rencana ─────────────────────────────────────────────
 
-    private RomajiNames CurrentRomaji()
-    {
-        var overrides = _romaji.Values.Where(r => r.User is not null)
-            .ToDictionary(r => r.Name, r => r.User!, StringComparer.OrdinalIgnoreCase);
-        var known = new Dictionary<string, ArtistRomaji>(_romaji, StringComparer.OrdinalIgnoreCase);
-        return new RomajiNames(overrides, (name, _) => known.TryGetValue(name, out var row) ? row.MusicBrainz : null)
-        {
-            FromDevice = _deviceRomaji,
-        };
-    }
+    private RomajiNames CurrentRomaji() => OrganizeRunner.Romaji(_romaji, _deviceRomaji);
 
     private async Task ReplanAsync()
     {
@@ -279,30 +220,14 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
             {
                 Old = Relative(s.Source),
                 New = s.Target is { } target ? Relative(target) : "",
-                Problem = Describe(s.Problem),
+                Problem = OrganizeRunner.Describe(s.Problem),
             }).ToList();
         PreviewList.ItemsSource = rows;
         EmptyText.Text = changes ? "Nothing to change here." : "No songs were skipped.";
         EmptyText.Visibility = rows.Count == 0 && _plan is not null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Path dari nama folder library-nya: "Japan\ヨルシカ\盗作\14 花に亡霊.flac".</summary>
-    private string Relative(string path)
-    {
-        string? folder = _folders.Select(LibraryPaths.NormalizeFolder)
-            .Where(f => LibraryPaths.IsUnder(path, f)).OrderByDescending(f => f.Length).FirstOrDefault();
-        return folder is null ? path : Path.Combine(LibraryPaths.DisplayName(folder), path[folder.Length..]);
-    }
-
-    private static string Describe(OrganizeProblem problem) => problem switch
-    {
-        OrganizeProblem.MissingTags => "The artist, album, or title tag is empty.",
-        OrganizeProblem.SameTarget => "Another song would get the same name. Check their titles and track numbers.",
-        OrganizeProblem.TargetExists => "Another file already has this name. Nothing is overwritten.",
-        OrganizeProblem.LyricsExist => "A lyric file with this name already belongs to another file.",
-        OrganizeProblem.PathTooLong => "The new path would be too long for Windows.",
-        _ => "",
-    };
+    private string Relative(string path) => OrganizeRunner.Relative(path, _folders);
 
     private string Describe(OrganizeArtist artist) => artist.Source switch
     {
@@ -477,124 +402,43 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
             ProgressBar.Value = p.Total > 0 ? (double)p.Done / p.Total : 0;
         });
 
-        OrganizeResult? result = null;
-        string? error = null;
-        using (LibraryScanState.Pause())
+        OrganizeRunOutcome outcome;
+        try
         {
-            try
-            {
-                // Lagu yang sedang diputar dilepas dulu (file yang terbuka tidak bisa dipindah), lalu dimuat lagi dari path barunya
-                await App.Playback.WithFilesReleasedAsync(moves.Select(m => m.Source).ToList(), async () =>
-                {
-                    var folders = _folders;
-                    try
-                    {
-                        result = await Task.Run(() => LibraryOrganizer.Apply(moves, folders, App.Database, App.OrganizeJournalPath, progress, cts.Token));
-                    }
-                    catch (OrganizeFailedException failed)
-                    {
-                        // Yang sudah pindah sebelum error: antrean memakai path barunya sebelum lagu yang dilepas dimuat lagi
-                        App.Playback.MoveTracks(failed.Moved.ToDictionary(m => m.Old, m => m.New, StringComparer.OrdinalIgnoreCase));
-                        throw;
-                    }
-                    App.Playback.MoveTracks(result.Moved.ToDictionary(m => m.Old, m => m.New, StringComparer.OrdinalIgnoreCase));
-                });
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-            }
-            finally
-            {
-                _busy = false;
-                ProgressPanel.Visibility = Visibility.Collapsed;
-                CancelButton.Visibility = Visibility.Collapsed;
-                ApplyButton.Visibility = Visibility.Visible;
-            }
-
-            if (result is { Moved.Count: > 0 })
-            {
-                App.Favourites.Reload();
-                App.Playlists.NotifyChanged();
-                App.TagEdits.MarkLibraryChanged();
-                App.MainWindow.RefreshFolderItems();
-                if (App.Playback.CurrentTrack is { } current && result.Moved.Any(m => string.Equals(m.New, current.FilePath, StringComparison.OrdinalIgnoreCase)))
-                    App.Lyrics.Retry();
-
-                var moved = result.Moved.ToDictionary(m => m.Old, m => m.New, StringComparer.OrdinalIgnoreCase);
-                _tracks = _tracks.Select(t => moved.TryGetValue(t.FilePath, out string? path) ? t with { FilePath = path } : t).ToList();
-            }
+            outcome = await OrganizeRunner.ApplyAsync(moves, _folders, progress, cts.Token);
+        }
+        finally
+        {
+            _busy = false;
+            ProgressPanel.Visibility = Visibility.Collapsed;
+            CancelButton.Visibility = Visibility.Collapsed;
+            ApplyButton.Visibility = Visibility.Visible;
         }
 
-        ShowResult(error is not null
+        if (outcome.Result is { Moved.Count: > 0 } result)
+        {
+            var moved = result.Moved.ToDictionary(m => m.Old, m => m.New, StringComparer.OrdinalIgnoreCase);
+            _tracks = _tracks.Select(t => moved.TryGetValue(t.FilePath, out string? path) ? t with { FilePath = path } : t).ToList();
+        }
+
+        ShowResult(outcome.Error is { } error
             ? $"Stopped: {error} Songs that were already moved keep their new names, with their history, favourites, and playlists."
-            : Describe(result!));
+            : OrganizeRunner.Describe(outcome.Result!));
 
-        // Setelah error, yang sudah pindah dicatat oleh LibraryOrganizer.Recover: lagu diantrean dan daftar ini dibaca ulang
-        if (error is not null)
-        {
-            App.Favourites.Reload();
-            App.Playlists.NotifyChanged();
-            App.TagEdits.MarkLibraryChanged();
+        // Setelah error, yang sudah pindah dicatat oleh LibraryOrganizer.Recover: daftar ini dibaca ulang
+        if (outcome.Error is not null)
             await LoadAsync();
-        }
         else
-        {
             await ReplanAsync();
-        }
     }
 
-    private static string Describe(OrganizeResult result)
-    {
-        var text = new System.Text.StringBuilder(result.Cancelled
-            ? $"Stopped. {Formatters.Count(result.Moved.Count, "song")} organized; the rest stay where they are."
-            : $"{Formatters.Count(result.Moved.Count, "song")} organized.");
-        if (result.FoldersRemoved > 0)
-            text.Append($" {Formatters.Count(result.FoldersRemoved, "empty folder")} removed.");
-        if (result.Failed.Count > 0)
-            text.Append($" {Formatters.Count(result.Failed.Count, "song")} couldn't be moved: {result.Failed[0].Error}");
-        if (result.LyricsLeft.Count > 0)
-            text.Append($" {Formatters.Count(result.LyricsLeft.Count, "lyric file")} stayed in the old folder because another file has its name.");
-        if (result.Moved.Count > 0)
-            text.Append(" Your device follows the next time you sync it.");
-        return text.ToString();
-    }
-
-    /// <summary>
-    /// Organize Files sebelumnya yang terputus dan belum bisa diselesaikan karena drive-nya tidak tersambung: pengguna
-    /// memilih menyambungkannya dulu atau melupakannya. False kalau Organize Files kali ini tidak boleh berjalan.
-    /// </summary>
+    /// <summary>False kalau Organize Files kali ini tidak boleh berjalan (lihat OrganizeRunner.FinishEarlierRunAsync).</summary>
     private async Task<bool> FinishEarlierRunAsync()
     {
-        string? song;
-        try
-        {
-            LibraryOrganizer.Recover(App.OrganizeJournalPath, App.Database);
-            song = LibraryOrganizer.UnfinishedSong(App.OrganizeJournalPath);
-        }
-        catch (Exception ex)
-        {
-            ShowResult($"Couldn't finish the last Organize Files run: {ex.Message}");
-            return false;
-        }
-        if (song is null)
-            return true;
-
-        if (!await Dialogs.ConfirmAsync(
-                "Last Organize Didn't Finish",
-                $"The last Organize Files run stopped while moving \"{song}\", and its drive isn't connected. Connect the drive and try again, or forget about it. If that song was already moved, the next scan adds it as a new song, without its play history.",
-                "Forget It"))
-            return false;
-        try
-        {
-            LibraryOrganizer.DiscardUnfinished(App.OrganizeJournalPath, App.Database);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            ShowResult($"Couldn't forget the last Organize Files run: {ex.Message}");
-            return false;
-        }
+        string? problem = await OrganizeRunner.FinishEarlierRunAsync();
+        if (problem is { Length: > 0 })
+            ShowResult(problem);
+        return problem is null;
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
