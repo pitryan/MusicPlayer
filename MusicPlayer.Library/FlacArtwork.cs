@@ -11,7 +11,12 @@ namespace MusicPlayer.Library;
 internal static class FlacArtwork
 {
     private const int MaxBlockSize = 0xFFFFFF;
-    private sealed record Block(long Offset, long Length, int Type, PictureType PictureType, bool Overflow);
+    private sealed record Block(long Offset, long Length, int Type, PictureType PictureType, bool Overflow)
+    {
+        // Letak dan ukuran data gambar (blok bertipe 6)
+        public long DataOffset { get; init; }
+        public long DataLength { get; init; }
+    }
 
     public static void ValidatePictures(IReadOnlyList<TagPicture>? pictures)
     {
@@ -22,6 +27,41 @@ internal static class FlacArtwork
                 + Encoding.UTF8.GetByteCount(picture.Description) + picture.Data.LongLength;
             if (size > MaxBlockSize)
                 throw new InvalidDataException("This artwork is too large for FLAC (the picture and its description must fit in 16 MiB). Choose a smaller image.");
+
+        }
+    }
+
+    /// <summary>
+    /// Ukuran metadata FLAC ini (lihat <see cref="FlacMetadataSize"/>), atau null kalau file-nya bukan FLAC. Setiap blok
+    /// dihitung beserta header 4 byte-nya.
+    /// </summary>
+    public static FlacMetadataSize? Measure(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var blocks = Inspect(stream);
+        if (blocks.Count == 0)
+            return null;
+        long Sum(IEnumerable<Block> items) => items.Sum(b => b.Length + 4);
+        var pictures = blocks.Where(b => b.Type == 6).ToList();
+        var slots = TagEditor.CoverSlots(pictures.Select(b => b.PictureType).ToList());
+        return new FlacMetadataSize(
+            Total: blocks[^1].Offset + 4 + blocks[^1].Length - blocks[0].Offset,
+            Padding: Sum(blocks.Where(b => b.Type == 1)),
+            Pictures: Sum(pictures),
+            OtherPictures: Sum(pictures.Where((_, i) => !slots[i])),
+            Overflow: blocks.Any(b => b.Overflow));
+    }
+
+    /// <summary>Total metadata (lihat <see cref="Measure"/>); <see cref="long.MaxValue"/> kalau tidak bisa diukur.</summary>
+    public static long MetadataBytes(string path)
+    {
+        try
+        {
+            return Measure(path)?.Total ?? 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return long.MaxValue;
         }
     }
 
@@ -32,21 +72,44 @@ internal static class FlacArtwork
             throw new InvalidDataException("The embedded FLAC artwork exceeds the 16 MiB limit and has an invalid block length. Use Change Artwork to replace it with a smaller image.");
     }
 
-    public static void PrepareForWrite(string temporary, IReadOnlyList<TagPicture>? pictures, bool frontCoverOnly)
+    /// <summary>
+    /// Menyiapkan salinan sementara sebelum TagLib menulis gambar: blok gambar yang benar-benar diganti (yang tidak ditulis lagi
+    /// apa adanya), beserta padding, dibuang lebih dulu. TagLib menyisakan ruang gambar lama sebagai satu blok padding, yang
+    /// rusak kalau lebih dari 16 MiB (batas ukuran blok FLAC), misalnya saat beberapa cover besar diganti sekaligus. Gambar
+    /// yang melewati batas itu juga dibuang di sini, kalau memang diganti. True kalau cover depan dibuang untuk
+    /// <paramref name="frontCoverOnly"/>: gambar lain yang tersisa semuanya dipertahankan (lihat Apply).
+    /// </summary>
+    public static bool PrepareForWrite(string temporary, IReadOnlyList<TagPicture>? pictures, bool frontCoverOnly)
     {
         using var stream = new FileStream(temporary, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var blocks = Inspect(stream);
-        if (!blocks.Any(b => b.Overflow)) return;
 
         bool hasFront = blocks.Any(b => b.Type == 6 && b.PictureType == PictureType.FrontCover);
         bool Replaced(Block b) => pictures is not null && (!frontCoverOnly
             || b.PictureType == PictureType.FrontCover || (!hasFront && b.PictureType == PictureType.Other));
         if (blocks.Any(b => b.Overflow && !Replaced(b)))
             throw new InvalidDataException("The FLAC contains oversized artwork that this edit would preserve. It cannot be safely kept; the original file has not been changed.");
+        if (pictures is null)
+            return false;
+
+        // Gambar yang ditulis lagi persis sama (daftar gambar lengkap) dibiarkan, beserta lebar dan tingginya
+        bool WrittenAgain(Block b) => !frontCoverOnly && !b.Overflow && pictures.Any(p => p.Data.LongLength == b.DataLength && SameData(stream, b, p.Data));
+        var removed = blocks.Where(b => b.Type == 6 && Replaced(b) && !WrittenAgain(b)).ToList();
+        if (removed.Count == 0)
+            return false;
 
         // Inspect sudah memeriksa seluruh rantai metadata, batas gambar, dan awal audio sebelum satu byte ditulis.
-        var kept = blocks.Where(b => !b.Overflow).ToList();
+        var kept = blocks.Where(b => !removed.Contains(b) && b.Type != 1).ToList();
         RetainBlocks(stream, blocks, kept);
+        return frontCoverOnly;
+    }
+
+    private static bool SameData(Stream stream, Block block, byte[] data)
+    {
+        var bytes = new byte[data.Length];
+        stream.Position = block.DataOffset;
+        stream.ReadExactly(bytes);
+        return bytes.AsSpan().SequenceEqual(data);
     }
 
     /// <summary>
@@ -61,17 +124,6 @@ internal static class FlacArtwork
         var kept = blocks.Where(b => b.Type != 1).ToList();
         if (kept.Count != blocks.Count)
             RetainBlocks(stream, blocks, kept);
-    }
-
-    /// <summary>
-    /// Ukuran blok padding di file ini (beserta header blok, jadi sama dengan yang dihemat kalau dibuang). 0 untuk file
-    /// yang bukan FLAC dan FLAC dengan artwork yang melewati batas blok: yang itu diperbaiki lewat Change Artwork.
-    /// </summary>
-    public static long PaddingBytes(string path)
-    {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var blocks = Inspect(stream);
-        return blocks.Any(b => b.Overflow) ? 0 : blocks.Where(b => b.Type == 1).Sum(b => b.Length + 4);
     }
 
     /// <summary>
@@ -229,6 +281,7 @@ internal static class FlacArtwork
                 long length = declared;
                 PictureType pictureType = PictureType.Other;
                 bool overflow = false;
+                long pictureData = 0, pictureLength = 0;
                 if (type == 6)
                 {
                     long start = stream.Position;
@@ -251,6 +304,7 @@ internal static class FlacArtwork
                     for (int i = 0; i < 4; i++) ReadUInt(stream, end); // lebar, tinggi, depth, palette
                     uint dataLength = ReadUInt(stream, end);
                     long dataStart = stream.Position;
+                    (pictureData, pictureLength) = (dataStart, dataLength);
                     length = dataStart - start + dataLength;
                     if (length != declared)
                     {
@@ -263,7 +317,7 @@ internal static class FlacArtwork
                         overflow = true;
                     }
                 }
-                blocks.Add(new(offset, length, type, pictureType, overflow));
+                blocks.Add(new(offset, length, type, pictureType, overflow) { DataOffset = pictureData, DataLength = pictureLength });
                 stream.Position = offset + 4 + length;
             } while (!last);
 

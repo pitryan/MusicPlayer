@@ -113,6 +113,8 @@ public static class TagEditor
         // diputar. Jadi ditolak tanpa diubah, dengan pesan yang jelas.
         string extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         bool mp4 = extension is "m4a" or "mp4" or "m4b";
+        // Metadata FLAC sebelum ditulis, untuk pengaman CoverLimits di bawah
+        long metadataBefore = extension == "flac" ? FlacArtwork.MetadataBytes(path) : 0;
         if (extension == "flac")
             FlacArtwork.ValidatePictures(pictures);
         if (!mp4 && StartsWithFtyp(path))
@@ -125,8 +127,7 @@ public static class TagEditor
             if (OperatingSystem.IsWindows())
                 System.IO.File.SetAttributes(temporary, System.IO.File.GetAttributes(temporary) | FileAttributes.Hidden);
 
-            if (extension == "flac")
-                FlacArtwork.PrepareForWrite(temporary, pictures, frontCoverOnly);
+            bool frontRemoved = extension == "flac" && FlacArtwork.PrepareForWrite(temporary, pictures, frontCoverOnly);
 
             // TagLib memilih pembaca dari ekstensi, jadi jenis file asli diberikan langsung (.aac adalah AAC mentah/ADTS,
             // yang dibaca TagLib seperti MP3). File MP4 dibuka lewat turunan kelasnya sendiri, supaya atom freeform bisa
@@ -136,7 +137,7 @@ public static class TagEditor
                        : TagLib.File.Create(temporary, "taglib/" + extension, ReadStyle.Average))
             lock (Id3VersionGate) // versi ID3 adalah pengaturan global TagLib (lihat Apply, dan DeviceCover yang menulis v2.3)
             {
-                Apply(file, changes, pictures, frontCoverOnly);
+                Apply(file, changes, pictures, frontCoverOnly, frontRemoved);
                 file.Save();
             }
 
@@ -146,6 +147,14 @@ public static class TagEditor
                 if (pictures is not null)
                     FlacArtwork.RemovePadding(temporary);
                 FlacArtwork.CheckReadable(temporary);
+
+                // Pengaman terakhir (aplikasi sudah mengecilkan cover lebih dulu, lihat TagEditService): hasil yang membuat lagu yang
+                // tadinya bisa diputar menjadi tidak bisa diputar di Windows tidak dipakai. Lagu yang sudah terlalu besar tetap
+                // bisa disunting (diperbaiki lewat Library Health).
+                long metadataAfter = FlacArtwork.MetadataBytes(temporary);
+                if (metadataBefore <= CoverLimits.WindowsFlacMetadataLimit && metadataAfter > CoverLimits.WindowsFlacMetadataLimit)
+                    throw new InvalidDataException(
+                        "This change would make the song unplayable on Windows: its cover art and tags together would be over 4 MB. The song wasn't changed.");
             }
         });
     }
@@ -227,8 +236,10 @@ public static class TagEditor
         _ => TagFormat.Id3,
     };
 
+    /// <param name="frontRemoved">Cover depan lama sudah dibuang dari file (FlacArtwork.PrepareForWrite): semua gambar yang
+    /// tersisa dipertahankan.</param>
     private static void Apply(TagLib.File file, IReadOnlyDictionary<string, string> changes, IReadOnlyList<TagPicture>? pictures,
-        bool frontCoverOnly)
+        bool frontCoverOnly, bool frontRemoved = false)
     {
         var format = FormatOf(file);
         if (format == TagFormat.Id3)
@@ -274,13 +285,20 @@ public static class TagEditor
 
         if (pictures is not null)
         {
+            // Gambar yang sama persis dengan yang sudah ada di file dipakai apa adanya, beserta keterangan ukurannya (lebar,
+            // tinggi, kedalaman warna di FLAC); gambar baru dibuat dari datanya
+            var current = file.Tag.Pictures ?? [];
             var written = pictures
-                .Select(p => (IPicture)new Picture(new ByteVector(p.Data)) { Type = p.Type, MimeType = p.MimeType, Description = p.Description });
+                .Select(p => current.FirstOrDefault(c => c.Type == p.Type && c.MimeType == p.MimeType && c.Description == p.Description
+                                                         && c.Data.Data.AsSpan().SequenceEqual(p.Data))
+                             ?? (IPicture)new Picture(new ByteVector(p.Data)) { Type = p.Type, MimeType = p.MimeType, Description = p.Description })
+                .ToList()
+                .AsEnumerable();
             if (frontCoverOnly)
             {
                 // Cover baru di depan (pemutar lain umumnya memakai gambar pertama), gambar lain dipertahankan
                 var existing = file.Tag.Pictures ?? [];
-                var slots = CoverSlots(existing.Select(p => p.Type).ToList());
+                var slots = frontRemoved ? new bool[existing.Length] : CoverSlots(existing.Select(p => p.Type).ToList());
                 written = written.Concat(existing.Where((_, index) => !slots[index]));
             }
             file.Tag.Pictures = written.ToArray();
