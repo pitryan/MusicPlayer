@@ -28,6 +28,40 @@ public sealed record OrganizeTrack(string FilePath, string LibraryFolder)
         TrackNumber = track.TrackNumber,
         DiscNumber = track.DiscNumber,
     };
+
+    /// <summary>
+    /// Lagu ini dengan tag yang akan ditulis (kunci field Picard, seperti hasil MusicBrainzTagger.BuildTags), untuk melihat
+    /// tempat barunya sebelum tag-nya disimpan. Field yang tidak ada di <paramref name="tags"/> tetap; nilai kosong berarti
+    /// tag itu dihapus. ALBUMARTISTS tetap dari file kalau tidak diberikan.
+    /// </summary>
+    public OrganizeTrack WithTags(IReadOnlyDictionary<string, string> tags)
+    {
+        string? Text(string key, string? current) =>
+            tags.TryGetValue(key, out string? value) ? (string.IsNullOrWhiteSpace(value) ? null : value.Trim()) : current;
+        int? Number(string key, int? current)
+        {
+            if (!tags.TryGetValue(key, out string? value))
+                return current;
+            string first = value.Split('/')[0].Trim();
+            return int.TryParse(first, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n) && n > 0 ? n : null;
+        }
+        IReadOnlyList<string> List(string key, IReadOnlyList<string> current) =>
+            tags.TryGetValue(key, out string? value)
+                ? value.Split(TagFields.Separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                : current;
+
+        return this with
+        {
+            Title = Text("title", Title),
+            Artist = Text("artist", Artist),
+            Album = Text("album", Album),
+            AlbumArtist = Text("albumartist", AlbumArtist),
+            TrackNumber = Number("tracknumber", TrackNumber),
+            DiscNumber = Number("discnumber", DiscNumber),
+            AlbumArtists = List("albumartists", AlbumArtists),
+            AlbumArtistIds = List("musicbrainz_albumartistid", AlbumArtistIds),
+        };
+    }
 }
 
 /// <summary>Asal romaji di nama folder artis.</summary>

@@ -132,8 +132,29 @@
                         </StackPanel>
                     </Grid>
 
-                    <CheckBox x:Name="EnglishNamesBox" Content="Use English artist names when MusicBrainz has them" />
+                    <CheckBox
+                        x:Name="EnglishNamesBox"
+                        Content="Use English artist names when MusicBrainz has them"
+                        Checked="EnglishNames_Changed"
+                        Unchecked="EnglishNames_Changed" />
                     <CheckBox x:Name="CoverArtBox" Content="Save cover art from the Cover Art Archive" />
+                    <!-- Seperti "Move files" di Picard: setelah tag ditulis, file pindah ke folder artis, album, -->
+                    <!-- dan nama baru dengan aturan Organize Files -->
+                    <StackPanel Spacing="2">
+                        <CheckBox
+                            x:Name="MoveFilesBox"
+                            Content="Move and rename files to match their new tags"
+                            Checked="MoveFiles_Changed"
+                            Unchecked="MoveFiles_Changed" />
+                        <TextBlock
+                            x:Name="MoveSummaryText"
+                            Margin="28,0,0,0"
+                            FontSize="12"
+                            Foreground="{StaticResource SecondaryTextBrush}"
+                            TextWrapping="Wrap"
+                            IsTextSelectionEnabled="True"
+                            Visibility="Collapsed" />
+                    </StackPanel>
 
                     <TextBlock x:Name="MatchSummaryText" FontWeight="SemiBold" Margin="0,8,0,0" />
                     <ItemsControl x:Name="MatchList">
@@ -144,7 +165,16 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{x:Bind FileName}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <StackPanel>
+                                        <TextBlock Text="{x:Bind FileName}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock
+                                            Text="{x:Bind MoveText}"
+                                            FontSize="12"
+                                            Foreground="{StaticResource SecondaryTextBrush}"
+                                            TextTrimming="CharacterEllipsis"
+                                            MaxLines="1"
+                                            Visibility="{x:Bind MoveVisibility}" />
+                                    </StackPanel>
                                     <TextBlock
                                         Grid.Column="1"
                                         Text="{x:Bind MatchText}"

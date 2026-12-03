@@ -355,6 +355,75 @@ public sealed class LibraryOrganizerPlanTests
         Assert.Equal("Kenshi Yonezu", ArtistRomajiFinder.Choose(sortOnly));
         Assert.Null(ArtistRomajiFinder.Choose(latin));
     }
+
+    // ── Pindah otomatis setelah MusicBrainz (seperti "Move files" di Picard) ──
+
+    private static readonly MbArtist Yorushika = new("ad9f7b2f", "ヨルシカ", "Yorushika",
+        [new MbAlias("Yorushika", "Yorushika", "en", true)]);
+
+    private static MbRelease Release(string title, MbArtist artist, params (int Disc, string[] Titles)[] discs) =>
+        new("rel-1", title, [new MbCredit(artist.Name, "", artist)], "2019-04-10", "JP", "Official", null, null, "jpn", "Jpan",
+            "rg-1", "Album", [], "2019-04-10", [],
+            discs.Select(d => new MbMedium(d.Disc, "Digital Media", null, d.Titles.Length,
+                d.Titles.Select((t, i) => new MbTrack($"t{d.Disc}-{i}", i + 1, $"{i + 1}", t, 200_000, [], $"r{d.Disc}-{i}", [])).ToList())).ToList(),
+            HasFrontCover: false, Score: 100);
+
+    [Fact]
+    public void DownloadedFile_MovesWhereItsMusicBrainzTagsSay()
+    {
+        // Hasil unduhan: folder dan nama file seadanya, tag romaji tanpa nomor
+        var download = Song(@"Yorushika - Dakara Boku wa [FLAC]\yorushika-08.flac", "Yorushika", "Dakara Boku wa Ongaku wo Yameta",
+            "Hachigatsu, Bou, Tsukiakari", number: null, disc: null);
+        var release = Release("だから僕は音楽を辞めた", Yorushika, (1, ["藍二乗", "八月、某、月明かり"]));
+        var medium = release.Media[0];
+
+        var tagged = download.WithTags(MusicBrainzTagger.BuildTags(release, medium, medium.Tracks[1], preferEnglishNames: false));
+        var fromRelease = ArtistRomajiFinder.FromCredits(release.Credits);
+        var romaji = new RomajiNames(new Dictionary<string, string>(), (name, _) => fromRelease.TryGetValue(name, out var f) ? f.Romaji : null);
+        var plan = LibraryOrganizer.Plan([tagged], romaji, fileExists: _ => false);
+
+        Assert.Equal(@"ヨルシカ (Yorushika)\だから僕は音楽を辞めた\02 八月、某、月明かり.flac", Target(plan, tagged));
+        Assert.Equal(RomajiSource.MusicBrainz, Assert.Single(plan.Artists).Source);
+    }
+
+    [Fact]
+    public void WithTags_ReplacesOnlyTheGivenFields()
+    {
+        var song = Song(@"A\B\01 C.flac", "Artist", "Album", "Title", number: 1, disc: 1, albumArtists: ["Artist"], ids: ["old"]);
+
+        var changed = song.WithTags(new Dictionary<string, string>
+        {
+            ["title"] = "  New Title ",
+            ["album"] = "",
+            ["tracknumber"] = "3/12",
+            ["discnumber"] = "x",
+            ["musicbrainz_albumartistid"] = "id-1; id-2",
+        });
+
+        Assert.Equal("New Title", changed.Title);
+        Assert.Null(changed.Album); // nilai kosong: tag dihapus
+        Assert.Equal(3, changed.TrackNumber);
+        Assert.Null(changed.DiscNumber);
+        Assert.Equal(["id-1", "id-2"], changed.AlbumArtistIds);
+        Assert.Equal("Artist", changed.AlbumArtist); // tidak diberikan: tetap
+        Assert.Equal(["Artist"], changed.AlbumArtists);
+        Assert.Equal(song.FilePath, changed.FilePath);
+    }
+
+    [Fact]
+    public void RomajiFromCredits_UsesTheCreditedAndOfficialNames_AndSkipsLatinArtists()
+    {
+        var aimer = new MbArtist("aimer", "Aimer", "Aimer", []);
+        var found = ArtistRomajiFinder.FromCredits(
+        [
+            new MbCredit("よるしか", " × ", Yorushika), // nama yang tercetak di rilis berbeda dari nama resminya
+            new MbCredit("Aimer", "", aimer),
+        ]);
+
+        Assert.Equal(("Yorushika", "ad9f7b2f"), found["ヨルシカ"]);
+        Assert.Equal(("Yorushika", "ad9f7b2f"), found["よるしか"]);
+        Assert.False(found.ContainsKey("Aimer"));
+    }
 }
 
 /// <summary>Memindah file sungguhan dengan LibraryOrganizer.Apply, dengan database dan folder sementara.</summary>

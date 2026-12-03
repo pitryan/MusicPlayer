@@ -47,6 +47,26 @@ public static class ArtistRomajiFinder
         return aliases.FirstOrDefault()?.Name.Trim();
     }
 
+    /// <summary>
+    /// Romaji artis-artis di kredit rilis yang sudah dimuat (rilis MusicBrainz membawa alias artisnya), tanpa permintaan
+    /// baru: per nama yang tercetak di kredit dan nama resmi artisnya. Hanya artis yang punya nama Latin.
+    /// </summary>
+    public static IReadOnlyDictionary<string, (string Romaji, string Mbid)> FromCredits(IEnumerable<MbCredit> credits)
+    {
+        var found = new Dictionary<string, (string Romaji, string Mbid)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var credit in credits)
+        {
+            if (Choose(credit.Artist) is not { } romaji)
+                continue;
+            foreach (string name in new[] { credit.Name, credit.Artist.Name })
+            {
+                if (name.Trim().Length > 0)
+                    found.TryAdd(name.Trim(), (romaji, credit.Artist.Id));
+            }
+        }
+        return found;
+    }
+
     // "Yonezu, Kenshi" → "Kenshi Yonezu". Nama urut dengan beberapa koma (misalnya beberapa orang) dibiarkan.
     private static string Unsort(string sortName)
     {
