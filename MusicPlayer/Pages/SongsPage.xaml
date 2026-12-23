@@ -12,12 +12,6 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
         </Style>
-        <Style x:Key="CellStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="MaxLines" Value="1" />
-        </Style>
     </Page.Resources>
 
     <Grid Padding="24,20,24,0">
@@ -57,7 +51,7 @@
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="MinHeight" Value="36" />
+                    <Setter Property="MinHeight" Value="40" />
                 </Style>
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
@@ -93,24 +87,24 @@
                                 IsPlaying="{x:Bind IsPlaying, Mode=OneWay}"
                                 Margin="0,0,8,0"
                                 VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{x:Bind Title}" Style="{StaticResource CellStyle}" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind Title}" Style="{StaticResource TrackTitleStyle}" />
                         </Grid>
                         <TextBlock
                             Grid.Column="2"
                             Text="{x:Bind DurationText}"
-                            Style="{StaticResource CellStyle}"
+                            Style="{StaticResource TrackCellStyle}"
                             Foreground="{StaticResource SecondaryTextBrush}" />
-                        <TextBlock Grid.Column="3" Text="{x:Bind ArtistText}" Style="{StaticResource CellStyle}" />
-                        <TextBlock Grid.Column="4" Text="{x:Bind AlbumText}" Style="{StaticResource CellStyle}" />
+                        <TextBlock Grid.Column="3" Text="{x:Bind ArtistText}" Style="{StaticResource TrackCellStyle}" />
+                        <TextBlock Grid.Column="4" Text="{x:Bind AlbumText}" Style="{StaticResource TrackCellStyle}" />
                         <TextBlock
                             Grid.Column="5"
                             Text="{x:Bind Track.Genre}"
-                            Style="{StaticResource CellStyle}"
+                            Style="{StaticResource TrackCellStyle}"
                             Foreground="{StaticResource SecondaryTextBrush}" />
                         <TextBlock
                             Grid.Column="6"
                             Text="{x:Bind Track.QualityLabel}"
-                            Style="{StaticResource CellStyle}"
+                            Style="{StaticResource TrackCellStyle}"
                             Foreground="{StaticResource SecondaryTextBrush}" />
                     </Grid>
                 </DataTemplate>

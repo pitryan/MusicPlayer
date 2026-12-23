@@ -7,6 +7,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using MusicPlayer.Helpers;
@@ -43,6 +44,7 @@ public sealed partial class LyricsView : UserControl
     private readonly PlaybackService _playback = App.Playback;
     private readonly DispatcherQueueTimer _timer;
     private readonly List<FrameworkElement> _rows = [];
+    private int _hoveredIndex = -1;
 
     // Latar baris saat kursor di atasnya: tanda bahwa baris itu bisa diklik. Latar transparan (bukan kosong) supaya
     // seluruh baris, termasuk sela di antara kata, bisa diklik.
@@ -54,6 +56,9 @@ public sealed partial class LyricsView : UserControl
     private readonly SolidColorBrush _layersOnForeground = new(ColorHelper.FromArgb(0xFF, 0x1C, 0x1C, 0x1C));
     private readonly SolidColorBrush _layersOffBackground = new(ColorHelper.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
     private readonly SolidColorBrush _layersOffForeground = new(Colors.White);
+    private readonly SolidColorBrush _layersOpenBackground = new(ColorHelper.FromArgb(0xE6, 255, 255, 255));
+    private readonly SolidColorBrush _layersOpenForeground = new(ColorHelper.FromArgb(255, 32, 32, 34));
+    private bool _layersMenuOpen;
 
     private Lyrics? _shown;
     private bool _hasReading;
@@ -71,6 +76,7 @@ public sealed partial class LyricsView : UserControl
     public LyricsView()
     {
         InitializeComponent();
+        Animations.AttachButtonFeedback(LayersButton);
 
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TickInterval;
@@ -78,6 +84,18 @@ public sealed partial class LyricsView : UserControl
 
         Loaded += (_, _) =>
         {
+            if (IsFullScreen)
+            {
+                Toolbar.VerticalAlignment = VerticalAlignment.Bottom;
+                Toolbar.Margin = new Thickness(0, 0, 0, 16);
+                LayersButton.Width = 56;
+                LayersButton.Height = 34;
+                LayersButton.CornerRadius = new CornerRadius(6);
+                LayersButton.Flyout.Placement = FlyoutPlacementMode.TopEdgeAlignedRight;
+                _layersOnBackground.Color = ColorHelper.FromArgb(0x55, 255, 255, 255);
+                _layersOnForeground.Color = Colors.White;
+                _layersOffBackground.Color = ColorHelper.FromArgb(0x28, 255, 255, 255);
+            }
             _isLoaded = true;
             UpdateRunning();
             LyricsDisplay.Changed += OnDisplayChanged;
@@ -96,7 +114,7 @@ public sealed partial class LyricsView : UserControl
         Scroller.DirectManipulationStarted += (_, _) => StartBrowsing();
     }
 
-    /// <summary>Ukuran huruf baris lirik. Baris tambahan (misalnya terjemahan) 60% dari ini.</summary>
+    /// <summary>Ukuran huruf baris lirik utama.</summary>
     public double LineFontSize { get; set; } = 22;
 
     /// <summary>Posisi baris aktif dari atas, sebagai bagian dari tinggi tampilan: 0,3 berarti sepertiga atas.</summary>
@@ -113,6 +131,8 @@ public sealed partial class LyricsView : UserControl
     /// menampilkan lirik.
     /// </summary>
     public bool ShowEditButton { get; set; } = true;
+
+    public bool IsFullScreen { get; set; }
 
     /// <summary>
     /// True selama tampilan ini dibuka pengguna (panel lirik atau lirik di layar penuh). Hanya saat aktif lirik dicari
@@ -162,10 +182,22 @@ public sealed partial class LyricsView : UserControl
     // Isi menu disesuaikan saat dibuka: "Hide" untuk lapisan yang sedang tampil, "Show" untuk yang tersembunyi
     private void LayersMenu_Opening(object sender, object e)
     {
-        ReadingItem.Text = _hasReading && LyricsDisplay.ShowReading ? "Hide Reading" : "Show Reading";
-        ReadingItem.IsEnabled = _hasReading;
-        TranslationItem.Text = _hasTranslation && LyricsDisplay.ShowTranslation ? "Hide Translation" : "Show Translation";
-        TranslationItem.IsEnabled = _hasTranslation;
+        _layersMenuOpen = true;
+        UpdateLayersButton();
+    }
+
+    private void LayersMenu_Closed(object sender, object e)
+    {
+        _layersMenuOpen = false;
+        UpdateLayersButton();
+    }
+
+    private static void UpdateLayerItems(MenuFlyoutItem showItem, MenuFlyoutItem hideItem, bool available, bool enabled)
+    {
+        bool hide = available && enabled;
+        showItem.IsEnabled = available;
+        showItem.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        hideItem.Visibility = hide ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ReadingItem_Click(object sender, RoutedEventArgs e) => LyricsDisplay.ShowReading = !LyricsDisplay.ShowReading;
@@ -180,18 +212,33 @@ public sealed partial class LyricsView : UserControl
     }
 
     /// <summary>
-    /// Tombol terjemahan hanya untuk lirik yang punya cara baca atau terjemahan; pensil selama ada lirik, dan hanya di
-    /// jendela utama.
+    /// Di layar penuh tombol tetap terlihat redup jika lirik hanya berisi teks asli.
     /// </summary>
     private void UpdateToolbar(Lyrics? lyrics)
     {
         _hasReading = lyrics?.Lines.Any(l => l.Reading is not null) == true;
         _hasTranslation = lyrics?.Lines.Any(l => l.Translation is not null) == true;
+        LayersButton.IsEnabled = _hasReading || _hasTranslation;
+        LayersButton.Visibility = LayersButton.IsEnabled || (IsFullScreen && lyrics is not null)
+            ? Visibility.Visible : Visibility.Collapsed;
+        EditButton.Visibility = ShowEditButton && lyrics is not null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLayersButton();
+    }
+
+    private void UpdateLayersButton()
+    {
+        if (_layersMenuOpen)
+        {
+            UpdateLayerItems(ShowTranslationItem, HideTranslationItem, _hasTranslation, LyricsDisplay.ShowTranslation);
+            UpdateLayerItems(ShowReadingItem, HideReadingItem, _hasReading, LyricsDisplay.ShowReading);
+            LayersButton.Background = _layersOpenBackground;
+            LayersButton.Foreground = _layersOpenForeground;
+            return;
+        }
+
         bool showing = (_hasReading && LyricsDisplay.ShowReading) || (_hasTranslation && LyricsDisplay.ShowTranslation);
         LayersButton.Background = showing ? _layersOnBackground : _layersOffBackground;
         LayersButton.Foreground = showing ? _layersOnForeground : _layersOffForeground;
-        LayersButton.Visibility = _hasReading || _hasTranslation ? Visibility.Visible : Visibility.Collapsed;
-        EditButton.Visibility = ShowEditButton && lyrics is not null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Render()
@@ -253,6 +300,7 @@ public sealed partial class LyricsView : UserControl
         UpdateToolbar(lyrics);
         if (lyrics is not null && App.Playback.CurrentTrack is { } track)
             _ = LoadCreditsAsync(track.FilePath);
+        _hoveredIndex = -1;
         _rows.Clear();
         LinesPanel.Children.Clear();
         _footer = null;
@@ -262,9 +310,10 @@ public sealed partial class LyricsView : UserControl
         if (lyrics is null)
             return;
 
+        bool animate = lyrics.IsSynced && Animations.Enabled;
         for (int i = 0; i < lyrics.Lines.Count; i++)
         {
-            var row = CreateRow(lyrics.Lines[i], i, lyrics.IsSynced);
+            var row = CreateRow(lyrics.Lines[i], i, lyrics.IsSynced, animate);
             _rows.Add(row);
             LinesPanel.Children.Add(row);
         }
@@ -291,30 +340,38 @@ public sealed partial class LyricsView : UserControl
             Scroller.ChangeView(null, 0, null, true);
     }
 
-    private FrameworkElement CreateRow(LyricLine line, int index, bool synced)
+    private FrameworkElement CreateRow(LyricLine line, int index, bool synced, bool animate)
     {
         // Pemisah bait di lirik biasa: cukup ruang kosong
         if (!synced && line.IsBlank)
             return new Border { Height = LineFontSize * 0.7 };
 
-        var content = new StackPanel { Spacing = 2 };
+        bool pause = line.IsBlank || line.IsDotMarker;
+        var content = new StackPanel { Spacing = IsFullScreen ? 0 : 2 };
         content.Children.Add(new TextBlock
         {
             // Baris kosong di lirik bertanda waktu adalah jeda instrumental
-            Text = line.IsBlank ? "•  •  •" : line.Text,
+            Text = pause ? "•  •  •" : line.Text,
             FontSize = LineFontSize,
             FontWeight = FontWeights.Bold,
             TextWrapping = TextWrapping.Wrap,
         });
-        // Urutan seperti Apple Music: lirik asli, cara baca, lalu terjemahan (lapisan dari editor lirik)
-        if (LyricsDisplay.ShowReading && !line.IsBlank && line.Reading is { } reading)
-            content.Children.Add(SmallLine(reading, FontWeights.SemiBold));
-        foreach (string extra in line.Extra)
-            content.Children.Add(SmallLine(extra, FontWeights.SemiBold));
-        if (LyricsDisplay.ShowTranslation && !line.IsBlank && line.Translation is { } translation)
-            content.Children.Add(SmallLine(translation, FontWeights.Normal));
+        if (!pause)
+        {
+            if (LyricsDisplay.ShowReading && line.Reading is { } reading)
+                content.Children.Add(SmallLine(reading, FontWeights.SemiBold));
+            foreach (string extra in line.Extra)
+                content.Children.Add(SmallLine(extra, FontWeights.SemiBold));
+            if (LyricsDisplay.ShowTranslation && line.Translation is { } translation)
+            {
+                var translated = SmallLine(translation, IsFullScreen ? FontWeights.SemiBold : FontWeights.Normal);
+                if (IsFullScreen)
+                    translated.Margin = new Thickness(0, 28, 0, 0);
+                content.Children.Add(translated);
+            }
+        }
 
-        double vertical = Math.Round(LineFontSize * 0.35);
+        double vertical = IsFullScreen ? 16 : Math.Round(LineFontSize * 0.35);
         var row = new Border
         {
             Child = content,
@@ -323,15 +380,26 @@ public sealed partial class LyricsView : UserControl
             Background = _rowBackground,
             Tag = index,
             // Perubahan kecerahan dan ukuran dianimasikan, supaya perpindahan baris terasa halus
-            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) },
-            ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(300) },
+            OpacityTransition = animate ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(200) } : null,
+            ScaleTransition = animate ? new Vector3Transition { Duration = TimeSpan.FromMilliseconds(280) } : null,
         };
 
         if (synced)
         {
             row.Tapped += Row_Tapped;
-            row.PointerEntered += (_, _) => row.Background = _rowHoverBackground;
-            row.PointerExited += (_, _) => row.Background = _rowBackground;
+            row.PointerEntered += (_, _) =>
+            {
+                _hoveredIndex = index;
+                row.Background = _rowHoverBackground;
+                row.Opacity = OpacityFor(index);
+            };
+            row.PointerExited += (_, _) =>
+            {
+                if (_hoveredIndex == index)
+                    _hoveredIndex = -1;
+                row.Background = _rowBackground;
+                row.Opacity = OpacityFor(index);
+            };
         }
         return row;
     }
@@ -347,7 +415,8 @@ public sealed partial class LyricsView : UserControl
         bool hasToolbar = LayersButton.Visibility == Visibility.Visible || EditButton.Visibility == Visibility.Visible;
         LinesPanel.Padding = _shown is { IsSynced: true } && height > 0
             ? new Thickness(0, height * ActiveLinePosition, 0, height * (1 - ActiveLinePosition))
-            : new Thickness(0, hasToolbar ? 64 : 16, 0, 24);
+            : new Thickness(0, hasToolbar && !IsFullScreen ? 64 : 16, 0,
+                hasToolbar && IsFullScreen ? 64 : 24);
     }
 
     private void Scroller_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -405,6 +474,8 @@ public sealed partial class LyricsView : UserControl
             return PlainOpacity;
         if (index == _activeIndex)
             return 1;
+        if (index == _hoveredIndex)
+            return 0.82;
         if (!FadeByDistance)
             return DimOpacity;
 
@@ -426,7 +497,7 @@ public sealed partial class LyricsView : UserControl
 
         var row = _rows[Math.Max(_activeIndex, 0)];
         double target = row.ActualOffset.Y - Scroller.ViewportHeight * ActiveLinePosition;
-        Scroller.ChangeView(null, Math.Max(0, target), null, !animate);
+        Scroller.ChangeView(null, Math.Max(0, target), null, !animate || !Animations.Enabled);
     }
 
     private void StartBrowsing()
@@ -455,7 +526,7 @@ public sealed partial class LyricsView : UserControl
     private TextBlock SmallLine(string text, Windows.UI.Text.FontWeight weight) => new()
     {
         Text = text,
-        FontSize = Math.Round(LineFontSize * 0.6),
+        FontSize = IsFullScreen ? 28 : Math.Round(LineFontSize * 0.6),
         FontWeight = weight,
         TextWrapping = TextWrapping.Wrap,
     };
@@ -478,7 +549,7 @@ public sealed partial class LyricsView : UserControl
             try
             {
                 var tags = TagEditor.Read(path);
-                return SongCredits.WrittenBy(tags.Get("lyricist"), tags.Get("composer"));
+                return SongCredits.WrittenBy(tags.Get("lyricist"), tags.Get("composer"), tags.Get("writer"));
             }
             catch (Exception)
             {

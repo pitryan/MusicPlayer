@@ -32,11 +32,41 @@ public static class MusicBrainzTagger
     /// </summary>
     private static readonly string[] ReleaseSpecificKeys =
     [
-        "artists", "artistsort", "albumartistsort", "originaldate", "discsubtitle", "media", "releasestatus", "releasetype",
+        "artists", "albumartists", "artistsort", "albumartistsort", "originaldate", "discsubtitle", "media", "releasestatus", "releasetype",
         "releasecountry", "label", "catalognumber", "barcode", "asin", "script", "language", "isrc",
         "musicbrainz_recordingid", "musicbrainz_trackid", "musicbrainz_albumid", "musicbrainz_releasegroupid",
-        "musicbrainz_artistid", "musicbrainz_albumartistid",
+        "musicbrainz_artistid", "musicbrainz_albumartistid", "musicbrainz_workid",
     ];
+
+    /// <summary>
+    /// Jenis relasi artis MusicBrainz dan field tag-nya, sama seperti Picard (mbjson.py). Relasi lain (mastering, recording,
+    /// instrument, vocal, chorus master, design, ...) tidak ditulis: Picard menyimpannya sebagai performer, yang tidak ada di
+    /// aplikasi ini.
+    /// </summary>
+    private static readonly Dictionary<string, string> CreditFields = new(StringComparer.Ordinal)
+    {
+        ["composer"] = "composer",
+        ["lyricist"] = "lyricist",
+        ["librettist"] = "lyricist",
+        ["writer"] = "writer",
+        ["arranger"] = "arranger",
+        ["instrument arranger"] = "arranger",
+        ["vocal arranger"] = "arranger",
+        ["orchestrator"] = "arranger",
+        ["producer"] = "producer",
+        ["engineer"] = "engineer",
+        ["audio"] = "engineer",
+        ["sound"] = "engineer",
+        ["live sound"] = "engineer",
+        ["mix"] = "mixer",
+        ["mix-DJ"] = "djmixer",
+        ["remixer"] = "remixer",
+        ["conductor"] = "conductor",
+    };
+
+    // Seperti bawaan Picard: paling banyak 5 genre, masing-masing dengan suara minimal 90% dari genre teratas
+    private const int MaxGenres = 5;
+    private const int MinGenreUsagePercent = 90;
 
     /// <summary>
     /// Mencocokkan setiap file dengan paling banyak satu lagu, dan setiap lagu dengan paling banyak satu file. Petunjuknya:
@@ -126,11 +156,15 @@ public static class MusicBrainzTagger
 
     /// <summary>
     /// Tag untuk satu lagu dari rilis ini, dengan kunci field Picard (lihat TagFields). Field milik rilis yang tidak
-    /// tersedia diberi nilai kosong (dihapus saat disimpan); tanggal yang tidak tersedia dibiarkan apa adanya.
+    /// tersedia diberi nilai kosong (dihapus saat disimpan); tanggal yang tidak tersedia dibiarkan apa adanya. Credits
+    /// (composer, lyricist, producer, ...) dan genre hanya ditulis kalau MusicBrainz memilikinya, supaya yang sudah ada
+    /// di file tidak hilang.
     /// </summary>
     /// <param name="preferEnglishNames">Pakai alias bahasa Inggris artis kalau ada (misalnya "Nightcord at 25:00"
     /// untuk "25時、ナイトコードで。"), seperti opsi "Translate artist names" di Picard.</param>
-    public static Dictionary<string, string> BuildTags(MbRelease release, MbMedium medium, MbTrack track, bool preferEnglishNames)
+    /// <param name="includeGenres">Tulis genre dari MusicBrainz (opsi "Use genres from MusicBrainz" di Picard).</param>
+    public static Dictionary<string, string> BuildTags(MbRelease release, MbMedium medium, MbTrack track, bool preferEnglishNames,
+        bool includeGenres = true)
     {
         var tags = ReleaseSpecificKeys.ToDictionary(k => k, _ => "");
         var trackCredits = track.Credits.Count > 0 ? track.Credits : release.Credits;
@@ -143,6 +177,7 @@ public static class MusicBrainzTagger
 
         tags["album"] = release.Title;
         tags["albumartist"] = CreditText(release.Credits, preferEnglishNames, sort: false);
+        tags["albumartists"] = Join(release.Credits.Select(c => Name(c, preferEnglishNames, sort: false)));
         tags["albumartistsort"] = CreditText(release.Credits, preferEnglishNames, sort: true);
         tags["musicbrainz_albumartistid"] = Join(release.Credits.Select(c => c.Artist.Id));
 
@@ -178,7 +213,134 @@ public static class MusicBrainzTagger
         if (release.Credits.Any(c => c.Artist.Id == VariousArtistsId))
             tags["compilation"] = "1";
 
+        // MusicBrainz tidak mengirim relasi rekaman ini (rilis yang sangat besar): credits dan ID work yang sudah ada di file
+        // dibiarkan, karena relasi rilis saja akan memotong daftar yang lebih lengkap
+        if (track.RelationsMissing)
+        {
+            tags.Remove("musicbrainz_workid");
+        }
+        else
+        {
+            // Credits dari relasi rilis (berlaku untuk semua lagu), rekaman, lalu work-nya, seperti Picard
+            var known = KnownArtists(release);
+            // Versi instrumental sebuah work tidak mendapat penulis liriknya (seperti Picard)
+            var relations = release.Relations.Where(r => AppliesTo(r, medium)).Concat(track.Relations).Concat(track.Works.SelectMany(w => w.Instrumental
+                ? w.Relations.Where(r => CreditFields.GetValueOrDefault(r.Type) != "lyricist")
+                : w.Relations));
+            foreach (var group in relations.Where(r => CreditFields.ContainsKey(r.Type)).GroupBy(r => CreditFields[r.Type]))
+            {
+                var people = group.DistinctBy(r => r.Artist.Id.Length > 0 ? r.Artist.Id : r.Credit ?? r.Artist.Name).ToList();
+                tags[group.Key] = Join(people.Select(r => RelationName(r, known, preferEnglishNames, sort: false)));
+                if (group.Key == "composer")
+                    tags["composersort"] = Join(people.Select(r => RelationName(r, known, preferEnglishNames, sort: true)));
+            }
+            tags["musicbrainz_workid"] = Join(track.Works.Select(w => w.Id).Distinct());
+        }
+
+        if (includeGenres && TopGenres(release, track) is { Count: > 0 } genres)
+            tags["genre"] = Join(genres);
+
         return tags;
+    }
+
+    /// <summary>
+    /// Relasi rilis ini berlaku untuk disc <paramref name="medium"/>: DJ mix dengan atribut "medium N" hanya untuk disc N,
+    /// seperti Picard (DJ mix dengan atribut lain tidak pernah dipakai untuk seluruh rilis).
+    /// </summary>
+    private static bool AppliesTo(MbRelation relation, MbMedium medium) =>
+        relation.Type != "mix-DJ"
+        || relation.Attributes.Count == 0
+        || relation.Attributes.Any(a => a.StartsWith("medium ", StringComparison.Ordinal)
+                                        && int.TryParse(a.AsSpan(7), NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+                                        && number == medium.Position);
+
+    /// <summary>
+    /// Genre satu lagu seperti Picard: suara genre rilis, release group, dan rekamannya dijumlahkan, lalu diambil paling
+    /// banyak 5 genre yang suaranya minimal 90% dari genre teratas. Seperti Picard juga, namanya ditulis dengan huruf awal
+    /// kapital ("j-pop" menjadi "J-Pop") dan diurutkan menurut abjad, supaya sama dengan lagu yang diberi tag oleh Picard.
+    /// </summary>
+    public static IReadOnlyList<string> TopGenres(MbRelease release, MbTrack track)
+    {
+        var votes = release.Genres.Concat(track.Genres)
+            .Where(g => g.Count > 0)
+            .GroupBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Name: g.First().Name, Count: g.Sum(x => x.Count)))
+            .OrderByDescending(g => g.Count)
+            .ThenBy(g => g.Name, StringComparer.Ordinal)
+            .ToList();
+        if (votes.Count == 0)
+            return [];
+        int top = votes[0].Count;
+        return votes.TakeWhile(g => g.Count * 100 >= top * MinGenreUsagePercent)
+            .Take(MaxGenres)
+            .Select(g => TitleCase(g.Name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Huruf pertama setiap kata dijadikan kapital, sisanya tetap, sama seperti fungsi titlecase di Picard: kata dipisah
+    /// spasi, tanda baca, atau simbol pengubah ("j-pop" → "J-Pop", "r&amp;b" → "R&amp;B"), kecuali apostrof setelah huruf
+    /// ("rock'n'roll" → "Rock'n'roll").
+    /// </summary>
+    public static string TitleCase(string text)
+    {
+        if (text.Length == 0)
+            return text;
+        var builder = new StringBuilder(text.Length);
+        builder.Append(char.ToUpperInvariant(text[0]));
+        bool capital = false;
+        for (int i = 1; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c is '\'' or '’' && char.IsLetter(text[i - 1]))
+            {
+                capital = false;
+            }
+            else if (IsWordBoundary(c))
+            {
+                capital = true;
+            }
+            else if (capital && char.IsLetter(c))
+            {
+                capital = false;
+                c = char.ToUpperInvariant(c);
+            }
+            else
+            {
+                capital = false;
+            }
+            builder.Append(c);
+        }
+        return builder.ToString();
+    }
+
+    // Seperti iswbound di Picard: spasi, simbol pengubah, dan semua jenis tanda baca
+    private static bool IsWordBoundary(char c) => CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.SpaceSeparator
+        or UnicodeCategory.ModifierSymbol or UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DashPunctuation
+        or UnicodeCategory.OpenPunctuation or UnicodeCategory.ClosePunctuation or UnicodeCategory.InitialQuotePunctuation
+        or UnicodeCategory.FinalQuotePunctuation or UnicodeCategory.OtherPunctuation;
+
+    /// <summary>
+    /// Artis di kredit rilis dan lagu-lagunya, yang datang lengkap dengan aliasnya. Artis di relasi datang tanpa alias, jadi
+    /// nama bahasa Inggris seorang komposer hanya diketahui kalau ia juga muncul di kredit.
+    /// </summary>
+    private static Dictionary<string, MbArtist> KnownArtists(MbRelease release)
+    {
+        var known = new Dictionary<string, MbArtist>(StringComparer.Ordinal);
+        foreach (var credit in release.Credits.Concat(release.Media.SelectMany(m => m.Tracks).SelectMany(t => t.Credits)))
+        {
+            if (credit.Artist.Id.Length > 0 && (!known.TryGetValue(credit.Artist.Id, out var seen) || seen.Aliases.Count < credit.Artist.Aliases.Count))
+                known[credit.Artist.Id] = credit.Artist;
+        }
+        return known;
+    }
+
+    private static string RelationName(MbRelation relation, IReadOnlyDictionary<string, MbArtist> known, bool preferEnglishNames, bool sort)
+    {
+        var artist = known.GetValueOrDefault(relation.Artist.Id) ?? relation.Artist;
+        return Name(new MbCredit(relation.Credit ?? artist.Name, "", artist), preferEnglishNames, sort);
     }
 
     /// <summary>Teks kredit utuh: nama-nama dengan joinphrase-nya, misalnya "A feat. B" atau "A × B".</summary>

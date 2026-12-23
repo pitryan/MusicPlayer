@@ -138,6 +138,8 @@
                         Checked="EnglishNames_Changed"
                         Unchecked="EnglishNames_Changed" />
                     <CheckBox x:Name="CoverArtBox" Content="Save cover art from the Cover Art Archive" />
+                    <!-- Genre di file diganti hanya untuk lagu yang punya genre di MusicBrainz -->
+                    <CheckBox x:Name="GenresBox" Content="Save genres from MusicBrainz" />
                     <!-- Seperti "Move files" di Picard: setelah tag ditulis, file pindah ke folder artis, album, -->
                     <!-- dan nama baru dengan aturan Organize Files -->
                     <StackPanel Spacing="2">

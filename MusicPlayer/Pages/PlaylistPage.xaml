@@ -12,12 +12,6 @@
     xmlns:vm="using:MusicPlayer.ViewModels">
 
     <Page.Resources>
-        <Style x:Key="CellStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="MaxLines" Value="1" />
-        </Style>
         <Style x:Key="ColumnHeaderStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -27,10 +21,10 @@
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid Padding="24,0" BorderBrush="#1FFFFFFF" BorderThickness="0,0,0,1">
+        <Grid MinHeight="{StaticResource LibraryHeaderHeight}" Padding="32,0" BorderBrush="{StaticResource SurfaceDividerBrush}" BorderThickness="0,0,0,1">
             <controls:LibraryViewMenu x:Name="ViewMenu" HorizontalAlignment="Right" VerticalAlignment="Center" />
         </Grid>
     <!-- Kepala playlist ikut ter-scroll; menu tampilan tetap di kanan atas. -->
@@ -46,14 +40,10 @@
 
         <ListView.Header>
             <StackPanel>
-                <Grid ColumnSpacing="32" Margin="0,32,0,24" Height="220">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="220" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
+                <controls:CollectionHeaderPanel Margin="0,36,0,28">
 
                     <!-- Cover: bintang (Favourite Songs), satu cover (1–3 album), atau mozaik 2×2 (4 album atau lebih) -->
-                    <Grid CornerRadius="8" Background="{StaticResource CoverPlaceholderBrush}">
+                    <Grid CornerRadius="10" Background="{StaticResource CoverPlaceholderBrush}">
                         <FontIcon Glyph="&#xE8D6;" FontSize="64" Foreground="{StaticResource SecondaryTextBrush}" />
                         <Grid x:Name="FavouritesTile" Background="#FFEFEFEF" Visibility="Collapsed">
                             <FontIcon Glyph="&#xE735;" FontSize="96" Foreground="{StaticResource AccentRedBrush}" />
@@ -95,7 +85,7 @@
                         </Grid>
                     </Grid>
 
-                    <Grid Grid.Column="1">
+                    <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
@@ -107,7 +97,7 @@
                         <TextBlock
                             x:Name="TitleText"
                             Grid.Row="1"
-                            FontSize="28"
+                            FontSize="{StaticResource CollectionTitleSize}"
                             FontWeight="SemiBold"
                             TextWrapping="Wrap"
                             MaxLines="2"
@@ -116,8 +106,8 @@
                         <TextBlock
                             x:Name="MetaText"
                             Grid.Row="2"
-                            Margin="0,6,0,0"
-                            FontSize="12"
+                            Margin="0,8,0,0"
+                            FontSize="{StaticResource MusicMetadataSize}"
                             FontWeight="SemiBold"
                             Foreground="{StaticResource SecondaryTextBrush}" />
 
@@ -125,6 +115,7 @@
                         <Button
                             x:Name="PlaylistMoreButton"
                             Grid.Row="4"
+                            Margin="0,16,0,0"
                             Padding="8,4"
                             MinWidth="0"
                             Background="Transparent"
@@ -135,14 +126,14 @@
                             Click="PlaylistMore_Click">
                             <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{StaticResource AccentRedBrush}" />
                         </Button>
-                        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="12">
-                            <Button x:Name="PlayButton" Style="{StaticResource AccentButtonStyle}" Padding="20,6" Click="Play_Click">
+                        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
+                            <Button x:Name="PlayButton" Style="{StaticResource CollectionActionStyle}" Click="Play_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="Play" />
                                     <TextBlock Text="Play" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="ShuffleButton" Style="{StaticResource AccentButtonStyle}" Padding="20,6" Click="Shuffle_Click">
+                            <Button x:Name="ShuffleButton" Style="{StaticResource CollectionActionStyle}" Click="Shuffle_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="Shuffle" />
                                     <TextBlock Text="Shuffle" />
@@ -150,7 +141,7 @@
                             </Button>
                         </StackPanel>
                     </Grid>
-                </Grid>
+                </controls:CollectionHeaderPanel>
 
                 <!-- Judul kolom. Lebar kolomnya harus sama dengan template baris di bawah -->
                 <Grid x:Name="ColumnHeaders" ColumnSpacing="12" Padding="12,0,12,6">
@@ -177,8 +168,8 @@
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="MinHeight" Value="52" />
-                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="MinHeight" Value="{StaticResource ArtworkRowHeight}" />
+                <Setter Property="CornerRadius" Value="6" />
             </Style>
         </ListView.ItemContainerStyle>
 
@@ -187,7 +178,7 @@
                 <Grid
                     ColumnSpacing="12"
                     Padding="12,0"
-                    CornerRadius="4"
+                    CornerRadius="6"
                     Background="{x:Bind RowBackground, Mode=OneWay}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="12" />
@@ -212,10 +203,10 @@
                         Grid.Column="1"
                         Width="40"
                         Height="40"
-                        CornerRadius="4"
+                        CornerRadius="6"
                         VerticalAlignment="Center"
                         Background="{StaticResource CoverPlaceholderBrush}">
-                        <Border CornerRadius="4">
+                        <Border CornerRadius="6">
                             <Border.Background>
                                 <ImageBrush ImageSource="{x:Bind Cover, Mode=OneWay}" Stretch="UniformToFill" />
                             </Border.Background>
@@ -223,25 +214,25 @@
                         <controls:PlayingSlot
                             IsPlaying="{x:Bind IsPlaying, Mode=OneWay}"
                             BarsForeground="White"
-                            CornerRadius="4"
+                            CornerRadius="6"
                             Background="#99000000" />
                     </Grid>
 
-                    <TextBlock Grid.Column="2" Text="{x:Bind Title}" Style="{StaticResource CellStyle}" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind Title}" Style="{StaticResource TrackTitleStyle}" />
                     <TextBlock
                         Grid.Column="3"
                         Text="{x:Bind ArtistText}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}" />
                     <TextBlock
                         Grid.Column="4"
                         Text="{x:Bind AlbumText}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}" />
                     <TextBlock
                         Grid.Column="5"
                         Text="{x:Bind DurationText}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}"
                         HorizontalAlignment="Right" />
                     <!-- Menu yang sama dengan klik kanan, seperti tombol ••• di Apple Music -->

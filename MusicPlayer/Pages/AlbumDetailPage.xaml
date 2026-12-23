@@ -6,15 +6,6 @@
     xmlns:controls="using:MusicPlayer.Controls"
     xmlns:vm="using:MusicPlayer.ViewModels">
 
-    <Page.Resources>
-        <Style x:Key="CellStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="MaxLines" Value="1" />
-        </Style>
-    </Page.Resources>
-
     <!-- Kepala halaman ikut ter-scroll bersama daftar lagu, seperti di Apple Music -->
     <ListView
         x:Name="TrackList"
@@ -24,23 +15,19 @@
         RightTapped="TrackList_RightTapped">
 
         <ListView.Header>
-            <Grid ColumnSpacing="32" Margin="0,32,0,24" Height="260">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="260" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+            <controls:CollectionHeaderPanel Margin="0,36,0,28">
 
                 <!-- Tempat mendarat cover yang terbang dari kotak album (lihat AlbumCoverAnimation) -->
-                <Grid x:Name="CoverFrame" CornerRadius="8" Background="{StaticResource CoverPlaceholderBrush}">
+                <Grid x:Name="CoverFrame" CornerRadius="10" Background="{StaticResource CoverPlaceholderBrush}">
                     <FontIcon Glyph="&#xE93C;" FontSize="64" Foreground="{StaticResource SecondaryTextBrush}" />
-                    <Border CornerRadius="8">
+                    <Border CornerRadius="10">
                         <Border.Background>
                             <ImageBrush x:Name="CoverBrush" Stretch="UniformToFill" />
                         </Border.Background>
                     </Border>
                 </Grid>
 
-                <Grid Grid.Column="1">
+                <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
@@ -53,7 +40,7 @@
                     <TextBlock
                         x:Name="AlbumTitleText"
                         Grid.Row="1"
-                        FontSize="28"
+                        FontSize="{StaticResource CollectionTitleSize}"
                         FontWeight="SemiBold"
                         TextWrapping="Wrap"
                         MaxLines="2"
@@ -62,22 +49,23 @@
                     <HyperlinkButton
                         x:Name="ArtistLink"
                         Grid.Row="2"
+                        Margin="0,2,0,0"
                         Padding="0"
                         ToolTipService.ToolTip="Go to artist"
                         Click="ArtistLink_Click">
                         <TextBlock
                             x:Name="ArtistText"
-                            FontSize="28"
+                            FontSize="{StaticResource AlbumArtistSize}"
                             Foreground="{StaticResource AccentRedBrush}"
                             TextTrimming="CharacterEllipsis" />
                     </HyperlinkButton>
 
                     <!-- Contoh: "Alternative Rock · 2026 ·" lalu ikon dan teks kualitas tanpa kotak, seperti Apple Music.
                          Ikon golongan kualitas: desain asli MusicPlayer, sama dengan di badge LCD. -->
-                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" Margin="0,8,0,0">
                         <TextBlock
                             x:Name="MetaText"
-                            FontSize="12"
+                            FontSize="{StaticResource MusicMetadataSize}"
                             FontWeight="SemiBold"
                             Foreground="{StaticResource SecondaryTextBrush}"
                             VerticalAlignment="Center" />
@@ -100,7 +88,7 @@
                             </Viewbox>
                             <TextBlock
                                 x:Name="QualityBadgeText"
-                                FontSize="12"
+                                FontSize="{StaticResource MusicMetadataSize}"
                                 FontWeight="SemiBold"
                                 Foreground="{StaticResource SecondaryTextBrush}"
                                 VerticalAlignment="Center" />
@@ -111,6 +99,7 @@
                     <Button
                         x:Name="AlbumMoreButton"
                         Grid.Row="5"
+                        Margin="0,16,0,0"
                         Padding="8,4"
                         MinWidth="0"
                         Background="Transparent"
@@ -121,14 +110,14 @@
                         Click="AlbumMore_Click">
                         <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{StaticResource AccentRedBrush}" />
                     </Button>
-                    <StackPanel Grid.Row="5" Orientation="Horizontal" Spacing="12">
-                        <Button Style="{StaticResource AccentButtonStyle}" Padding="20,6" Click="Play_Click">
+                    <StackPanel Grid.Row="5" Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
+                        <Button Style="{StaticResource CollectionActionStyle}" Click="Play_Click">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <SymbolIcon Symbol="Play" />
                                 <TextBlock Text="Play" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource AccentButtonStyle}" Padding="20,6" Click="Shuffle_Click">
+                        <Button Style="{StaticResource CollectionActionStyle}" Click="Shuffle_Click">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <SymbolIcon Symbol="Shuffle" />
                                 <TextBlock Text="Shuffle" />
@@ -136,7 +125,7 @@
                         </Button>
                     </StackPanel>
                 </Grid>
-            </Grid>
+            </controls:CollectionHeaderPanel>
         </ListView.Header>
 
         <ListView.ItemContainerStyle>
@@ -145,8 +134,8 @@
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="MinHeight" Value="44" />
-                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="MinHeight" Value="{StaticResource TrackRowHeight}" />
+                <Setter Property="CornerRadius" Value="6" />
             </Style>
         </ListView.ItemContainerStyle>
 
@@ -155,7 +144,7 @@
                 <Grid
                     ColumnSpacing="16"
                     Padding="12,0"
-                    CornerRadius="4"
+                    CornerRadius="6"
                     Background="{x:Bind RowBackground}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="40" />
@@ -179,7 +168,7 @@
                     <TextBlock
                         Text="{x:Bind NumberText}"
                         Visibility="{x:Bind NumberVisibility, Mode=OneWay}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}"
                         HorizontalAlignment="Right" />
                     <controls:PlayingSlot
@@ -188,19 +177,19 @@
                         VerticalAlignment="Center" />
 
                     <!-- Judul, dan di bawahnya artis lagu kalau berbeda dari artis album -->
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Padding="0,6">
-                        <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Padding="0,7" Spacing="2">
+                        <TextBlock Text="{x:Bind Title}" Style="{StaticResource TrackTitleStyle}" />
                         <TextBlock
                             Text="{x:Bind ArtistUnderTitle}"
                             Visibility="{x:Bind ArtistUnderTitleVisibility}"
-                            FontSize="12"
+                            FontSize="{StaticResource MusicMetadataSize}"
                             Foreground="{StaticResource SecondaryTextBrush}"
                             TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <TextBlock
                         Grid.Column="2"
                         Text="{x:Bind DurationText}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}"
                         HorizontalAlignment="Right" />
                     <!-- Menu yang sama dengan klik kanan, seperti tombol ••• di Apple Music -->

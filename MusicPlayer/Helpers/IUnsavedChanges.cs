@@ -18,4 +18,10 @@ public interface IUnsavedChanges
     /// selesai: pesan "Couldn't save" hanya tampil di halaman ini, dan proses yang berhenti memutus penulisan file.
     /// </summary>
     bool IsSaving { get; }
+
+    /// <summary>
+    /// True kalau penyimpanan terakhir baru saja selesai dengan file yang gagal, dan pesannya belum sempat dilihat. Jendela
+    /// yang ditutup selama "Still saving" tidak langsung tertutup setelah OK, supaya pesan "Couldn't ..." itu terbaca.
+    /// </summary>
+    bool HasUnseenFailures => false;
 }

@@ -27,7 +27,7 @@ public sealed partial class PlaylistPage : Page
     /// <summary>Parameter navigasi untuk Favourite Songs.</summary>
     public const string Favourites = "favourites";
 
-    private const int CoverPixelWidth = 440;  // dua kali ukuran tampilnya (220 px)
+    private const int CoverPixelWidth = 2 * CollectionHeaderPanel.MaxCover;
 
     private long? _playlistId;               // null = Favourite Songs
     private string _name = "";

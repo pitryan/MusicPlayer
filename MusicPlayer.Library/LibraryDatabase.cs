@@ -386,6 +386,59 @@ public sealed class LibraryDatabase
             ON CONFLICT(name) DO UPDATE SET user = excluded.user
             """, ("$name", name), ("$user", romaji?.Trim())));
 
+    // ── Rilis MusicBrainz yang sudah diperiksa (Library Health) ──
+
+    /// <summary>
+    /// Rilis MusicBrainz yang sudah diperiksa Library Health ("Missing credits and genres") tanpa menyisakan apa pun untuk
+    /// diisi: waktu pemeriksaannya, lagu-lagu yang ikut diperiksa, dan field yang kosong di setiap lagu saat itu (lihat
+    /// MusicBrainzGaps.Due).
+    /// </summary>
+    public Dictionary<string, MbCheckRecord> GetMusicBrainzChecks()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT release_id, checked_utc, songs FROM musicbrainz_checks";
+        using var reader = command.ExecuteReader();
+        var checks = new Dictionary<string, MbCheckRecord>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read())
+        {
+            var songs = new Dictionary<string, IReadOnlySet<string>?>(StringComparer.OrdinalIgnoreCase);
+            foreach (string line in reader.GetString(2).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                // "kunci<tab>composer,genre"; baris tanpa tab (versi sebelumnya) tidak mencatat field yang kosong
+                int tab = line.IndexOf('\t');
+                string key = tab < 0 ? line : line[..tab];
+                IReadOnlySet<string>? empty = tab < 0
+                    ? null
+                    : line[(tab + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+                if (songs.TryGetValue(key, out var earlier))
+                    empty = earlier is null || empty is null ? null : earlier.Union(empty).ToHashSet(StringComparer.Ordinal);
+                songs[key] = empty;
+            }
+            checks[reader.GetString(0)] = new MbCheckRecord(new DateTime(reader.GetInt64(1), DateTimeKind.Utc), songs);
+        }
+        return checks;
+    }
+
+    /// <summary>Mencatat rilis yang sudah diperiksa, dengan setiap lagunya dan field yang kosong saat diperiksa.</summary>
+    public void SaveMusicBrainzChecks(IEnumerable<(string ReleaseId, IReadOnlyDictionary<string, IReadOnlySet<string>> Songs)> checks,
+        DateTime nowUtc)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        foreach (var (id, songs) in checks)
+        {
+            string text = string.Join('\n', songs
+                .GroupBy(s => s.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.Key + "\t" + string.Join(',', g.SelectMany(s => s.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))));
+            Execute(connection, """
+                INSERT INTO musicbrainz_checks (release_id, checked_utc, songs) VALUES ($id, $now, $songs)
+                ON CONFLICT(release_id) DO UPDATE SET checked_utc = excluded.checked_utc, songs = excluded.songs
+                """, ("$id", id), ("$now", nowUtc.Ticks), ("$songs", text));
+        }
+        transaction.Commit();
+    }
+
     private void WithConnection(Action<SqliteConnection> action)
     {
         using var connection = Open();
@@ -1711,6 +1764,15 @@ public sealed class LibraryDatabase
             CREATE TABLE IF NOT EXISTS organize_runs (
                 run_id    TEXT PRIMARY KEY,
                 committed INTEGER NOT NULL
+            );
+
+            -- Rilis MusicBrainz yang sudah diperiksa Library Health ("Missing credits and genres") tanpa menyisakan apa pun
+            -- untuk diisi: dilewati sampai MusicBrainzGaps.RecheckAfter, selama lagunya masih yang itu-itu saja (songs: ID
+            -- track atau rekamannya, satu per baris). Tanpa path, jadi tidak perlu ikut dipindah.
+            CREATE TABLE IF NOT EXISTS musicbrainz_checks (
+                release_id  TEXT PRIMARY KEY COLLATE NOCASE,
+                checked_utc INTEGER NOT NULL,
+                songs       TEXT NOT NULL
             );
             """);
 

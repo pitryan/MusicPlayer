@@ -13,12 +13,12 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <controls:PageHeader x:Name="Header" Title="Genres" Margin="-24,-20,0,12" />
+        <controls:PageHeader x:Name="Header" Title="Genres" Margin="-24,-20,0,16" />
 
         <GridView
             x:Name="GenreGrid"
             Grid.Row="1"
-            Padding="0,0,24,24"
+            Padding="8,0,24,24"
             SelectionMode="None"
             IsItemClickEnabled="True"
             ItemClick="GenreGrid_ItemClick"

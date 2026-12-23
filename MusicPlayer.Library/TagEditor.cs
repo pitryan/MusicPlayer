@@ -94,6 +94,72 @@ public static class TagEditor
     }
 
     /// <summary>
+    /// Seperti <see cref="ReadFields"/>, ditambah format tag file-nya, dan nilai yang hanya ada di tag lama (ID3v1, APE,
+    /// RIFF INFO) ikut terbaca seperti di <see cref="Read"/>: field yang tampil terisi di editor juga terisi di sini. Untuk
+    /// memeriksa field mana yang masih kosong sebelum diisi dari tempat lain (lihat MusicBrainzGaps).
+    /// </summary>
+    /// <returns><c>OldId3</c>: file ini punya tag ID3 versi 2.3 atau lebih lama, atau frame IPLS (daftar kredit ID3v2.3,
+    /// misalnya dari Picard dengan "Write ID3v2.3 tags" atau Mp3tag). TagLib tidak bisa membaca pasangan peran dan nama di
+    /// IPLS, jadi kreditnya terbaca kosong, dan <see cref="Write"/> selalu menyimpan ID3v2.4: menulis ke file seperti ini
+    /// bisa menghapus kredit yang ada dan memecah nama berisi "/" ("AC/DC") menjadi dua. <c>DamagedId3</c>: sebagian tag ID3
+    /// tidak terbaca (lihat <see cref="Id3TagCheck"/>), jadi field di bagian itu terbaca kosong padahal terisi, dan
+    /// <see cref="Write"/> menolak file ini.</returns>
+    internal static (TagFormat Format, Dictionary<string, string[]> Fields, bool OldId3, bool DamagedId3) ReadFieldsAsShown(string path,
+        IReadOnlyList<TagField> fields)
+    {
+        if (Path.GetExtension(path).Equals(".flac", StringComparison.OrdinalIgnoreCase))
+            FlacArtwork.CheckReadable(path);
+        using var file = TagLib.File.Create(path, ReadStyle.None);
+        var format = FormatOf(file);
+        var legacy = LegacyTags(file, format) is { Count: > 0 } tags ? new CombinedTag(tags.ToArray()) : null;
+        var result = new Dictionary<string, string[]>();
+        foreach (var field in fields.Where(f => f.IsSupported(format)))
+        {
+            string[] values = format switch
+            {
+                TagFormat.Vorbis => file.GetTag(TagTypes.Xiph, false) is TagLib.Ogg.XiphComment xiph ? ReadVorbis(xiph, field) : [],
+                // Genre M4A bisa hanya ada di atom "gnre" (nomor genre iTunes), yang juga dibaca library lewat Genres
+                TagFormat.Mp4 when field.Key == "genre" => file.GetTag(TagTypes.Apple, false) is TagLib.Mpeg4.AppleTag apple ? apple.Genres ?? [] : [],
+                TagFormat.Mp4 => file.GetTag(TagTypes.Apple, false) is TagLib.Mpeg4.AppleTag apple ? ReadMp4(apple, field) : [],
+                _ => file.GetTag(TagTypes.Id3v2, false) is TagLib.Id3v2.Tag id3 ? ReadId3(id3, field) : [],
+            };
+            var clean = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(field.Trim).ToArray();
+            if (clean.Length == 0 && legacy is not null && LegacyFields.TryGetValue(field.Key, out var common))
+                clean = common.Read(legacy).Where(v => !string.IsNullOrWhiteSpace(v)).Select(field.Trim).ToArray();
+            if (clean.Length > 0)
+                result[field.Key] = clean;
+        }
+
+        bool oldId3 = file.TagTypesOnDisk.HasFlag(TagTypes.Id3v2)
+                      && file.GetTag(TagTypes.Id3v2, false) is TagLib.Id3v2.Tag tag
+                      && (tag.GetFrames("IPLS").Any() || VersionOnDisk(tag) < 4);
+        bool damagedId3 = format == TagFormat.Id3 && !Id3TagCheck.ReadsCompletely(path);
+        return (format, result, oldId3, damagedId3);
+    }
+
+    /// <summary>
+    /// Versi ID3v2 yang tertulis di file. Tag.Version milik TagLib melaporkan DefaultVersion selama ForceDefaultVersion
+    /// menyala, dan <see cref="Apply"/> menyalakannya untuk seluruh proses; jadi dibaca dengan pengaturan itu dimatikan
+    /// sebentar, di bawah kunci yang sama dengan penulisan.
+    /// </summary>
+    private static byte VersionOnDisk(TagLib.Id3v2.Tag tag)
+    {
+        lock (Id3VersionGate)
+        {
+            bool force = TagLib.Id3v2.Tag.ForceDefaultVersion;
+            TagLib.Id3v2.Tag.ForceDefaultVersion = false;
+            try
+            {
+                return tag.Version;
+            }
+            finally
+            {
+                TagLib.Id3v2.Tag.ForceDefaultVersion = force;
+            }
+        }
+    }
+
+    /// <summary>
     /// Menulis perubahan. Hanya field di <paramref name="changes"/> yang disentuh; nilai kosong menghapus field itu.
     /// <paramref name="pictures"/> null berarti gambar tidak diubah, daftar kosong berarti semua gambar dihapus.
     /// Dengan <paramref name="frontCoverOnly"/>, <paramref name="pictures"/> hanya menggantikan cover depan: gambar lain
@@ -120,6 +186,10 @@ public static class TagEditor
         if (!mp4 && StartsWithFtyp(path))
             throw new InvalidDataException(
                 $"\"{Path.GetFileName(path)}\" is an M4A file with a .{extension} extension. Rename it to .m4a to edit its tags.");
+        // TagLib hanya menyimpan frame yang terbaca: sisa tag ID3 yang rusak (dan gambar cover di dalamnya) akan hilang
+        if (!mp4 && extension != "flac" && !Id3TagCheck.ReadsCompletely(path))
+            throw new InvalidDataException(
+                $"Part of the ID3 tag in \"{Path.GetFileName(path)}\" is damaged and can't be read. Saving would lose that part, so the song wasn't changed.");
 
         ReplaceViaTemporary(path, temporary =>
         {
@@ -669,7 +739,10 @@ public static class TagEditor
 
         private static bool Describes(TagLib.Mpeg4.Box dash, string mean, string name) =>
             dash.Children.OfType<TagLib.Mpeg4.AppleAdditionalInfoBox>().Any(b => b.BoxType == MeanBox && b.Text == mean)
-            && dash.Children.OfType<TagLib.Mpeg4.AppleAdditionalInfoBox>().Any(b => b.BoxType == NameBox && b.Text == name);
+            // Nama dibandingkan tanpa membedakan huruf besar-kecil, seperti TagLib membacanya: Picard menyimpan field tanpa
+            // nama MP4 resmi dengan huruf kecil ("writer"), dan atom itu harus ikut diganti atau dihapus
+            && dash.Children.OfType<TagLib.Mpeg4.AppleAdditionalInfoBox>().Any(b => b.BoxType == NameBox
+                && string.Equals(b.Text, name, StringComparison.OrdinalIgnoreCase));
     }
 
     // ── Bantuan ─────────────────────────────────────────────

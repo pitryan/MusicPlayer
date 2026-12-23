@@ -21,6 +21,8 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Top">
                     <TextBlock x:Name="SummaryText" VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}" />
+                    <!-- Tombol kedua (biasa disembunyikan), misalnya "Check the Rest" setelah pemeriksaan MusicBrainz terhenti -->
+                    <Button x:Name="SecondaryButton" Visibility="Collapsed" Click="Secondary_Click" />
                     <Button
                         x:Name="ActionButton"
                         Style="{StaticResource AccentButtonStyle}"
@@ -44,7 +46,7 @@
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:HealthRow">
-                        <Grid ColumnSpacing="16">
+                        <Grid ColumnSpacing="16" ToolTipService.ToolTip="{x:Bind ToolTip}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />

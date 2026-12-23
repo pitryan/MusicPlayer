@@ -41,6 +41,7 @@ public sealed partial class MiniPlayerWindow : Window
     public MiniPlayerWindow()
     {
         InitializeComponent();
+        Animations.AttachButtonFeedback(LyricsToggle, QueueToggle, FullScreenButton);
         if (Content is UIElement root)
             PlaybackShortcuts.Attach(root); // Spasi, Ctrl+←/→, Ctrl+↑/↓
 
@@ -48,7 +49,6 @@ public sealed partial class MiniPlayerWindow : Window
         _panel = savedPanel is LyricsPanel or QueuePanel ? savedPanel : "";
         ShowPanelContent();
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
-        Playback.PropertyChanged += Playback_PropertyChanged;
 
         // Selalu di atas, ukuran tetap, tanpa minimize/maximize: di pojok kanan atas hanya tersisa tombol ×
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -81,7 +81,6 @@ public sealed partial class MiniPlayerWindow : Window
             AppSettings.Set("MiniPlayerX", _position.X);
             AppSettings.Set("MiniPlayerY", _position.Y);
             Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
-            Playback.PropertyChanged -= Playback_PropertyChanged;
             MiniLyrics.IsActive = false;
         };
     }
@@ -124,20 +123,13 @@ public sealed partial class MiniPlayerWindow : Window
     /// <summary>Tombol lirik atau antrean: membuka panelnya, atau menutupnya kalau panel itu yang sedang terbuka.</summary>
     private void PanelToggle_Click(object sender, RoutedEventArgs e)
     {
-        string clicked = sender == LyricsToggle ? LyricsPanel : QueuePanel;
+        string clicked = ReferenceEquals(sender, LyricsToggle) ? LyricsPanel : QueuePanel;
         _panel = _panel == clicked ? "" : clicked;
         AppSettings.Set(PanelSetting, _panel);
         ShowPanelContent();
         ResizeForPanel();
         if (_panel.Length > 0)
-            Animations.SlideIn(PanelArea, 0, -16);
-    }
-
-    // Cover dan judul memudar masuk setiap kali lagu berganti
-    private void Playback_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(PlaybackService.CurrentTrack) && Playback.CurrentTrack is not null)
-            Animations.FadeIn(InfoArea);
+            Animations.SlideIn(PanelArea, 0, -10, 200);
     }
 
     private void ShowPanelContent()
@@ -232,12 +224,4 @@ public sealed partial class MiniPlayerWindow : Window
     }
 
     private void FullScreenButton_Click(object sender, RoutedEventArgs e) => App.MainWindow.ShowFullScreen();
-
-    private void SeekBar_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        // Klik di garis progres: lompat ke posisi itu
-        var bar = (FrameworkElement)sender;
-        if (bar.ActualWidth > 0)
-            Playback.SeekToFraction(e.GetCurrentPoint(bar).Position.X / bar.ActualWidth);
-    }
 }

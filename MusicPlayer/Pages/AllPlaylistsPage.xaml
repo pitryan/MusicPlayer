@@ -13,10 +13,10 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Margin="-24,-20,0,12">
+        <StackPanel Margin="-24,-20,0,16" Spacing="16">
             <controls:PageHeader x:Name="Header" Title="All Playlists" />
-            <!-- Di kiri kepala halaman; jumlah playlist di kanan -->
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="24,0,0,0">
+            <!-- Pisahkan aksi dari judul supaya tidak bertumpuk saat panel lirik terbuka. -->
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="32,0,0,0">
                 <Button Click="NewPlaylist_Click">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE710;" FontSize="14" />
@@ -38,13 +38,13 @@
                     </StackPanel>
                 </Button>
             </StackPanel>
-        </Grid>
+        </StackPanel>
 
         <!-- Kotak sebesar Apple Music, sama seperti grid album (lihat TileGrid) -->
         <GridView
             x:Name="PlaylistGrid"
             Grid.Row="1"
-            Padding="16,0,16,24"
+            Padding="8,0,8,28"
             SelectionMode="None"
             IsItemClickEnabled="True"
             ItemClick="PlaylistGrid_ItemClick"
@@ -66,10 +66,10 @@
             </GridView.ItemContainerStyle>
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="vm:PlaylistItem">
-                    <StackPanel Margin="0,0,20,20">
+                    <StackPanel Margin="{StaticResource TileMargin}">
                         <controls:SquareBox>
                         <Grid PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited"
-                            CornerRadius="6"
+                            CornerRadius="8"
                             Background="{StaticResource CoverPlaceholderBrush}">
                             <FontIcon Glyph="&#xE8D6;" FontSize="40" Foreground="{StaticResource SecondaryTextBrush}" />
                             <!-- Favourite Songs: bintang merah di latar terang -->
@@ -116,13 +116,14 @@
                         </controls:SquareBox>
                         <TextBlock
                             Text="{x:Bind Name}"
-                            FontSize="13"
-                            Margin="0,8,0,0"
+                            FontSize="{StaticResource MusicTitleSize}"
+                            Margin="0,10,0,0"
                             TextTrimming="CharacterEllipsis"
                             MaxLines="1" />
                         <TextBlock
                             Text="{x:Bind CountText}"
-                            FontSize="12"
+                            FontSize="{StaticResource MusicMetadataSize}"
+                            Margin="0,2,0,0"
                             Foreground="{StaticResource SecondaryTextBrush}"
                             TextTrimming="CharacterEllipsis"
                             MaxLines="1" />

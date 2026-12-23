@@ -2085,8 +2085,8 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         // dengan ReferenceEquals tidak bisa dipakai: Track adalah record, jadi lagu yang sama dari daftar lain (sama
         // isinya, beda objek) tidak menggantikan CurrentTrack, dan cover-nya lalu tidak pernah tampil.
         int request = ++_coverRequest;
-        CurrentCover = null;
-        var cover = await CoverImageLoader.LoadAsync(track.FilePath, decodePixelWidth: 104);
+        // Pertahankan gambar lama sampai penggantinya siap agar transisi tidak melewati bingkai kosong.
+        var cover = await CoverImageLoader.LoadAsync(track.FilePath, decodePixelWidth: 116);
 
         // Lewati kalau sementara itu pengguna sudah pindah ke lagu lain (atau kembali lagi: A → B → A)
         if (request == _coverRequest)

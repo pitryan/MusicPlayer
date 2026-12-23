@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Animations.AttachButtonFeedback(ShuffleToggle, RepeatToggle, LyricsToggle, QueueToggle,
+            LcdFavouriteButton, LcdMoreButton, BackButton);
         // Spasi, Ctrl+←/→, Ctrl+↑/↓, dan Ctrl+F untuk pencarian; Alt+←/→ dan tombol back/forward mouse untuk berpindah
         // halaman, seperti browser dan File Explorer
         if (Content is UIElement root)
@@ -93,11 +95,7 @@ public sealed partial class MainWindow : Window
         Playback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PlaybackService.CurrentTrack))
-            {
                 UpdateLcdFavourite();
-                if (Playback.CurrentTrack is not null)
-                    Animations.FadeIn(LcdContent);
-            }
         };
         App.Favourites.Changed += (_, _) => UpdateLcdFavourite();
         UpdateLcdFavourite();
@@ -199,14 +197,6 @@ public sealed partial class MainWindow : Window
         RepeatToggle.IsChecked = Playback.IsRepeatOn;
     }
 
-    private void SeekBar_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        // Klik di garis progres: lompat ke posisi itu
-        var bar = (FrameworkElement)sender;
-        if (bar.ActualWidth > 0)
-            Playback.SeekToFraction(e.GetCurrentPoint(bar).Position.X / bar.ActualWidth);
-    }
-
     // ── Panel Playing Next ───────────────────────────────────
 
     private const int HistoryLimit = 100;
@@ -229,9 +219,9 @@ public sealed partial class MainWindow : Window
         LyricsToggle.IsChecked = lyrics;
         // Panel yang baru dibuka masuk dari kanan sambil memudar
         if (queue && QueuePanel.Visibility != Visibility.Visible)
-            Animations.SlideIn(QueuePanel, 48, 0);
+            Animations.SlideIn(QueuePanel, 24, 0, 230);
         if (lyrics && LyricsPanel.Visibility != Visibility.Visible)
-            Animations.SlideIn(LyricsPanel, 48, 0);
+            Animations.SlideIn(LyricsPanel, 24, 0, 230);
         QueuePanel.Visibility = queue ? Visibility.Visible : Visibility.Collapsed;
         LyricsPanel.Visibility = lyrics ? Visibility.Visible : Visibility.Collapsed;
 
@@ -384,8 +374,11 @@ public sealed partial class MainWindow : Window
     private Window? _replacement;
     private bool _isClosing;
 
-    private void LcdCover_PointerEntered(object sender, PointerRoutedEventArgs e) =>
+    private void LcdCover_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
         LcdCoverOverlay.Visibility = Visibility.Visible;
+        Animations.FadeIn(LcdCoverOverlay, 150);
+    }
 
     private void LcdCover_PointerExited(object sender, PointerRoutedEventArgs e) =>
         LcdCoverOverlay.Visibility = Visibility.Collapsed;
@@ -580,7 +573,11 @@ public sealed partial class MainWindow : Window
     private void LcdFavourite_Click(object sender, RoutedEventArgs e)
     {
         if (Playback.CurrentTrack is { } track)
+        {
             App.Favourites.Toggle(track);
+            if (App.Favourites.IsFavourite(track))
+                Animations.Pop(LcdStarFilled);
+        }
     }
 
     private void UpdateLcdFavourite()
@@ -603,6 +600,11 @@ public sealed partial class MainWindow : Window
         var visibility = visible && Playback.CurrentTrack is not null ? Visibility.Visible : Visibility.Collapsed;
         LcdElapsedText.Visibility = visibility;
         LcdRemainingText.Visibility = visibility;
+        if (visibility == Visibility.Visible)
+        {
+            Animations.FadeIn(LcdElapsedText, 150);
+            Animations.FadeIn(LcdRemainingText, 150);
+        }
     }
 
 
@@ -1042,7 +1044,8 @@ public sealed partial class MainWindow : Window
 
         // "Still saving" hanya punya OK: kalau penyimpanannya selesai selama dialog terbuka, tidak ada lagi yang
         // ditunggu, jadi jendela langsung ditutup tanpa menekan X lagi. Keep Editing atau gagal menyimpan tetap di sini.
-        if (!await ConfirmLeaveAsync() && PendingEditor is not null)
+        if (!await ConfirmLeaveAsync()
+            && (PendingEditor is not null || ContentFrame.Content is IUnsavedChanges { HasUnseenFailures: true }))
         {
             _exitRequested = false; // tombol tutup berikutnya kembali menyembunyikan jendela
             return;

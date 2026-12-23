@@ -387,6 +387,31 @@ public sealed class LibraryOrganizerPlanTests
     }
 
     [Fact]
+    public void Duet_FromMusicBrainz_GoesUnderTheFirstCreditedArtist()
+    {
+        // "宝鐘マリン & Kobo Kanaeru": tanpa ALBUMARTISTS, "&" tidak dipisah (nama grup seperti "MYTH & ROID" tetap utuh)
+        var marine = new MbArtist("2b1b2b7c-6a2f-4b0e-9c33-1e2f3a4b5c6d", "宝鐘マリン", "Houshou, Marine",
+            [new MbAlias("Houshou Marine", "Houshou Marine", "en", true)]);
+        var kobo = new MbArtist("7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f", "Kobo Kanaeru", "Kanaeru, Kobo", []);
+        var release = Release("I I I", marine, (1, ["I I I", "I I I (instrumental)"])) with
+        {
+            Credits = [new MbCredit("宝鐘マリン", " & ", marine), new MbCredit("Kobo Kanaeru", "", kobo)],
+        };
+        var medium = release.Media[0];
+        var download = Song(@"宝鐘マリン & Kobo Kanaeru - I I I\01 I I I.flac", "宝鐘マリン & Kobo Kanaeru", "I I I", "I I I");
+
+        var tags = MusicBrainzTagger.BuildTags(release, medium, medium.Tracks[0], preferEnglishNames: false);
+        var tagged = download.WithTags(tags);
+        var fromRelease = ArtistRomajiFinder.FromCredits(release.Credits);
+        var romaji = new RomajiNames(new Dictionary<string, string>(), (name, _) => fromRelease.TryGetValue(name, out var f) ? f.Romaji : null);
+        var plan = LibraryOrganizer.Plan([tagged], romaji, fileExists: _ => false);
+
+        Assert.Equal("宝鐘マリン; Kobo Kanaeru", tags["albumartists"]);
+        Assert.Equal(@"宝鐘マリン (Houshou Marine)\I I I\01 I I I.flac", Target(plan, tagged));
+        Assert.Equal(marine.Id, Assert.Single(plan.Artists).MusicBrainzId);
+    }
+
+    [Fact]
     public void WithTags_ReplacesOnlyTheGivenFields()
     {
         var song = Song(@"A\B\01 C.flac", "Artist", "Album", "Title", number: 1, disc: 1, albumArtists: ["Artist"], ids: ["old"]);

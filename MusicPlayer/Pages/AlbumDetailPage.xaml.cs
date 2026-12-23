@@ -18,7 +18,7 @@ namespace MusicPlayer.Pages;
 /// <summary>Detail satu album, bergaya Apple Music. Parameter navigasinya adalah AlbumSummary.</summary>
 public sealed partial class AlbumDetailPage : Page
 {
-    private const int CoverPixelWidth = 520; // dua kali ukuran tampilnya, supaya tetap tajam di layar HiDPI
+    private const int CoverPixelWidth = 2 * CollectionHeaderPanel.MaxCover;
 
     private List<Track> _tracks = [];
     private List<TrackRow> _rows = [];

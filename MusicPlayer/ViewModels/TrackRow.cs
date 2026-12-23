@@ -16,7 +16,7 @@ namespace MusicPlayer.ViewModels;
 public sealed class TrackRow : ObservableObject
 {
     // Baris ke-1, 3, 5, ... sedikit lebih terang, supaya baris mudah diikuti mata
-    private static readonly Brush StripeBrush = new SolidColorBrush(ColorHelper.FromArgb(0x0D, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush StripeBrush = (Brush)Application.Current.Resources["TrackStripeBrush"];
     private static readonly Brush ClearBrush = new SolidColorBrush(Colors.Transparent);
 
     // Cover kecil di baris playlist (40 px), dimuat dua kali lebih besar supaya tetap tajam di layar HiDPI

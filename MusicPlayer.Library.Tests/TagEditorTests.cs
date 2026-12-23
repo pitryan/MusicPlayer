@@ -44,6 +44,21 @@ public sealed class TagEditorTests : IDisposable
         return ((TagLib.Id3v2.Tag)file.GetTag(TagLib.TagTypes.Id3v2)).GetFrames<T>().ToList();
     }
 
+    [Fact]
+    public void M4aFieldPicardStoredInLowercase_IsReplacedAndCleared()
+    {
+        // Picard menyimpan field tanpa nama MP4 resmi dengan huruf kecil ("----:com.apple.iTunes:writer")
+        string path = Copy("silence.m4a");
+        EditWithTagLib(path, f => ((TagLib.Mpeg4.AppleTag)f.GetTag(TagLib.TagTypes.Apple, true)).SetDashBox("com.apple.iTunes", "writer", "Picard Writer"));
+        Assert.Equal("Picard Writer", TagEditor.Read(path).Get("writer"));
+
+        TagEditor.Write(path, new Dictionary<string, string> { ["writer"] = "MB Writer" });
+        Assert.Equal("MB Writer", TagEditor.Read(path).Get("writer")); // atom lama ikut diganti, tidak tertinggal di depan
+
+        TagEditor.Write(path, new Dictionary<string, string> { ["writer"] = "" });
+        Assert.Equal("", TagEditor.Read(path).Get("writer"));
+    }
+
     // ── Cara baca dan terjemahan lirik ──────────────────────
 
     [Theory]

@@ -55,8 +55,16 @@ public partial class App : Application
     /// <summary>Jurnal Organize Files (lihat LibraryOrganizer.Apply), untuk menyelesaikan pemindahan yang terputus.</summary>
     public static string OrganizeJournalPath => Path.Combine(ApplicationData.Current.LocalFolder.Path, "organize-journal.json");
 
-    /// <summary>Klien MusicBrainz untuk editor tag (Look up on MusicBrainz). Satu instance, supaya batas 1 permintaan per detik berlaku di seluruh aplikasi.</summary>
-    public static MusicBrainzClient MusicBrainz { get; } = new(new HttpClient { Timeout = TimeSpan.FromSeconds(20) });
+    /// <summary>
+    /// Klien MusicBrainz untuk editor tag (Look up on MusicBrainz) dan Library Health. Satu instance, supaya batas 1
+    /// permintaan per detik berlaku di seluruh aplikasi. Jawaban dikompres (gzip): lookup rilis dengan relasi bisa beberapa
+    /// MB, sekitar sepersepuluhnya kalau dikompres.
+    /// </summary>
+    public static MusicBrainzClient MusicBrainz { get; } = new(new HttpClient(
+        new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
+    {
+        Timeout = TimeSpan.FromSeconds(20),
+    });
 
     private static ArtistInfoService? _artistInfo;
 

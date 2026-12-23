@@ -21,8 +21,8 @@ namespace MusicPlayer;
 /// </summary>
 public sealed partial class NowPlayingWindow : Window
 {
-    // CurrentCover milik PlaybackService hanya selebar 104 piksel (cukup untuk LCD dan MiniPlayer), jadi terlihat
-    // buram kalau diperbesar ke 640 piksel. Layar penuh memuat cover-nya sendiri dengan ukuran ini.
+    // CurrentCover milik PlaybackService hanya selebar 116 piksel (cukup untuk LCD dan MiniPlayer), jadi terlihat
+    // buram kalau diperbesar ke 600 piksel. Layar penuh memuat cover-nya sendiri dengan ukuran ini.
     private const int LargeCoverPixels = 1280;
 
     // Lirik di layar penuh menyala atau tidak, diingat seperti di Apple Music
@@ -33,10 +33,14 @@ public sealed partial class NowPlayingWindow : Window
 
     // Lirik sedang tampil di kanan (dipertahankan selama lirik lagu berikutnya dicari)
     private bool _sideBySide;
+    private int _arrangedSpan;
+    private int _coverRequest;
 
     public NowPlayingWindow(WindowId displayOf)
     {
         InitializeComponent();
+        Animations.AttachButtonFeedback(LyricsToggle, QueueToggle);
+        PlayerArea.SizeChanged += PlayerArea_SizeChanged;
         if (Content is UIElement root)
         {
             PlaybackShortcuts.Attach(root); // Spasi, Ctrl+←/→, Ctrl+↑/↓
@@ -62,11 +66,13 @@ public sealed partial class NowPlayingWindow : Window
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
         Closed += (_, _) =>
         {
+            _coverRequest++;
             Playback.PropertyChanged -= OnPlaybackPropertyChanged;
             App.Lyrics.Changed -= OnLyricsChanged;
             Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
             LyricsArea.IsActive = false; // berhenti mencari lirik untuk layar ini
         };
+        LargeCover.Source = Playback.CurrentCover;
         _ = LoadLargeCoverAsync();
 
         // Antrean dan lirik bergantian; kalau dua-duanya tersimpan menyala, antrean yang dipakai
@@ -80,15 +86,9 @@ public sealed partial class NowPlayingWindow : Window
     private void OnPlaybackPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(PlaybackService.CurrentTrack))
-        {
             _ = LoadLargeCoverAsync();
-            if (Playback.CurrentTrack is not null)
-            {
-                // Latar dan cover lagu baru memudar masuk
-                Animations.FadeIn(BackdropLayer, 450);
-                Animations.FadeIn(CoverFrame);
-            }
-        }
+        else if (e.PropertyName == nameof(PlaybackService.CurrentCover) && Playback.CurrentCover is not null)
+            Animations.FadeIn(BackdropLayer, 450);
     }
 
     /// <summary>
@@ -129,18 +129,14 @@ public sealed partial class NowPlayingWindow : Window
 
     private async Task LoadLargeCoverAsync()
     {
+        int request = ++_coverRequest;
         var track = Playback.CurrentTrack;
+        var cover = track is null ? null :
+            await CoverImageLoader.LoadAsync(track.FilePath, decodePixelWidth: LargeCoverPixels);
 
-        // Cover kecil tampil dulu, supaya tidak sempat kosong selama cover besar dimuat
-        CoverBrush.ImageSource = Playback.CurrentCover;
-        if (track is null)
-            return;
-
-        var cover = await CoverImageLoader.LoadAsync(track.FilePath, decodePixelWidth: LargeCoverPixels);
-
-        // Lewati kalau sementara itu lagu sudah berganti
-        if (ReferenceEquals(track, Playback.CurrentTrack) && cover is not null)
-            CoverBrush.ImageSource = cover;
+        // Termasuk saat berpindah A → B → A atau jendela ditutup sambil memuat.
+        if (request == _coverRequest)
+            LargeCover.Source = cover;
     }
 
     private void ExitFullScreen_Click(object sender, RoutedEventArgs e) => App.MainWindow.ShowMiniPlayer();
@@ -177,6 +173,26 @@ public sealed partial class NowPlayingWindow : Window
 
     private void OnLyricsChanged(object? sender, EventArgs e) => UpdateLyricsLayout();
 
+    // Geser pusat pemutar mendekati lirik. Sisakan ruang untuk cover pada layar sempit.
+    private static double PlayerOffset(double width, int span) =>
+        span == 1 ? Math.Clamp((width - 640) / 4, 0, 60) : 0;
+
+    private void PlayerArea_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        int span = Grid.GetColumnSpan(PlayerArea);
+        double offset = PlayerOffset(e.NewSize.Width, span);
+        // Kontrol butuh 128 di tengah dan ruang untuk dua tombol di sisi kiri.
+        double inset = Math.Clamp((e.NewSize.Width - 296) / 2, 0, 24);
+        PlayerArea.Padding = new Thickness(inset + 2 * offset, 0, inset, 0);
+        if (_arrangedSpan != 0 && span != _arrangedSpan && e.PreviousSize.Width > 0)
+        {
+            double previousCenter = e.PreviousSize.Width / 2 + PlayerOffset(e.PreviousSize.Width, _arrangedSpan);
+            double center = e.NewSize.Width / 2 + offset;
+            Animations.MoveFrom(PlayerArea, (float)(previousCenter - center), 0, 320);
+        }
+        _arrangedSpan = span;
+    }
+
     /// <summary>
     /// Pemutar di kiri dan lirik di kanan kalau lirik dinyalakan dan lagu ini punya lirik; selain itu pemutar di
     /// tengah. Selama lirik lagu berikutnya dicari, tata letak dibiarkan dulu, supaya tidak berpindah dua kali.
@@ -195,9 +211,11 @@ public sealed partial class NowPlayingWindow : Window
 
         // Pemutar pindah ke kiri kalau kolom kanan dipakai lirik atau antrean
         Grid.SetColumnSpan(PlayerArea, _sideBySide || queue ? 1 : 2);
+        if (_sideBySide && LyricsArea.Visibility != Visibility.Visible)
+            Animations.SlideIn(LyricsArea, 32, 0);
         LyricsArea.Visibility = _sideBySide ? Visibility.Visible : Visibility.Collapsed;
         if (queue && QueueArea.Visibility != Visibility.Visible)
-            Animations.SlideIn(QueueArea, 48, 0);
+            Animations.SlideIn(QueueArea, 32, 0);
         QueueArea.Visibility = queue ? Visibility.Visible : Visibility.Collapsed;
         UpdateQueueEmpty();
 
@@ -228,13 +246,5 @@ public sealed partial class NowPlayingWindow : Window
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is QueueEntry entry)
             TrackMenu.ShowForQueueEntry(FullQueueList, e.GetPosition(FullQueueList), entry);
-    }
-
-    private void SeekBar_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        // Klik di garis progres: lompat ke posisi itu
-        var bar = (FrameworkElement)sender;
-        if (bar.ActualWidth > 0)
-            Playback.SeekToFraction(e.GetCurrentPoint(bar).Position.X / bar.ActualWidth);
     }
 }

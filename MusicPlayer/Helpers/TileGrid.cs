@@ -4,18 +4,18 @@ using Microsoft.UI.Xaml.Controls;
 namespace MusicPlayer.Helpers;
 
 /// <summary>
-/// Grid kotak (album, playlist) seperti Apple Music: jarak antar kotak 20 px, dan jumlah kolom menyesuaikan lebar
+/// Grid kotak (album, playlist) seperti Apple Music: jarak antar kotak 24 px, dan jumlah kolom menyesuaikan lebar
 /// sehingga kotak-kotaknya mengisi penuh lebar baris (sekitar 240 px di jendela 1920 px, 6 per baris).
 /// </summary>
 public static class TileGrid
 {
-    public const double Gap = 20;
+    public const double Gap = 24; // sama dengan TileMargin di App.xaml
 
     // Ukuran kotak terkecil sebelum jumlah kolom berkurang satu
     public const double MinTile = 210;
 
     // Judul dan artis di bawah kotak (masing-masing satu baris), dengan jaraknya dari kotak
-    public const double TextHeight = 46;
+    public const double TextHeight = 56;
 
     /// <summary>
     /// Jumlah kolom, lebar sel (kotak beserta jarak di kanannya), dan lebar kotak untuk lebar yang tersedia; paling
