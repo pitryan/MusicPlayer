@@ -11,11 +11,15 @@ namespace MusicPlayer.Controls;
 /// <summary>Badge kualitas beserta popup-nya, sama di jendela utama, MiniPlayer, dan layar penuh.</summary>
 public sealed partial class QualityBadge : UserControl
 {
+    // Penanda permintaan milik popup ini. Hasil lama tetap masuk cache, tetapi tidak mengubah UI lagu baru.
+    private int _request;
+    private Track? _checkingTrack;
+
     public QualityBadge()
     {
         InitializeComponent();
+        // Jangan membaca database dari setiap badge ketika lagu berganti dan popup tertutup.
         QualityFlyout.Opening += (_, _) => ShowSourceState();
-        // Hanya mendengarkan selama tampil: badge di MiniPlayer dan layar penuh ikut dibuang bersama jendelanya
         Loaded += (_, _) => Playback.PropertyChanged += Playback_PropertyChanged;
         Unloaded += (_, _) => Playback.PropertyChanged -= Playback_PropertyChanged;
     }
@@ -44,20 +48,30 @@ public sealed partial class QualityBadge : UserControl
 
     private void Playback_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(PlaybackService.CurrentTrack))
-            ShowSourceState();
+        if (e.PropertyName != nameof(PlaybackService.CurrentTrack) || !QualityFlyout.IsOpen)
+            return;
+
+        if (Playback.CurrentTrack is null)
+        {
+            QualityFlyout.Hide();
+            return;
+        }
+
+        ShowSourceState();
+        if (Animations.Enabled)
+            Animations.FadeIn(SourceHeader, 200);
     }
 
     /// <summary>Hasil yang sudah pernah diperiksa untuk lagu ini, atau tombol untuk memeriksanya.</summary>
     private void ShowSourceState()
     {
-        SourceProgress.IsActive = false;
-        SourceProgress.Visibility = Visibility.Collapsed;
         var track = Playback.CurrentTrack;
+        bool checking = track is not null && ReferenceEquals(track, _checkingTrack);
+        SetChecking(checking);
         // Bitrate rata-rata file dari library, bukan bitrate sesaat saat playback.
         bool showBitrate = track is { BitrateKbps: > 0 }
             && string.Equals(track.Codec, "FLAC", StringComparison.OrdinalIgnoreCase);
-        FileBitrateText.Text = showBitrate ? $"{track!.BitrateKbps:N0} kbps" : "";
+        FileBitrateText.Text = showBitrate ? $"{track!.BitrateKbps:N0} kbps average" : "";
         FileBitrateText.Visibility = showBitrate ? Visibility.Visible : Visibility.Collapsed;
         if (track is not null && App.QualityChecks.Cached(track) is { } report)
         {
@@ -67,7 +81,13 @@ public sealed partial class QualityBadge : UserControl
 
         SourcePanel.Visibility = Visibility.Collapsed;
         CheckSourceButton.Visibility = track is null ? Visibility.Collapsed : Visibility.Visible;
-        CheckSourceButton.IsEnabled = true;
+    }
+
+    private void SetChecking(bool checking)
+    {
+        CheckSourceButton.IsEnabled = !checking;
+        SourceProgress.IsActive = checking;
+        SourceProgress.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void CheckSource_Click(object sender, RoutedEventArgs e)
@@ -75,26 +95,38 @@ public sealed partial class QualityBadge : UserControl
         if (Playback.CurrentTrack is not { } track)
             return;
 
-        CheckSourceButton.IsEnabled = false;
-        SourceProgress.IsActive = true;
-        SourceProgress.Visibility = Visibility.Visible;
+        int request = ++_request;
+        _checkingTrack = track;
+        SourcePanel.Visibility = Visibility.Collapsed;
+        SetChecking(true);
+
+        bool IsCurrent() => request == _request && QualityFlyout.IsOpen &&
+            ReferenceEquals(Playback.CurrentTrack, track);
+
         try
         {
             var report = await App.QualityChecks.AnalyzeAsync(track);
-            if (Playback.CurrentTrack?.FilePath == track.FilePath)
+            if (IsCurrent())
                 ShowReport(track, report);
         }
         catch (Exception ex)
         {
+            if (!IsCurrent())
+                return;
+
+            Spectrum.Visibility = Visibility.Collapsed;
             SourceVerdictText.Text = "Couldn't analyze this song";
             SourceDetailText.Text = ex.Message;
             SourcePanel.Visibility = Visibility.Visible;
-            CheckSourceButton.IsEnabled = true;
         }
         finally
         {
-            SourceProgress.IsActive = false;
-            SourceProgress.Visibility = Visibility.Collapsed;
+            if (request == _request)
+            {
+                _checkingTrack = null;
+                if (IsCurrent())
+                    SetChecking(false);
+            }
         }
     }
 
@@ -104,6 +136,7 @@ public sealed partial class QualityBadge : UserControl
         SourcePanel.Visibility = Visibility.Visible;
         SourceVerdictText.Text = Formatters.SourceVerdictText(report, track);
         SourceDetailText.Text = Formatters.SourceDetailText(report, track);
+        Spectrum.Visibility = Visibility.Visible;
         Spectrum.Show(report);
     }
 }
