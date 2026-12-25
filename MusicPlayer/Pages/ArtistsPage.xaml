@@ -7,15 +7,6 @@
     xmlns:controls="using:MusicPlayer.Controls"
     NavigationCacheMode="Enabled">
 
-    <Page.Resources>
-        <Style x:Key="CellStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="MaxLines" Value="1" />
-        </Style>
-    </Page.Resources>
-
     <!-- Dua kolom seperti Apple Music: daftar artis di kiri, detail artis yang dipilih di kanan, judul di atasnya -->
     <Grid>
         <Grid.RowDefinitions>
@@ -31,9 +22,9 @@
         <ListView
             x:Name="ArtistList"
             Grid.Row="1"
-            Padding="8,12,8,12"
+            Padding="12,16"
             BorderThickness="0,0,1,0"
-            BorderBrush="#1FFFFFFF"
+            BorderBrush="{StaticResource SurfaceDividerBrush}"
             SelectionMode="Single"
             SelectionChanged="ArtistList_SelectionChanged"
             ContainerContentChanging="ArtistList_ContainerContentChanging">
@@ -189,10 +180,10 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="vm:TrackRow">
                                                 <Grid
-                                                    Height="44"
+                                                    MinHeight="{StaticResource TrackRowHeight}"
                                                     ColumnSpacing="16"
                                                     Padding="12,0,4,0"
-                                                    CornerRadius="4"
+                                                    CornerRadius="6"
                                                     Background="{x:Bind RowBackground}">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="40" />
@@ -211,7 +202,7 @@
                                                     <TextBlock
                                                         Text="{x:Bind NumberText}"
                                                         Visibility="{x:Bind NumberVisibility, Mode=OneWay}"
-                                                        Style="{StaticResource CellStyle}"
+                                                        Style="{StaticResource TrackCellStyle}"
                                                         Foreground="{StaticResource SecondaryTextBrush}"
                                                         HorizontalAlignment="Right" />
                                                     <!-- Batang merah yang bergerak, di tempat nomor track lagu yang sedang diputar -->
@@ -219,11 +210,11 @@
                                                         IsPlaying="{x:Bind IsPlaying, Mode=OneWay}"
                                                         HorizontalAlignment="Right"
                                                         VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" Style="{StaticResource CellStyle}" />
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" Style="{StaticResource TrackTitleStyle}" />
                                                     <TextBlock
                                                         Grid.Column="2"
                                                         Text="{x:Bind DurationText}"
-                                                        Style="{StaticResource CellStyle}"
+                                                        Style="{StaticResource TrackCellStyle}"
                                                         Foreground="{StaticResource SecondaryTextBrush}"
                                                         HorizontalAlignment="Right" />
                                                     <!-- Menu yang sama dengan klik kanan -->
@@ -262,7 +253,7 @@
             <TextBlock x:Name="EmptyTitle" Text="No artists yet" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
             <TextBlock
                 x:Name="EmptyDetail"
-                Text="Add a music folder in Settings (the gear icon at the bottom left)."
+                Text="Add a music folder in Settings."
                 Foreground="{StaticResource SecondaryTextBrush}" />
         </StackPanel>
     </Grid>

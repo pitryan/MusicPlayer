@@ -361,3 +361,8 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Laporan lokal perbandingan koleksi dan pengaturan pribadi
+/echo-mini-sync-plan.md
+/japan-compare.md
+/.claude/settings.local.json

@@ -11,10 +11,6 @@
             TextWrapping="NoWrap"
             FontSize="{x:Bind FontSize, Mode=OneWay}"
             FontWeight="{x:Bind FontWeight, Mode=OneWay}"
-            Foreground="{x:Bind Foreground, Mode=OneWay}">
-            <TextBlock.RenderTransform>
-                <TranslateTransform x:Name="Offset" />
-            </TextBlock.RenderTransform>
-        </TextBlock>
+            Foreground="{x:Bind Foreground, Mode=OneWay}" />
     </Canvas>
 </UserControl>

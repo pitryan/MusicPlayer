@@ -18,7 +18,7 @@ namespace MusicPlayer.Pages;
 /// <summary>Detail satu album, bergaya Apple Music. Parameter navigasinya adalah AlbumSummary.</summary>
 public sealed partial class AlbumDetailPage : Page
 {
-    private const int CoverPixelWidth = 520; // dua kali ukuran tampilnya, supaya tetap tajam di layar HiDPI
+    private const int CoverPixelWidth = 2 * CollectionHeaderPanel.MaxCover;
 
     private List<Track> _tracks = [];
     private List<TrackRow> _rows = [];
@@ -62,9 +62,7 @@ public sealed partial class AlbumDetailPage : Page
             if (meta.Count > 0)
                 MetaText.Text += " ·";
             QualityBadgeText.Text = quality.ShortBadge; // "Hi-Res", "Lossless", atau codec lossy seperti "MP3"
-            HiResIcon.Visibility = quality.Kind == QualityKind.HiRes ? Visibility.Visible : Visibility.Collapsed;
-            LosslessIcon.Visibility = quality.Kind == QualityKind.Lossless ? Visibility.Visible : Visibility.Collapsed;
-            LossyIcon.Visibility = quality.Kind == QualityKind.Lossy ? Visibility.Visible : Visibility.Collapsed;
+            AlbumQualityGlyph.IsLossy = !quality.IsLossless;
             ToolTipService.SetToolTip(QualityBadge, quality.Detail);
         }
         else

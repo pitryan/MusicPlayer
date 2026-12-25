@@ -11,6 +11,33 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- Font utama untuk teks Latin, lalu Jepang. Ikon tetap memakai font bawaan kontrol. -->
+            <FontFamily x:Key="MusicTextFamily">Segoe UI Variable Text, Segoe UI, Yu Gothic UI</FontFamily>
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource MusicTextFamily}" />
+            </Style>
+
+            <x:Double x:Key="LibraryHeadingSize">18</x:Double>
+            <x:Double x:Key="CollectionTitleSize">27</x:Double>
+            <x:Double x:Key="AlbumArtistSize">24</x:Double>
+            <x:Double x:Key="MusicTitleSize">14</x:Double>
+            <x:Double x:Key="MusicMetadataSize">13</x:Double>
+            <x:Double x:Key="CompactMetadataSize">12</x:Double>
+            <x:Double x:Key="FullScreenTitleSize">25</x:Double>
+            <x:Double x:Key="FullScreenArtistSize">20</x:Double>
+
+            <!-- Kolom metadata dan judul lagu berbagi aturan pemotongan teks. -->
+            <Style x:Key="TrackCellStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource MusicTextFamily}" />
+                <Setter Property="FontSize" Value="{StaticResource MusicMetadataSize}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                <Setter Property="MaxLines" Value="1" />
+            </Style>
+            <Style x:Key="TrackTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TrackCellStyle}">
+                <Setter Property="FontSize" Value="{StaticResource MusicTitleSize}" />
+            </Style>
+
             <!--
                 Warna aksen seluruh aplikasi diganti dari biru bawaan Windows ke merah ala Apple Music.
                 Di tema gelap, kontrol memakai varian "Light2" sebagai warna aksen utamanya.
@@ -25,13 +52,49 @@
 
             <!-- Palet warna ala Apple Music -->
             <SolidColorBrush x:Key="AccentRedBrush" Color="#FFFA2D48" />
-            <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#FF242424" />
-            <SolidColorBrush x:Key="ContentBackgroundBrush" Color="#FF1E1E1E" />
-            <!-- Bar atas sewarna isi halaman dengan garis tipis di bawahnya, LCD sedikit lebih terang, seperti Apple Music -->
-            <SolidColorBrush x:Key="TopBarBackgroundBrush" Color="#FF1E1E1E" />
-            <SolidColorBrush x:Key="LcdBackgroundBrush" Color="#FF2C2C2C" />
-            <SolidColorBrush x:Key="CoverPlaceholderBrush" Color="#FF4A4A4A" />
-            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#99FFFFFF" />
+            <Color x:Key="SidebarSurfaceColor">#FF242426</Color>
+            <Color x:Key="ContentSurfaceColor">#FF202022</Color>
+            <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="{StaticResource SidebarSurfaceColor}" />
+            <SolidColorBrush x:Key="ContentBackgroundBrush" Color="{StaticResource ContentSurfaceColor}" />
+            <SolidColorBrush x:Key="TopBarBackgroundBrush" Color="#FF28282A" />
+            <SolidColorBrush x:Key="LcdBackgroundBrush" Color="#FF39393C" />
+            <SolidColorBrush x:Key="SurfaceDividerBrush" Color="#19FFFFFF" />
+            <!-- Transparan supaya warna hover dan seleksi tetap terlihat di balik baris. -->
+            <SolidColorBrush x:Key="TrackStripeBrush" Color="#09FFFFFF" />
+            <SolidColorBrush x:Key="CoverPlaceholderBrush" Color="#FF39393D" />
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#ADFFFFFF" />
+
+            <x:Double x:Key="SidebarWidth">288</x:Double>
+            <x:Double x:Key="LibraryHeaderHeight">48</x:Double>
+            <x:Double x:Key="TrackRowHeight">48</x:Double>
+            <x:Double x:Key="ArtworkRowHeight">56</x:Double>
+            <Thickness x:Key="TileMargin">0,0,24,24</Thickness>
+            <x:Double x:Key="ToolbarHeight">65</x:Double>
+            <x:Double x:Key="NowPlayingMaxWidth">628</x:Double>
+            <CornerRadius x:Key="ActionCornerRadius">5</CornerRadius>
+
+            <Style x:Key="LibraryHeaderStyle" TargetType="Grid">
+                <Setter Property="MinHeight" Value="{StaticResource LibraryHeaderHeight}" />
+                <Setter Property="Background" Value="{StaticResource TopBarBackgroundBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource SurfaceDividerBrush}" />
+                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                <Setter Property="Padding" Value="24,0" />
+            </Style>
+
+            <Style x:Key="ToolbarToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="6,4" />
+                <Setter Property="MinWidth" Value="40" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="CornerRadius" Value="{StaticResource ActionCornerRadius}" />
+            </Style>
+
+            <Style x:Key="CollectionActionStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="18,4" />
+                <Setter Property="CornerRadius" Value="{StaticResource ActionCornerRadius}" />
+            </Style>
 
             <!--
                 Tulisan dan ikon di tombol merah (Play, Shuffle, Save, Check Library) putih seperti Apple Music. Bawaan
@@ -117,9 +180,10 @@
             <Style x:Key="TransportButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Padding" Value="8" />
+                <Setter Property="Padding" Value="3" />
                 <Setter Property="MinWidth" Value="40" />
-                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="CornerRadius" Value="{StaticResource ActionCornerRadius}" />
             </Style>
 
             <!-- Badge kualitas kecil (ikon dan teks, tanpa kotak seperti Apple Music): "Hi-Res", "Lossless", atau codec lossy -->
@@ -129,7 +193,8 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="CornerRadius" Value="3" />
                 <Setter Property="Padding" Value="1,0,3,1" />
-                <Setter Property="FontSize" Value="10" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="Foreground" Value="#CCFFFFFF" />

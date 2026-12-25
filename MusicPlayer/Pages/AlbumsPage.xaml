@@ -13,15 +13,15 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Kepala halaman gaya Apple Music: judul kecil di tengah, jumlah album di kanan -->
-        <controls:PageHeader x:Name="Header" Margin="-24,-20,0,12" />
+        <!-- Kepala halaman gaya Apple Music: judul di tengah, jumlah album di kanan -->
+        <controls:PageHeader x:Name="Header" Margin="-24,-20,0,16" />
 
         <!-- Dipakai untuk Albums dan album per genre (tanpa kelompok), serta Recently Added dan Recently Played (berkelompok) -->
         <!-- Kotak sebesar Apple Music: lebar kotak mengikuti lebar jendela (lihat TileGrid) -->
         <GridView
             x:Name="AlbumGrid"
             Grid.Row="1"
-            Padding="16,0,16,24"
+            Padding="8,0,8,28"
             SelectionMode="None"
             IsItemClickEnabled="True"
             ItemClick="AlbumGrid_ItemClick"
@@ -54,16 +54,16 @@
 
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="vm:AlbumItem">
-                    <!-- Jarak antar kotak (20 px) dibawa oleh setiap kotak di kanan dan bawahnya -->
-                    <StackPanel Margin="0,0,20,20">
+                    <!-- Jarak antar kotak (24 px) dibawa oleh setiap kotak di kanan dan bawahnya -->
+                    <StackPanel Margin="{StaticResource TileMargin}">
                         <!-- Placeholder abu-abu dengan ikon, tertutup cover saat sudah dimuat; membesar sedikit saat kursor di atasnya -->
                         <controls:SquareBox>
                             <!-- CoverTile: yang terbang ke halaman album (lihat AlbumCoverAnimation) -->
                             <Grid x:Name="CoverTile" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited"
-                                CornerRadius="6"
+                                CornerRadius="8"
                                 Background="{StaticResource CoverPlaceholderBrush}">
                                 <FontIcon Glyph="&#xE93C;" FontSize="40" Foreground="{StaticResource SecondaryTextBrush}" />
-                                <Border CornerRadius="6">
+                                <Border CornerRadius="8">
                                     <Border.Background>
                                         <ImageBrush ImageSource="{x:Bind Cover, Mode=OneWay}" Stretch="UniformToFill" />
                                     </Border.Background>
@@ -72,13 +72,14 @@
                         </controls:SquareBox>
                         <TextBlock
                             Text="{x:Bind Title}"
-                            FontSize="13"
-                            Margin="0,8,0,0"
+                            FontSize="{StaticResource MusicTitleSize}"
+                            Margin="0,10,0,0"
                             TextTrimming="CharacterEllipsis"
                             MaxLines="1" />
                         <TextBlock
                             Text="{x:Bind Artist}"
-                            FontSize="12"
+                            FontSize="{StaticResource MusicMetadataSize}"
+                            Margin="0,2,0,0"
                             Foreground="{StaticResource SecondaryTextBrush}"
                             TextTrimming="CharacterEllipsis"
                             MaxLines="1" />
@@ -101,7 +102,7 @@
                 HorizontalAlignment="Center" />
             <TextBlock
                 x:Name="EmptyDetail"
-                Text="Add a music folder in Settings (the gear icon at the bottom left)."
+                Text="Add a music folder in Settings."
                 HorizontalAlignment="Center"
                 Foreground="{StaticResource SecondaryTextBrush}" />
         </StackPanel>

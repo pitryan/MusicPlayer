@@ -54,8 +54,7 @@ public static partial class LibraryOrganizer
     }
 
     /// <summary>Tag ALBUMARTISTS dari Picard: satu nilai per album artist, dengan nama penyimpanan Picard.</summary>
-    private static readonly TagField AlbumArtistsField =
-        new("albumartists", "Album Artists", TagGroup.Details, "ALBUMARTISTS", "TXXX:ALBUMARTISTS", "----:ALBUMARTISTS", MultiValue: true);
+    private static readonly TagField AlbumArtistsField = TagFields.Get("albumartists");
 
     /// <summary>
     /// Memindah lagu-lagu ini (beserta .lrc-nya) ke tempat barunya, tanpa pernah menimpa file, lalu memperbarui database.

@@ -9,6 +9,27 @@ public class LyricsTests
     private static readonly TimeSpan MinimumGap = At(5);
 
     [Theory]
+    [InlineData("...", "…", "・・・")]
+    [InlineData("…", null, null)]
+    [InlineData("  •  •  • ", "．．．", ". . .")]
+    public void IsDotMarker_RecognizesRepeatedPauseAcrossLayers(string text, string? reading, string? translation)
+    {
+        var line = new LyricLine(At(12), text) { Reading = reading, Translation = translation, Extra = ["..."] };
+        Assert.True(line.IsDotMarker);
+    }
+
+    [Fact]
+    public void IsDotMarker_PreservesWordsInAnyLayer()
+    {
+        var pause = new LyricLine(At(12), "...");
+        Assert.False((pause with { Text = "夜…" }).IsDotMarker);
+        Assert.False((pause with { Reading = "yoru" }).IsDotMarker);
+        Assert.False((pause with { Translation = "Malam" }).IsDotMarker);
+        Assert.False((pause with { Extra = ["Night"] }).IsDotMarker);
+        Assert.False((pause with { Text = "" }).IsDotMarker);
+    }
+
+    [Theory]
     [InlineData(0.0, -1)]
     [InlineData(0.999, -1)]
     [InlineData(1.0, 0)]

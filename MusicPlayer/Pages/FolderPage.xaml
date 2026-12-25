@@ -6,21 +6,12 @@
     xmlns:controls="using:MusicPlayer.Controls"
     xmlns:vm="using:MusicPlayer.ViewModels">
 
-    <Page.Resources>
-        <Style x:Key="CellStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="MaxLines" Value="1" />
-        </Style>
-    </Page.Resources>
-
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid Padding="24,0" BorderBrush="#1FFFFFFF" BorderThickness="0,0,0,1">
+        <Grid Style="{StaticResource LibraryHeaderStyle}">
             <controls:LibraryViewMenu x:Name="ViewMenu" HorizontalAlignment="Right" VerticalAlignment="Center" />
         </Grid>
     <!-- Kepala halaman (jalur, subfolder) ikut ter-scroll bersama daftar lagu -->
@@ -37,19 +28,19 @@
                 <!-- Jalur folder; klik salah satu bagiannya untuk kembali ke folder itu -->
                 <BreadcrumbBar x:Name="PathBar" ItemClicked="PathBar_ItemClicked" />
 
-                <TextBlock x:Name="FolderNameText" FontSize="28" FontWeight="SemiBold" Margin="0,8,0,0" />
+                <TextBlock x:Name="FolderNameText" FontSize="{StaticResource CollectionTitleSize}" FontWeight="SemiBold" Margin="0,8,0,0" />
                 <TextBlock x:Name="FolderCountText" Foreground="{StaticResource SecondaryTextBrush}" />
                 <TextBlock x:Name="FilterEmptyText" Text="No favourite songs here. Choose All Items to see this folder."
                            TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" Visibility="Collapsed" />
 
                 <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,12,0,16">
-                    <Button Style="{StaticResource AccentButtonStyle}" Padding="20,6" Click="Play_Click">
+                    <Button Style="{StaticResource CollectionActionStyle}" Click="Play_Click">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <SymbolIcon Symbol="Play" />
                             <TextBlock Text="Play" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource AccentButtonStyle}" Padding="20,6" Click="Shuffle_Click">
+                    <Button Style="{StaticResource CollectionActionStyle}" Click="Shuffle_Click">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <SymbolIcon Symbol="Shuffle" />
                             <TextBlock Text="Shuffle" />
@@ -90,7 +81,7 @@
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,8,0,0">
                                     <FontIcon Glyph="&#xE8B7;" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
-                                    <TextBlock Text="{x:Bind Name}" FontSize="13" TextTrimming="CharacterEllipsis" MaxLines="1" MaxWidth="130" />
+                                    <TextBlock Text="{x:Bind Name}" FontSize="{StaticResource MusicTitleSize}" TextTrimming="CharacterEllipsis" MaxLines="1" MaxWidth="130" />
                                 </StackPanel>
                                 <TextBlock
                                     Text="{x:Bind CountText}"
@@ -115,8 +106,8 @@
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="MinHeight" Value="44" />
-                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="MinHeight" Value="{StaticResource TrackRowHeight}" />
+                <Setter Property="CornerRadius" Value="6" />
             </Style>
         </ListView.ItemContainerStyle>
 
@@ -125,7 +116,7 @@
                 <Grid
                     ColumnSpacing="16"
                     Padding="12,0"
-                    CornerRadius="4"
+                    CornerRadius="6"
                     Background="{x:Bind RowBackground}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="40" />
@@ -144,7 +135,7 @@
                     <TextBlock
                         Text="{x:Bind NumberText}"
                         Visibility="{x:Bind NumberVisibility, Mode=OneWay}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}"
                         HorizontalAlignment="Right" />
                     <!-- Batang merah yang bergerak, di tempat nomor track lagu yang sedang diputar -->
@@ -152,17 +143,17 @@
                         IsPlaying="{x:Bind IsPlaying, Mode=OneWay}"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" Style="{StaticResource CellStyle}" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" Style="{StaticResource TrackTitleStyle}" />
                     <TextBlock
                         Grid.Column="2"
                         Text="{x:Bind ArtistText}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}"
                         MaxWidth="420" />
                     <TextBlock
                         Grid.Column="3"
                         Text="{x:Bind DurationText}"
-                        Style="{StaticResource CellStyle}"
+                        Style="{StaticResource TrackCellStyle}"
                         Foreground="{StaticResource SecondaryTextBrush}"
                         HorizontalAlignment="Right" />
                 </Grid>

@@ -12,6 +12,7 @@ public sealed partial class VolumeButton : UserControl
     public VolumeButton()
     {
         InitializeComponent();
+        Helpers.Animations.AttachButtonFeedback(VolumeIconButton);
     }
 
     public PlaybackService Playback { get; } = App.Playback;

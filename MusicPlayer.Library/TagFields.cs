@@ -54,6 +54,9 @@ public static class TagFields
         new("artists", "Artists", TagGroup.Details, "ARTISTS", "TXXX:ARTISTS", "----:ARTISTS", MultiValue: true),
         new("album", "Album", TagGroup.Details, "ALBUM", "TALB", "\u00A9alb"),
         new("albumartist", "Album Artist", TagGroup.Details, "ALBUMARTIST", "TPE2", "aART"),
+        // Satu nilai per album artist, seperti Picard (artis utama lebih dulu): dipakai Organize Files untuk folder artis
+        // kolaborasi ("宝鐘マリン & Kobo Kanaeru" masuk folder 宝鐘マリン)
+        new("albumartists", "Album Artists", TagGroup.Details, "ALBUMARTISTS", "TXXX:ALBUMARTISTS", "----:ALBUMARTISTS", MultiValue: true),
         new("date", "Release Date", TagGroup.Details, "DATE", "TDRC", "\u00A9day"),
         new("originaldate", "Original Release Date", TagGroup.Details, "ORIGINALDATE", "TDOR", null),
         new("tracknumber", "Track", TagGroup.Details, "TRACKNUMBER", "TRCK", "trkn"),
@@ -85,6 +88,8 @@ public static class TagFields
         // ── Credits ──
         new("composer", "Composer", TagGroup.Credits, "COMPOSER", "TCOM", "\u00A9wrt", MultiValue: true),
         new("lyricist", "Lyricist", TagGroup.Credits, "LYRICIST", "TEXT", "----:LYRICIST", MultiValue: true),
+        // Relasi "writer" di MusicBrainz: penulis lagu yang tidak dipisah menjadi komposer dan penulis lirik (nama Picard)
+        new("writer", "Writer", TagGroup.Credits, "WRITER", "TXXX:Writer", "----:WRITER", MultiValue: true),
         new("arranger", "Arranger", TagGroup.Credits, "ARRANGER", "TIPL:arranger", null, MultiValue: true),
         new("producer", "Producer", TagGroup.Credits, "PRODUCER", "TIPL:producer", "----:PRODUCER", MultiValue: true),
         new("engineer", "Engineer", TagGroup.Credits, "ENGINEER", "TIPL:engineer", "----:ENGINEER", MultiValue: true),

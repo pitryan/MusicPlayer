@@ -24,7 +24,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock
-                    Text="Finds files in your music folders that aren't needed anymore. Your songs and their artwork stay as they are."
+                    Text="Finds songs that need fixing, files in your music folders that aren't needed anymore, and credits missing from your songs. Nothing changes until you press a section's button."
                     Foreground="{StaticResource SecondaryTextBrush}"
                     TextWrapping="Wrap"
                     VerticalAlignment="Center" />
@@ -63,6 +63,13 @@
                     Title="Leftover backup files"
                     Description="Backup (.bak) files, and temporary copies left behind when saving tags was interrupted. They move to the Recycle Bin."
                     ActionText="Move to Recycle Bin" />
+                <!-- Credits dan genre yang masih kosong, diisi dari rilis MusicBrainz di tag lagunya. Tidak ikut scan otomatis -->
+                <!-- (satu album per detik di MusicBrainz): dimulai dari tombolnya sendiri (lihat MusicBrainzGaps) -->
+                <controls:HealthSection
+                    x:Name="CreditsSection"
+                    Title="Missing credits and genres"
+                    Description="For songs you tagged from MusicBrainz: composers, lyricists, arrangers, producers, and genres that MusicBrainz knows but your files don't have yet. Only empty fields are filled in; the tags you already have stay as they are. Checking looks up each album on MusicBrainz, about one album a second, and albums with nothing left to fill are skipped for 90 days. Point at a song to see what it gets."
+                    ActionText="Check MusicBrainz" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

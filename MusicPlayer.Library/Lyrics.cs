@@ -32,6 +32,30 @@ public sealed record LyricLine(TimeSpan Time, string Text)
     public string? Translation { get; init; }
 
     public bool IsBlank => Text.Length == 0;
+
+    // Satu jeda kadang ditulis ulang di setiap lapisan. Jangan sembunyikan teks asli
+    // atau terjemahan yang bermakna hanya karena baris utama berisi titik.
+    public bool IsDotMarker => IsDots(Text)
+        && (Reading is null || IsDots(Reading))
+        && (Translation is null || IsDots(Translation))
+        && Extra.All(IsDots);
+
+    private static bool IsDots(string text)
+    {
+        int count = 0;
+        foreach (char c in text)
+        {
+            if (char.IsWhiteSpace(c))
+                continue;
+            if (c == '…')
+                count += 3;
+            else if (c is '.' or '．' or '・' or '•' or '·')
+                count++;
+            else
+                return false;
+        }
+        return count >= 3;
+    }
 }
 
 /// <summary>Lirik sebuah lagu: bertanda waktu (bisa disorot per baris) atau teks biasa.</summary>

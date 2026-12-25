@@ -26,19 +26,14 @@ public sealed partial class QualityBadge : UserControl
 
     public PlaybackService Playback { get; } = App.Playback;
 
-    /// <summary>
-    /// Teks ringkas di samping ikon (LL, Hi-Res, Lossy), untuk tempat yang sempit: bar atas dan MiniPlayer. Layar
-    /// penuh tetap memakai teks lengkapnya.
-    /// </summary>
-    public bool IsCompact
-    {
-        get => CompactText.Visibility == Visibility.Visible;
-        set
-        {
-            CompactText.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-            FullText.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
-        }
-    }
+    /// <summary>Di layar penuh, tampilkan nama codec untuk sumber lossy.</summary>
+    public bool ShowCodec { get; set; }
+
+    private string LabelFor(string category, string codec) => ShowCodec ? codec : category;
+
+    /// <summary>Di LCD sempit, nama kualitas tetap tersedia lewat tooltip dan Narrator.</summary>
+    public void SetIconOnly(bool iconOnly) =>
+        BadgeLabel.Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
 
     private void AudioSettings_Click(object sender, RoutedEventArgs e)
     {

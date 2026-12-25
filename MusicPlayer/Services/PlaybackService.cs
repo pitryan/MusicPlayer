@@ -289,7 +289,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         private set => SetProperty(ref _qualityBadgeText, value);
     }
 
-    /// <summary>Versi pendek untuk LCD: "Hi-Res", "Lossless", "MP3", atau "AAC".</summary>
+    /// <summary>Label layar penuh: "Hi-Res", "Lossless", "MP3", atau "AAC".</summary>
     public string QualityShortText
     {
         get => _qualityShortText;
@@ -554,14 +554,10 @@ public sealed class PlaybackService : ObservableObject, IDisposable
             if (!SetProperty(ref _qualityKind, value))
                 return;
 
-            OnPropertyChanged(nameof(IsHiResQuality));
-            OnPropertyChanged(nameof(IsLosslessQuality));
             OnPropertyChanged(nameof(IsLossyQuality));
         }
     }
 
-    public bool IsHiResQuality => QualityKind == QualityKind.HiRes;
-    public bool IsLosslessQuality => QualityKind == QualityKind.Lossless;
     public bool IsLossyQuality => QualityKind == QualityKind.Lossy;
 
     /// <summary>True saat lagu benar-benar berbunyi. Menentukan ikon Play atau Pause di tombol transport.</summary>
@@ -2085,8 +2081,8 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         // dengan ReferenceEquals tidak bisa dipakai: Track adalah record, jadi lagu yang sama dari daftar lain (sama
         // isinya, beda objek) tidak menggantikan CurrentTrack, dan cover-nya lalu tidak pernah tampil.
         int request = ++_coverRequest;
-        CurrentCover = null;
-        var cover = await CoverImageLoader.LoadAsync(track.FilePath, decodePixelWidth: 104);
+        // Pertahankan gambar lama sampai penggantinya siap agar transisi tidak melewati bingkai kosong.
+        var cover = await CoverImageLoader.LoadAsync(track.FilePath, decodePixelWidth: 116);
 
         // Lewati kalau sementara itu pengguna sudah pindah ke lagu lain (atau kembali lagi: A → B → A)
         if (request == _coverRequest)

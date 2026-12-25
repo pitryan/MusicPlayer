@@ -11,11 +11,7 @@
 
     <Button
         x:Name="VolumeIconButton"
-        Padding="8"
-        MinWidth="40"
-        MinHeight="40"
-        Background="Transparent"
-        BorderThickness="0"
+        Style="{StaticResource TransportButtonStyle}"
         AutomationProperties.Name="Volume"
         ToolTipService.ToolTip="Volume (scroll to adjust)"
         PointerWheelChanged="VolumeButton_PointerWheelChanged">

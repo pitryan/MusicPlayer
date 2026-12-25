@@ -1,8 +1,11 @@
 using System;
-using System.Diagnostics;
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
+using MusicPlayer.Helpers;
 using Windows.Foundation;
 
 namespace MusicPlayer.Controls;
@@ -20,9 +23,7 @@ public sealed partial class MarqueeText : UserControl
     public static readonly DependencyProperty TextProperty = DependencyProperty.Register(
         nameof(Text), typeof(string), typeof(MarqueeText), new PropertyMetadata("", OnTextChanged));
 
-    private readonly Stopwatch _clock = new();
-    private double _scrollDistance;
-    private bool _isScrolling;
+    private Visual? _scrollVisual;
 
     public MarqueeText()
     {
@@ -42,6 +43,8 @@ public sealed partial class MarqueeText : UserControl
         var control = (MarqueeText)sender;
         control.Label.Text = e.NewValue as string ?? "";
         control.Refresh();
+        if (control.IsLoaded && control.Label.Text.Length > 0)
+            Animations.SlideIn(control, 0, 4, 200);
     }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e) => Refresh();
@@ -59,48 +62,48 @@ public sealed partial class MarqueeText : UserControl
         Root.Height = textHeight;
         Root.Clip = new RectangleGeometry { Rect = new Rect(0, 0, Math.Max(0, available), textHeight) };
 
+        StopScrolling();
+        ToolTipService.SetToolTip(this, available > 0 && textWidth > available ? Label.Text : null);
         if (available <= 0 || textWidth <= available)
         {
-            StopScrolling();
             Canvas.SetLeft(Label, Math.Max(0, (available - textWidth) / 2));
         }
         else
         {
             Canvas.SetLeft(Label, 0);
-            _scrollDistance = textWidth - available;
-            StartScrolling();
+            if (IsLoaded && Animations.Enabled)
+                StartScrolling(textWidth - available);
         }
     }
 
-    private void StartScrolling()
+    // Tahan di kedua ujung, lalu kembali dengan lembut. Tidak perlu callback UI setiap frame.
+    private void StartScrolling(double distance)
     {
-        _clock.Restart();
-        Offset.X = 0;
-        if (!_isScrolling)
-        {
-            CompositionTarget.Rendering += OnRendering; // dipanggil setiap frame
-            _isScrolling = true;
-        }
+        ElementCompositionPreview.SetIsTranslationEnabled(Label, true);
+        _scrollVisual = ElementCompositionPreview.GetElementVisual(Label);
+        var compositor = _scrollVisual.Compositor;
+        double end = PauseAtStartSeconds + distance / PixelsPerSecond;
+        double back = end + PauseAtEndSeconds;
+        double cycle = back + Math.Clamp(distance / 320, 0.35, 1.2);
+        var left = new Vector3(-(float)distance, 0, 0);
+        var scroll = compositor.CreateVector3KeyFrameAnimation();
+        scroll.InsertKeyFrame(0, Vector3.Zero);
+        scroll.InsertKeyFrame((float)(PauseAtStartSeconds / cycle), Vector3.Zero);
+        scroll.InsertKeyFrame((float)(end / cycle), left, compositor.CreateLinearEasingFunction());
+        scroll.InsertKeyFrame((float)(back / cycle), left);
+        scroll.InsertKeyFrame(1, Vector3.Zero,
+            compositor.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.2f, 1)));
+        scroll.Duration = TimeSpan.FromSeconds(cycle);
+        scroll.IterationBehavior = AnimationIterationBehavior.Forever;
+        _scrollVisual.StartAnimation("Translation", scroll);
     }
 
     private void StopScrolling()
     {
-        if (_isScrolling)
-        {
-            CompositionTarget.Rendering -= OnRendering;
-            _isScrolling = false;
-        }
-        Offset.X = 0;
-    }
-
-    private void OnRendering(object? sender, object e)
-    {
-        double scrollSeconds = _scrollDistance / PixelsPerSecond;
-        double cycleSeconds = PauseAtStartSeconds + scrollSeconds + PauseAtEndSeconds;
-        double t = _clock.Elapsed.TotalSeconds % cycleSeconds;
-
-        Offset.X = t <= PauseAtStartSeconds
-            ? 0
-            : -Math.Min(_scrollDistance, (t - PauseAtStartSeconds) * PixelsPerSecond);
+        if (_scrollVisual is null)
+            return;
+        _scrollVisual.StopAnimation("Translation");
+        _scrollVisual.Properties.InsertVector3("Translation", Vector3.Zero);
+        _scrollVisual = null;
     }
 }

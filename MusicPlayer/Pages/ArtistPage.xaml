@@ -139,7 +139,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <!-- Garis tipis di atas setiap lagu, seperti Apple Music -->
-                                                <Rectangle Grid.ColumnSpan="3" Height="1" VerticalAlignment="Top" Fill="#1FFFFFFF" />
+                                                <Rectangle Grid.ColumnSpan="3" Height="1" VerticalAlignment="Top" Fill="{StaticResource SurfaceDividerBrush}" />
                                                 <Grid Width="40" Height="40" CornerRadius="4" Background="{StaticResource CoverPlaceholderBrush}">
                                                     <Border CornerRadius="4">
                                                         <Border.Background>
@@ -160,7 +160,7 @@
                                                             FontSize="9"
                                                             Foreground="{StaticResource AccentRedBrush}"
                                                             Visibility="{x:Bind FavouriteVisibility, Mode=OneWay}" />
-                                                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="13" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="{StaticResource MusicTitleSize}" TextTrimming="CharacterEllipsis" MaxLines="1" />
                                                     </StackPanel>
                                                     <TextBlock
                                                         Text="{x:Bind AlbumYearText}"
@@ -284,7 +284,7 @@
                                                 </Grid>
                                                 <TextBlock
                                                     Text="{x:Bind Name}"
-                                                    FontSize="13"
+                                                    FontSize="{StaticResource MusicTitleSize}"
                                                     TextAlignment="Center"
                                                     TextWrapping="Wrap"
                                                     MaxLines="2"

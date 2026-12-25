@@ -4,13 +4,13 @@ namespace MusicPlayer.Library;
 public static class SongCredits
 {
     /// <summary>
-    /// Penulis lirik lalu komposer (tag LYRICIST dan COMPOSER, keduanya bisa berisi beberapa nama), tanpa nama ganda.
-    /// Null kalau keduanya kosong.
+    /// Penulis lirik, komposer, lalu penulis lagu (tag LYRICIST, COMPOSER, dan WRITER dari MusicBrainz, masing-masing bisa
+    /// berisi beberapa nama), tanpa nama ganda. Null kalau semuanya kosong.
     /// </summary>
-    public static string? WrittenBy(string? lyricist, string? composer)
+    public static string? WrittenBy(string? lyricist, string? composer, string? writer = null)
     {
         var names = new List<string>();
-        foreach (string? value in new[] { lyricist, composer })
+        foreach (string? value in new[] { lyricist, composer, writer })
         {
             foreach (string name in TagFields.Split(value ?? "", multiValue: true))
             {

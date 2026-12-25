@@ -22,7 +22,9 @@ public sealed record MusicBrainzRequest(IReadOnlyList<string> Paths, string Albu
 /// <summary>Mencari rilis di MusicBrainz, mencocokkan file dengan lagu-lagunya, lalu menulis tag-nya seperti Picard.</summary>
 public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
 {
-    private const string EnglishNamesSetting = "MusicBrainzEnglishNames";
+    // Juga dipakai Library Health saat mengisi credits dan genre yang kosong dari MusicBrainz
+    internal const string EnglishNamesSetting = "MusicBrainzEnglishNames";
+    internal const string GenresSetting = "MusicBrainzGenres";
     private const string MoveFilesSetting = "MusicBrainzMoveFiles";
     private const int PreviewCoverSize = 500;
     private const int SavedCoverSize = 1200; // cukup tajam untuk layar penuh, tanpa membuat file jauh lebih besar
@@ -44,6 +46,9 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
     private bool _loadingOptions;
     private bool _loadingRelease;
     private bool _coverAvailable;
+
+    // Cover pratinjau (500 px) rilis yang dipilih: dipakai kalau cover besar gagal diunduh saat Save
+    private byte[]? _previewCover;
 
     // Dibaca sekali, baru saat pemindahan dipakai (membaca tag seluruh library butuh beberapa detik)
     private Task<LibrarySnapshot>? _library;
@@ -85,6 +90,7 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
         _loadingOptions = true;
         EnglishNamesBox.IsChecked = AppSettings.Get(EnglishNamesSetting, true);
         MoveFilesBox.IsChecked = AppSettings.Get(MoveFilesSetting, true);
+        GenresBox.IsChecked = AppSettings.Get(GenresSetting, true);
         _loadingOptions = false;
         if (MoveFilesBox.IsChecked == true)
             _ = LibraryAsync(); // dibaca sambil pengguna memilih rilis
@@ -199,7 +205,9 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
             _ = UpdateMovePreviewAsync();
 
             ReleaseCover.Source = null;
+            _previewCover = null;
             var cover = release.HasFrontCover ? await App.MusicBrainz.GetFrontCoverAsync(release.Id, PreviewCoverSize, token) : null;
+            _previewCover = cover;
             if (cover is not null)
                 ReleaseCover.Source = await CoverImageLoader.FromBytesAsync(cover, 280);
             _coverAvailable = cover is not null;
@@ -235,7 +243,7 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
     /// <summary>Pilihan dan pencarian dikunci selama menyimpan: yang disimpan dan dipindah adalah yang dipilih saat Save.</summary>
     private void SetOptionsEnabled(bool enabled)
     {
-        EnglishNamesBox.IsEnabled = MoveFilesBox.IsEnabled = ResultsList.IsEnabled = enabled;
+        EnglishNamesBox.IsEnabled = MoveFilesBox.IsEnabled = GenresBox.IsEnabled = ResultsList.IsEnabled = enabled;
         AlbumBox.IsEnabled = ArtistBox.IsEnabled = SearchButton.IsEnabled = enabled;
         CoverArtBox.IsEnabled = enabled && _coverAvailable;
     }
@@ -537,12 +545,14 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
 
         bool english = EnglishNamesBox.IsChecked == true;
         AppSettings.Set(EnglishNamesSetting, english);
+        bool genres = GenresBox.IsChecked == true;
+        AppSettings.Set(GenresSetting, genres);
         // Ditentukan sekarang: yang dipindah adalah yang ditunjukkan pratinjau saat Save ditekan (null kalau pratinjau gagal)
         bool moveFiles = MoveFilesBox.IsChecked == true;
         var previewMoves = moveFiles ? _previewMoves : null;
         var edits = _matches
             .Where(m => m.Track is not null)
-            .Select(m => (m.Path, (IReadOnlyDictionary<string, string>)MusicBrainzTagger.BuildTags(release, m.Medium!, m.Track!, english)))
+            .Select(m => (m.Path, (IReadOnlyDictionary<string, string>)MusicBrainzTagger.BuildTags(release, m.Medium!, m.Track!, english, genres)))
             .ToList();
 
         _saving = true;
@@ -554,9 +564,26 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
         try
         {
             IReadOnlyList<TagPicture>? pictures = null;
-            if (CoverArtBox.IsChecked == true
-                && await App.MusicBrainz.GetFrontCoverAsync(release.Id, SavedCoverSize, CancellationToken.None) is { } cover)
-                pictures = [new TagPicture(TagLib.PictureType.FrontCover, "image/jpeg", cover)];
+            string? coverNote = null;
+            if (CoverArtBox.IsChecked == true)
+            {
+                byte[]? cover;
+                try
+                {
+                    ShowMessage("Downloading the cover…");
+                    cover = await App.MusicBrainz.GetFrontCoverAsync(release.Id, SavedCoverSize, CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+                {
+                    // Cover Art Archive kadang lambat sekali: tag tetap disimpan, dengan cover pratinjau kalau ada
+                    cover = _previewCover;
+                    coverNote = cover is null
+                        ? "The cover couldn't be downloaded, so the songs keep their current cover."
+                        : "The full-size cover didn't download in time, so the smaller 500 px cover was saved. You can replace it later with Change Artwork.";
+                }
+                if (cover is not null)
+                    pictures = [new TagPicture(TagLib.PictureType.FrontCover, "image/jpeg", cover)];
+            }
 
             // Cover dari MusicBrainz menggantikan cover depan saja; cover belakang dan gambar lain di file tetap
             var result = await App.TagEdits.SaveEachAsync(edits, pictures, frontCoverOnly: true);
@@ -581,7 +608,7 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
             {
                 _saved = true;
                 leave = true;
-                if (Join(failedText, move.Note) is { } note)
+                if (Join(failedText, coverNote, move.Note) is { } note)
                 {
                     // Dialog lain masih terbuka (misalnya "Still saving" saat pengguna mencoba pergi): pesannya tetap di
                     // halaman ini supaya terbaca; Cancel lalu kembali seperti setelah menyimpan
@@ -598,7 +625,7 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
                 return;
             }
 
-            ShowMessage(Join(failedText, move.Note));
+            ShowMessage(Join(failedText, coverNote, move.Note));
         }
         catch (Exception ex)
         {

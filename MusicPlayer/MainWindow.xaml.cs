@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Animations.AttachButtonFeedback(ShuffleToggle, RepeatToggle, LyricsToggle, QueueToggle,
+            LcdFavouriteButton, LcdMoreButton, BackButton);
         // Spasi, Ctrl+←/→, Ctrl+↑/↓, dan Ctrl+F untuk pencarian; Alt+←/→ dan tombol back/forward mouse untuk berpindah
         // halaman, seperti browser dan File Explorer
         if (Content is UIElement root)
@@ -54,7 +56,14 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new SizeInt32(1400, 900));
 
         // Hitung ulang area yang bisa diklik setiap kali ukuran LCD berubah atau skala layar diganti
-        LcdBorder.SizeChanged += (_, _) => UpdateTitleBarRegions();
+        LcdBorder.SizeChanged += (_, e) =>
+        {
+            // Kedua sisi sama lebar supaya judul tetap di tengah saat label disembunyikan.
+            bool compact = e.NewSize.Width < 420;
+            LcdQuality.SetIconOnly(compact);
+            LcdQualityColumn.Width = LcdActionsColumn.Width = new GridLength(compact ? 52 : 88);
+            UpdateTitleBarRegions();
+        };
         // Sisa waktu sleep timer melebarkan tombol-tombol kanan
         RightButtonsPanel.SizeChanged += (_, _) => UpdateTitleBarRegions();
         TopBar.Loaded += (_, _) =>
@@ -93,11 +102,7 @@ public sealed partial class MainWindow : Window
         Playback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PlaybackService.CurrentTrack))
-            {
                 UpdateLcdFavourite();
-                if (Playback.CurrentTrack is not null)
-                    Animations.FadeIn(LcdContent);
-            }
         };
         App.Favourites.Changed += (_, _) => UpdateLcdFavourite();
         UpdateLcdFavourite();
@@ -138,6 +143,12 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Bar atas ─────────────────────────────────────────────
+
+    private void NavView_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Sisakan ruang untuk judul lagu dan kontrol pada jendela laptop.
+        NavView.OpenPaneLength = e.NewSize.Width < 1280 ? 232 : (double)Application.Current.Resources["SidebarWidth"];
+    }
 
     private void TopBar_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTitleBarRegions();
 
@@ -199,14 +210,6 @@ public sealed partial class MainWindow : Window
         RepeatToggle.IsChecked = Playback.IsRepeatOn;
     }
 
-    private void SeekBar_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        // Klik di garis progres: lompat ke posisi itu
-        var bar = (FrameworkElement)sender;
-        if (bar.ActualWidth > 0)
-            Playback.SeekToFraction(e.GetCurrentPoint(bar).Position.X / bar.ActualWidth);
-    }
-
     // ── Panel Playing Next ───────────────────────────────────
 
     private const int HistoryLimit = 100;
@@ -229,9 +232,9 @@ public sealed partial class MainWindow : Window
         LyricsToggle.IsChecked = lyrics;
         // Panel yang baru dibuka masuk dari kanan sambil memudar
         if (queue && QueuePanel.Visibility != Visibility.Visible)
-            Animations.SlideIn(QueuePanel, 48, 0);
+            Animations.SlideIn(QueuePanel, 24, 0, 230);
         if (lyrics && LyricsPanel.Visibility != Visibility.Visible)
-            Animations.SlideIn(LyricsPanel, 48, 0);
+            Animations.SlideIn(LyricsPanel, 24, 0, 230);
         QueuePanel.Visibility = queue ? Visibility.Visible : Visibility.Collapsed;
         LyricsPanel.Visibility = lyrics ? Visibility.Visible : Visibility.Collapsed;
 
@@ -384,8 +387,11 @@ public sealed partial class MainWindow : Window
     private Window? _replacement;
     private bool _isClosing;
 
-    private void LcdCover_PointerEntered(object sender, PointerRoutedEventArgs e) =>
+    private void LcdCover_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
         LcdCoverOverlay.Visibility = Visibility.Visible;
+        Animations.FadeIn(LcdCoverOverlay, 150);
+    }
 
     private void LcdCover_PointerExited(object sender, PointerRoutedEventArgs e) =>
         LcdCoverOverlay.Visibility = Visibility.Collapsed;
@@ -580,7 +586,11 @@ public sealed partial class MainWindow : Window
     private void LcdFavourite_Click(object sender, RoutedEventArgs e)
     {
         if (Playback.CurrentTrack is { } track)
+        {
             App.Favourites.Toggle(track);
+            if (App.Favourites.IsFavourite(track))
+                Animations.Pop(LcdStarFilled);
+        }
     }
 
     private void UpdateLcdFavourite()
@@ -603,6 +613,11 @@ public sealed partial class MainWindow : Window
         var visibility = visible && Playback.CurrentTrack is not null ? Visibility.Visible : Visibility.Collapsed;
         LcdElapsedText.Visibility = visibility;
         LcdRemainingText.Visibility = visibility;
+        if (visibility == Visibility.Visible)
+        {
+            Animations.FadeIn(LcdElapsedText, 150);
+            Animations.FadeIn(LcdRemainingText, 150);
+        }
     }
 
 
@@ -666,13 +681,18 @@ public sealed partial class MainWindow : Window
     }
 
     private NavigationViewItem? FindNavItem(string tag) =>
-        NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == tag);
+        NavView.MenuItems.Concat(ToolsItem.MenuItems).OfType<NavigationViewItem>()
+            .FirstOrDefault(i => i.Tag as string == tag);
 
     /// <summary>Pindah ke salah satu menu sidebar dari kode, dan menandainya terpilih.</summary>
     public void ShowSection(string tag)
     {
         if (FindNavItem(tag) is { } item)
+        {
+            if (ToolsItem.MenuItems.Contains(item))
+                ToolsItem.IsExpanded = true;
             NavView.SelectedItem = item;
+        }
         NavigateToSection(tag);
     }
 
@@ -714,8 +734,9 @@ public sealed partial class MainWindow : Window
             _folderMenuItems.Add(item);
         }
 
+        int index = NavView.MenuItems.IndexOf(ToolsSeparator);
         foreach (object item in _folderMenuItems)
-            NavView.MenuItems.Add(item);
+            NavView.MenuItems.Insert(index++, item);
     }
 
     /// <summary>
@@ -725,6 +746,9 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void NavView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
+        if (args.InvokedItemContainer == ToolsItem)
+            return;
+
         string tag = args.IsSettingsInvoked
             ? "settings"
             : args.InvokedItemContainer?.Tag as string ?? "songs";
@@ -1042,7 +1066,8 @@ public sealed partial class MainWindow : Window
 
         // "Still saving" hanya punya OK: kalau penyimpanannya selesai selama dialog terbuka, tidak ada lagi yang
         // ditunggu, jadi jendela langsung ditutup tanpa menekan X lagi. Keep Editing atau gagal menyimpan tetap di sini.
-        if (!await ConfirmLeaveAsync() && PendingEditor is not null)
+        if (!await ConfirmLeaveAsync()
+            && (PendingEditor is not null || ContentFrame.Content is IUnsavedChanges { HasUnseenFailures: true }))
         {
             _exitRequested = false; // tombol tutup berikutnya kembali menyembunyikan jendela
             return;

@@ -21,4 +21,7 @@ public sealed class HealthRow
     public string Folder { get; }
 
     public string Detail { get; }
+
+    /// <summary>Keterangan lengkap saat kursor di atas baris (misalnya isi yang akan ditulis); null tanpa tooltip.</summary>
+    public string? ToolTip { get; init; }
 }

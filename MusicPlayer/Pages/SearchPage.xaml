@@ -7,15 +7,6 @@
     xmlns:vm="using:MusicPlayer.ViewModels"
     xmlns:helpers="using:MusicPlayer.Helpers">
 
-    <Page.Resources>
-        <Style x:Key="CellStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="MaxLines" Value="1" />
-        </Style>
-    </Page.Resources>
-
     <ScrollViewer>
         <StackPanel Padding="24,20,24,40" Spacing="8">
             <TextBlock x:Name="HeaderText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
@@ -51,7 +42,7 @@
                                 </Grid>
                                 <TextBlock
                                     Text="{x:Bind Name}"
-                                    FontSize="13"
+                                    FontSize="{StaticResource MusicTitleSize}"
                                     HorizontalAlignment="Center"
                                     TextTrimming="CharacterEllipsis"
                                     MaxLines="1" />
@@ -94,13 +85,14 @@
                                 </Grid>
                                 <TextBlock
                                     Text="{x:Bind Title}"
-                                    FontSize="13"
+                                    FontSize="{StaticResource MusicTitleSize}"
                                     Margin="0,8,0,0"
                                     TextTrimming="CharacterEllipsis"
                                     MaxLines="1" />
                                 <TextBlock
                                     Text="{x:Bind Artist}"
-                                    FontSize="12"
+                                    Margin="0,2,0,0"
+                                    FontSize="{StaticResource MusicMetadataSize}"
                                     Foreground="{StaticResource SecondaryTextBrush}"
                                     TextTrimming="CharacterEllipsis"
                                     MaxLines="1" />
@@ -121,7 +113,7 @@
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="MinHeight" Value="40" />
+                            <Setter Property="MinHeight" Value="48" />
                         </Style>
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
@@ -132,16 +124,16 @@
                                     <ColumnDefinition Width="3*" />
                                     <ColumnDefinition Width="56" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{x:Bind DisplayTitle}" Style="{StaticResource CellStyle}" />
+                                <TextBlock Text="{x:Bind DisplayTitle}" Style="{StaticResource TrackTitleStyle}" />
                                 <TextBlock
                                     Grid.Column="1"
                                     Text="{x:Bind helpers:Formatters.ArtistAndAlbum(DisplayArtist, DisplayAlbum)}"
-                                    Style="{StaticResource CellStyle}"
+                                    Style="{StaticResource TrackCellStyle}"
                                     Foreground="{StaticResource SecondaryTextBrush}" />
                                 <TextBlock
                                     Grid.Column="2"
                                     Text="{x:Bind helpers:Formatters.Time(Duration)}"
-                                    Style="{StaticResource CellStyle}"
+                                    Style="{StaticResource TrackCellStyle}"
                                     Foreground="{StaticResource SecondaryTextBrush}"
                                     HorizontalAlignment="Right" />
                             </Grid>

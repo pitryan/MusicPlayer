@@ -11,6 +11,7 @@ namespace MusicPlayer.Controls;
 public sealed partial class HealthSection : UserControl
 {
     private bool _busy;
+    private bool _requiresSelection = true;
 
     public HealthSection()
     {
@@ -35,8 +36,21 @@ public sealed partial class HealthSection : UserControl
         set => ActionButton.Content = value;
     }
 
+    /// <summary>Teks tombol kedua di sebelah tombol utama; kosong menyembunyikannya.</summary>
+    public string SecondaryActionText
+    {
+        get => SecondaryButton.Content as string ?? "";
+        set
+        {
+            SecondaryButton.Content = value;
+            SecondaryButton.Visibility = value.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     /// <summary>Tombol diklik; file yang dipilih ada di <see cref="SelectedRows"/>.</summary>
     public event EventHandler? ActionClick;
+
+    public event EventHandler? SecondaryActionClick;
 
     public IReadOnlyList<HealthRow> SelectedRows => FileList.SelectedItems.OfType<HealthRow>().ToList();
 
@@ -47,6 +61,20 @@ public sealed partial class HealthSection : UserControl
         set
         {
             _busy = value;
+            UpdateButton();
+        }
+    }
+
+    /// <summary>
+    /// Tombol hanya bisa dipakai kalau ada file yang tercentang (bawaan). False untuk tombol yang tidak bekerja pada
+    /// daftarnya, misalnya "Check MusicBrainz" dan "Stop".
+    /// </summary>
+    public bool RequiresSelection
+    {
+        get => _requiresSelection;
+        set
+        {
+            _requiresSelection = value;
             UpdateButton();
         }
     }
@@ -69,9 +97,15 @@ public sealed partial class HealthSection : UserControl
         StatusText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void UpdateButton() => ActionButton.IsEnabled = !_busy && FileList.SelectedItems.Count > 0;
+    private void UpdateButton()
+    {
+        ActionButton.IsEnabled = !_busy && (!_requiresSelection || FileList.SelectedItems.Count > 0);
+        SecondaryButton.IsEnabled = !_busy;
+    }
 
     private void FileList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateButton();
 
     private void Action_Click(object sender, RoutedEventArgs e) => ActionClick?.Invoke(this, EventArgs.Empty);
+
+    private void Secondary_Click(object sender, RoutedEventArgs e) => SecondaryActionClick?.Invoke(this, EventArgs.Empty);
 }
