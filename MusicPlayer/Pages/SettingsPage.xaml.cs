@@ -18,6 +18,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(ScanProgressBar, NoFoldersPanel);
         DatabasePathText.Text = App.Database.DatabasePath;
         CrashLogPathText.Text = CrashLog.FilePath;
         VersionText.Text = $"Version {AppInfo.Version}";

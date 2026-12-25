@@ -1,13 +1,10 @@
 using System;
 using System.Collections.Specialized;
-using System.Numerics;
 using Microsoft.UI;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using MusicPlayer.Helpers;
@@ -37,7 +34,7 @@ public sealed partial class MiniPlayerWindow : Window
 
     // Pilihan terakhir pengguna. Selama transisi keluar panel lama masih terlihat.
     private string _panel = "";
-    private bool _panelExiting;
+    private readonly PanelTransition _panels = new(0, -10, 200);
 
     private PointInt32 _position;
 
@@ -52,7 +49,7 @@ public sealed partial class MiniPlayerWindow : Window
         string savedPanel = AppSettings.Get(PanelSetting, "");
         _panel = savedPanel is LyricsPanel or QueuePanel ? savedPanel : "";
         UpdatePanelButtons();
-        ShowPanelContent();
+        SwitchPanel();
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
 
         // Selalu di atas, ukuran tetap, tanpa minimize/maximize: di pojok kanan atas hanya tersisa tombol ×
@@ -83,7 +80,7 @@ public sealed partial class MiniPlayerWindow : Window
         };
         Closed += (_, _) =>
         {
-            _panelExiting = false;
+            _panels.Cancel();
             AppSettings.Set("MiniPlayerX", _position.X);
             AppSettings.Set("MiniPlayerY", _position.Y);
             Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
@@ -143,69 +140,26 @@ public sealed partial class MiniPlayerWindow : Window
         _panel = _panel == clicked ? "" : clicked;
         AppSettings.Set(PanelSetting, _panel);
         UpdatePanelButtons();
-        // Klik beruntun cukup mengubah tujuan, tanpa memulai animasi keluar kedua.
-        if (_panelExiting)
-            return;
-        if (PanelArea.Visibility == Visibility.Visible && Animations.Enabled)
-        {
-            BeginPanelExit();
-            return;
-        }
-        ApplyPanelChange();
+        SwitchPanel();
     }
 
-    private void BeginPanelExit()
+    private void SwitchPanel()
     {
-        _panelExiting = true;
-        PanelArea.IsHitTestVisible = false;
-        ElementCompositionPreview.SetIsTranslationEnabled(PanelArea, true);
-        var visual = ElementCompositionPreview.GetElementVisual(PanelArea);
-        var compositor = visual.Compositor;
-        var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(1, 1));
-        var fade = compositor.CreateScalarKeyFrameAnimation();
-        var move = compositor.CreateVector3KeyFrameAnimation();
-        // Mulai dari posisi saat ini, termasuk bila animasi masuk belum selesai.
-        fade.InsertKeyFrame(1, 0, ease);
-        move.InsertKeyFrame(1, new Vector3(0, -10, 0), ease);
-        fade.Duration = move.Duration = TimeSpan.FromMilliseconds(150);
-        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        batch.Completed += (_, _) =>
+        FrameworkElement? target = _panel == LyricsPanel ? MiniLyrics : _panel == QueuePanel ? MiniQueue : null;
+        _panels.Switch(MiniLyrics, MiniQueue, target, () =>
         {
-            if (!_panelExiting) // jendela sudah ditutup
-                return;
-            _panelExiting = false;
-            PanelArea.IsHitTestVisible = true;
-            visual.Opacity = 1;
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            ApplyPanelChange();
-        };
-        visual.StartAnimation("Opacity", fade);
-        visual.StartAnimation("Translation", move);
-        batch.End();
-    }
-
-    private void ApplyPanelChange()
-    {
-        ShowPanelContent();
-        ResizeForPanel();
-        if (_panel.Length > 0)
-            Animations.SlideIn(PanelArea, 0, -10, 200);
+            PanelArea.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+            MiniLyrics.IsActive = target == MiniLyrics;
+            UpdateQueueEmpty();
+            if (CompactPlayer.IsLoaded)
+                ResizeForPanel();
+        });
     }
 
     private void UpdatePanelButtons()
     {
         LyricsToggle.IsChecked = _panel == LyricsPanel;
         QueueToggle.IsChecked = _panel == QueuePanel;
-    }
-
-    private void ShowPanelContent()
-    {
-        PanelArea.Visibility = _panel.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MiniLyrics.Visibility = _panel == LyricsPanel ? Visibility.Visible : Visibility.Collapsed;
-        // Lirik hanya dicari selama panelnya terlihat, seperti di jendela utama
-        MiniLyrics.IsActive = _panel == LyricsPanel;
-        MiniQueue.Visibility = _panel == QueuePanel ? Visibility.Visible : Visibility.Collapsed;
-        UpdateQueueEmpty();
     }
 
     /// <summary>Memanjang (atau memendek) ke bawah; kalau tidak muat di layar, jendela naik secukupnya.</summary>

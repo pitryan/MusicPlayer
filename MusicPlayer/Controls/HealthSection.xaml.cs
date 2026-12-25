@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using MusicPlayer.Helpers;
 using MusicPlayer.ViewModels;
 
 namespace MusicPlayer.Controls;
@@ -16,6 +17,7 @@ public sealed partial class HealthSection : UserControl
     public HealthSection()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(FileList, StatusText);
     }
 
     public string Title

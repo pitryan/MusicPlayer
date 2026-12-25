@@ -46,6 +46,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
     public DevicePage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(ProgressPanel);
     }
 
     public bool HasUnsavedChanges => false;

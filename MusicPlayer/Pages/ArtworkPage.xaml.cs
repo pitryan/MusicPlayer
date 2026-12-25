@@ -51,6 +51,7 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
     public ArtworkPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(ShapePanel);
         ResultsGrid.ItemsSource = _results;
     }
 

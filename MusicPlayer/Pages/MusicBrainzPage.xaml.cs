@@ -66,6 +66,7 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
     public MusicBrainzPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(PreviewPanel);
     }
 
     /// <summary>

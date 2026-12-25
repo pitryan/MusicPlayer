@@ -42,6 +42,7 @@ public sealed partial class PlaylistPage : Page
     public PlaylistPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(FeaturedArtistsSection);
         ViewMenu.Changed += (_, _) => ApplyView();
     }
 

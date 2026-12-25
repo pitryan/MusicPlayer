@@ -467,14 +467,14 @@
 
                 <Frame x:Name="ContentFrame">
                     <!--
-                        Pindah halaman dari sidebar: halaman baru masuk naik perlahan sambil memudar. Membuka album,
-                        artis, atau playlist memakai "drill-in" (lihat Animations.DrillIn); Back memakai kebalikannya.
+                        Transisi halaman maju dan kembali berpasangan. Sampul album yang terhubung
+                        memakai transisinya sendiri (lihat AlbumCoverAnimation).
                     -->
                     <Frame.ContentTransitions>
                         <TransitionCollection>
                             <NavigationThemeTransition>
                                 <NavigationThemeTransition.DefaultNavigationTransitionInfo>
-                                    <EntranceNavigationTransitionInfo />
+                                    <DrillInNavigationTransitionInfo />
                                 </NavigationThemeTransition.DefaultNavigationTransitionInfo>
                             </NavigationThemeTransition>
                         </TransitionCollection>

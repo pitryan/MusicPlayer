@@ -32,6 +32,7 @@ public sealed partial class NowPlayingWindow : Window
     private const string ShowQueueSetting = "FullScreenQueue";
 
     // Lirik sedang tampil di kanan (dipertahankan selama lirik lagu berikutnya dicari)
+    private readonly PanelTransition _panels = new(32, 0, 280);
     private bool _sideBySide;
     private int _arrangedSpan;
     private int _coverRequest;
@@ -66,6 +67,7 @@ public sealed partial class NowPlayingWindow : Window
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
         Closed += (_, _) =>
         {
+            _panels.Cancel();
             _coverRequest++;
             Playback.PropertyChanged -= OnPlaybackPropertyChanged;
             App.Lyrics.Changed -= OnLyricsChanged;
@@ -207,15 +209,13 @@ public sealed partial class NowPlayingWindow : Window
         else if (state != LyricsState.Loading)
             _sideBySide = state == LyricsState.Ready;
 
-        // Pemutar pindah ke kiri kalau kolom kanan dipakai lirik atau antrean
-        Grid.SetColumnSpan(PlayerArea, _sideBySide || queue ? 1 : 2);
-        if (_sideBySide && LyricsArea.Visibility != Visibility.Visible)
-            Animations.SlideIn(LyricsArea, 32, 0);
-        LyricsArea.Visibility = _sideBySide ? Visibility.Visible : Visibility.Collapsed;
-        if (queue && QueueArea.Visibility != Visibility.Visible)
-            Animations.SlideIn(QueueArea, 32, 0);
-        QueueArea.Visibility = queue ? Visibility.Visible : Visibility.Collapsed;
-        UpdateQueueEmpty();
+        // Pertahankan posisi cover sampai panel lama selesai keluar.
+        FrameworkElement? target = _sideBySide ? LyricsArea : queue ? QueueArea : null;
+        _panels.Switch(LyricsArea, QueueArea, target, () =>
+        {
+            Grid.SetColumnSpan(PlayerArea, target is null ? 2 : 1);
+            UpdateQueueEmpty();
+        });
 
         // Lagu tanpa lirik: tombolnya tidak bisa diklik, seperti Apple Music. Pilihannya tetap diingat, jadi lirik
         // muncul lagi begitu lagu berikutnya punya lirik.

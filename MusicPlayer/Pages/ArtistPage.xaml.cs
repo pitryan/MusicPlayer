@@ -39,6 +39,7 @@ public sealed partial class ArtistPage : Page
     public ArtistPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(AboutSection, SimilarSection);
         ShelfScroll.Attach(TopSongsScroller, TopSongsRepeater, TopSongsLeft, TopSongsRight);
         ShelfScroll.Attach(SimilarScroller, SimilarRepeater, SimilarLeft, SimilarRight);
     }

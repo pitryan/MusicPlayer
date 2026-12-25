@@ -23,6 +23,7 @@ public sealed partial class SearchPage : Page
     public SearchPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(ArtistsSection, AlbumsSection, SongsSection);
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
