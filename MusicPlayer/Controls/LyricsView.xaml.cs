@@ -8,6 +8,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using MusicPlayer.Helpers;
@@ -77,6 +78,8 @@ public sealed partial class LyricsView : UserControl
     {
         InitializeComponent();
         Animations.AttachButtonFeedback(LayersButton);
+        // Pengguna bisa menggulir sendiri sebelum animasi pertama dimulai.
+        ElementCompositionPreview.SetIsTranslationEnabled(LinesPanel, true);
 
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TickInterval;
@@ -296,6 +299,7 @@ public sealed partial class LyricsView : UserControl
 
     private void BuildRows(Lyrics? lyrics)
     {
+        StopScrollAnimation();
         _shown = lyrics;
         UpdateToolbar(lyrics);
         if (lyrics is not null && App.Playback.CurrentTrack is { } track)
@@ -310,10 +314,9 @@ public sealed partial class LyricsView : UserControl
         if (lyrics is null)
             return;
 
-        bool animate = lyrics.IsSynced && Animations.Enabled;
         for (int i = 0; i < lyrics.Lines.Count; i++)
         {
-            var row = CreateRow(lyrics.Lines[i], i, lyrics.IsSynced, animate);
+            var row = CreateRow(lyrics.Lines[i], i, lyrics.IsSynced);
             _rows.Add(row);
             LinesPanel.Children.Add(row);
         }
@@ -330,17 +333,16 @@ public sealed partial class LyricsView : UserControl
 
         UpdatePadding();
         _activeIndex = lyrics.IndexAt(_playback.Position + HighlightLead);
-        ApplyOpacities();
-
-        // Posisi baris baru diketahui setelah layout, jadi layout dijalankan sekarang sebelum menggulir
+        // Ukur tinggi dulu agar pusat skala mengikuti baris yang membungkus dan lapisan terjemahan.
         Scroller.UpdateLayout();
+        ApplyFocus(0, _rows.Count - 1);
         if (lyrics.IsSynced)
             ScrollToActive(animate: false);
         else
             Scroller.ChangeView(null, 0, null, true);
     }
 
-    private FrameworkElement CreateRow(LyricLine line, int index, bool synced, bool animate)
+    private FrameworkElement CreateRow(LyricLine line, int index, bool synced)
     {
         // Pemisah bait di lirik biasa: cukup ruang kosong
         if (!synced && line.IsBlank)
@@ -379,9 +381,6 @@ public sealed partial class LyricsView : UserControl
             CornerRadius = new CornerRadius(8),
             Background = _rowBackground,
             Tag = index,
-            // Perubahan kecerahan dan ukuran dianimasikan, supaya perpindahan baris terasa halus
-            OpacityTransition = animate ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(200) } : null,
-            ScaleTransition = animate ? new Vector3Transition { Duration = TimeSpan.FromMilliseconds(280) } : null,
         };
 
         if (synced)
@@ -424,7 +423,8 @@ public sealed partial class LyricsView : UserControl
         // Misalnya jendela diperbesar, atau lirik di layar penuh baru muncul
         UpdatePadding();
         Scroller.UpdateLayout();
-        ScrollToActive(animate: false);
+        if (DateTime.UtcNow >= _browseUntil)
+            ScrollToActive(animate: false);
     }
 
     private void OnTick()
@@ -440,31 +440,45 @@ public sealed partial class LyricsView : UserControl
 
         bool browsing = DateTime.UtcNow < _browseUntil;
         int index = lyrics.IndexAt(_playback.Position + HighlightLead);
-        if (index != _activeIndex || force)
+        bool changed = index != _activeIndex;
+        if (changed)
         {
+            int previous = _activeIndex;
             _activeIndex = index;
-            ApplyOpacities();
-            if (!browsing)
-                ScrollToActive(animate: true);
+            // Di layar penuh dua baris setelah fokus juga berubah terang. Saat seek, perbarui
+            // pula baris yang dilompati karena posisi relatifnya berubah dari depan ke belakang.
+            ApplyFocus(Math.Max(0, Math.Min(previous, index)),
+                Math.Min(_rows.Count - 1, Math.Max(previous, index) + (FadeByDistance ? 2 : 0)));
         }
-        else if (_recenterPending && !browsing)
+        if (!browsing && (changed || force || _recenterPending))
         {
-            // Pengguna selesai menggulir sendiri: kembali ke baris yang sedang dinyanyikan
             _recenterPending = false;
             ScrollToActive(animate: true);
         }
     }
 
-    private void ApplyOpacities()
+    private void ApplyFocus(int first, int last)
     {
-        for (int i = 0; i < _rows.Count; i++)
+        bool synced = _shown is { IsSynced: true };
+        bool animate = synced && Animations.Enabled;
+        for (int i = first; i <= last; i++)
         {
             var row = _rows[i];
+            if (!animate)
+            {
+                row.OpacityTransition = null;
+                row.ScaleTransition = null;
+            }
             row.Opacity = OpacityFor(i);
-
-            // Baris aktif tampil penuh, baris lain sedikit mengecil; diskalakan dari tepi kiri, tempat teksnya dimulai
             row.CenterPoint = new Vector3(0, (float)(row.ActualHeight / 2), 0);
-            row.Scale = _shown is { IsSynced: true } && i != _activeIndex ? InactiveScale : Vector3.One;
+            row.Scale = synced && i != _activeIndex ? InactiveScale : Vector3.One;
+
+            // Pasang setelah nilai awal agar seluruh bait tidak berkedip saat pertama muncul.
+            if (animate && row.OpacityTransition is null)
+            {
+                row.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
+                row.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(240) };
+            }
         }
     }
 
@@ -496,12 +510,31 @@ public sealed partial class LyricsView : UserControl
             return;
 
         var row = _rows[Math.Max(_activeIndex, 0)];
-        double target = row.ActualOffset.Y - Scroller.ViewportHeight * ActiveLinePosition;
-        Scroller.ChangeView(null, Math.Max(0, target), null, !animate || !Animations.Enabled);
+        double height = Scroller.ViewportHeight;
+        double target = Math.Clamp(row.ActualOffset.Y - height * ActiveLinePosition, 0, Scroller.ScrollableHeight);
+        double distance = target - Scroller.VerticalOffset;
+        // Pindahkan posisi logis sekaligus. Animasi bawaan ChangeView yang belum selesai
+        // bisa terus menggeser panel setelah pengguna melompat ke bait lain.
+        Scroller.ChangeView(null, target, null, disableAnimation: true);
+        if (!animate || !Animations.Enabled || height <= 0)
+        {
+            StopScrollAnimation();
+            return;
+        }
+
+        // Hanya teks yang bergerak. Saat seek jauh, hindari menggulir seluruh lagu.
+        bool far = Math.Abs(distance) > height;
+        float shift = far ? Math.Sign(distance) * (IsFullScreen ? 32 : 16) : (float)distance;
+        if (Math.Abs(shift) >= 1)
+            Animations.MoveFrom(LinesPanel, 0, shift, far ? 220 : 320);
     }
+
+    private void StopScrollAnimation() =>
+        ElementCompositionPreview.GetElementVisual(LinesPanel).StopAnimation("Translation");
 
     private void StartBrowsing()
     {
+        StopScrollAnimation();
         _browseUntil = DateTime.UtcNow + BrowseHold;
         _recenterPending = true;
     }
