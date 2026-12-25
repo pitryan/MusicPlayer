@@ -24,10 +24,9 @@ public sealed partial class MiniPlayerWindow : Window
 {
     // Ukuran dalam satuan tampilan (DIP); dikali skala layar saat jendela dibuat
     private const double WidthDip = 380;
-    private const double HeightDip = 172;
-
-    // Tinggi tambahan saat panel lirik atau antrean terbuka
-    private const double PanelHeightDip = 340;
+    // Perkiraan untuk penempatan awal saja. Setelah layout, ikuti tinggi kontrol sebenarnya.
+    private const double InitialHeightDip = 150;
+    private const double ExpandedHeightDip = 512;
 
     private const string PanelSetting = "MiniPlayerPanel";
     private const string LyricsPanel = "lyrics";
@@ -95,7 +94,7 @@ public sealed partial class MiniPlayerWindow : Window
     {
         double scale = App.MainWindow.Content?.XamlRoot?.RasterizationScale ?? 1.0;
         int width = (int)Math.Round(WidthDip * scale);
-        int height = (int)Math.Round(CurrentHeightDip * scale);
+        int height = (int)Math.Round((_panel.Length > 0 ? ExpandedHeightDip : InitialHeightDip) * scale);
 
         int x = AppSettings.Get("MiniPlayerX", int.MinValue);
         int y = AppSettings.Get("MiniPlayerY", int.MinValue);
@@ -116,7 +115,17 @@ public sealed partial class MiniPlayerWindow : Window
             height));
     }
 
-    private double CurrentHeightDip => HeightDip + (_panel.Length > 0 ? PanelHeightDip : 0);
+    private void CompactPlayer_Loaded(object sender, RoutedEventArgs e)
+    {
+        ResizeForPanel();
+        UpdateTitleBarRegions();
+    }
+
+    private void CompactPlayer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (CompactPlayer.IsLoaded && e.NewSize.Height != e.PreviousSize.Height)
+            ResizeForPanel();
+    }
 
     // ── Panel lirik dan antrean ─────────────────────────────
 
@@ -149,7 +158,12 @@ public sealed partial class MiniPlayerWindow : Window
     {
         double scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
         int width = (int)Math.Round(WidthDip * scale);
-        int height = (int)Math.Round(CurrentHeightDip * scale);
+        // Ukuran AppWindow mencakup bingkai Windows, sedangkan ActualHeight hanya isi.
+        int frame = AppWindow.Size.Height - AppWindow.ClientSize.Height;
+        int compactHeight = (int)Math.Ceiling(CompactPlayer.ActualHeight * scale) + frame;
+        int height = _panel.Length == 0 ? compactHeight : Math.Max(compactHeight, (int)Math.Round(ExpandedHeightDip * scale));
+        if (AppWindow.Size.Width == width && AppWindow.Size.Height == height)
+            return;
         var position = AppWindow.Position;
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
         AppWindow.MoveAndResize(new RectInt32(position.X, WindowFit.Top(position.Y, height, work.Y, work.Height), width, height));
@@ -185,8 +199,8 @@ public sealed partial class MiniPlayerWindow : Window
     private void TitleBarArea_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTitleBarRegions();
 
     /// <summary>
-    /// Baris atas berfungsi sebagai title bar, kecuali badge kualitas dan tombol layar penuh yang harus tetap
-    /// bisa diklik. Dihitung ulang saat ukurannya berubah, termasuk saat badge baru muncul begitu lagu diputar.
+    /// Sisakan area interaktif untuk hover judul dan artis/album, badge kualitas, dan tombol layar penuh.
+    /// Cover dan ruang kosong tetap bisa diseret untuk memindahkan jendela.
     /// </summary>
     private void UpdateTitleBarRegions()
     {
@@ -197,11 +211,13 @@ public sealed partial class MiniPlayerWindow : Window
 
         // Sisakan ruang untuk tombol × milik Windows di kanan atas
         double captionWidth = AppWindow.TitleBar.RightInset / scale;
-        if (double.IsFinite(captionWidth) && captionWidth >= 0)
+        if (double.IsFinite(captionWidth) && captionWidth > 0)
             CaptionColumn.Width = new GridLength(captionWidth);
 
         RectInt32[] interactive =
         [
+            ToWindowRect(TrackTitle, scale),
+            ToWindowRect(ArtistAlbum, scale),
             ToWindowRect(Badge, scale),
             ToWindowRect(FullScreenButton, scale),
         ];

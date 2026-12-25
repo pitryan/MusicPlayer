@@ -24,12 +24,36 @@ public sealed partial class MarqueeText : UserControl
         nameof(Text), typeof(string), typeof(MarqueeText), new PropertyMetadata("", OnTextChanged));
 
     private Visual? _scrollVisual;
+    private bool _hovered;
+
+    /// <summary>Ulangi teks panjang ke kiri terus-menerus. Saat disorot, tampilkan awal teks.</summary>
+    public bool LoopOnIdle { get; set; }
 
     public MarqueeText()
     {
         InitializeComponent();
-        Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => StopScrolling();
+        Loaded += (_, _) =>
+        {
+            // Jeda kosong di antara dua salinan teks juga harus menerima pointer.
+            if (LoopOnIdle)
+                Root.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            Refresh();
+        };
+        Unloaded += (_, _) =>
+        {
+            _hovered = false;
+            StopScrolling();
+        };
+        PointerEntered += (_, _) => SetHovered(true);
+        PointerExited += (_, _) => SetHovered(false);
+    }
+
+    private void SetHovered(bool hovered)
+    {
+        if (!LoopOnIdle || hovered == _hovered)
+            return;
+        _hovered = hovered;
+        Refresh();
     }
 
     public string Text
@@ -63,37 +87,42 @@ public sealed partial class MarqueeText : UserControl
         Root.Clip = new RectangleGeometry { Rect = new Rect(0, 0, Math.Max(0, available), textHeight) };
 
         StopScrolling();
-        ToolTipService.SetToolTip(this, available > 0 && textWidth > available ? Label.Text : null);
-        if (available <= 0 || textWidth <= available)
-        {
-            Canvas.SetLeft(Label, Math.Max(0, (available - textWidth) / 2));
-        }
-        else
-        {
-            Canvas.SetLeft(Label, 0);
-            if (IsLoaded && Animations.Enabled)
-                StartScrolling(textWidth - available);
-        }
+        bool overflow = available > 0 && textWidth > available;
+        bool scroll = overflow && IsLoaded && !_hovered && Animations.Enabled;
+        ToolTipService.SetToolTip(this, overflow ? Label.Text : null);
+        Canvas.SetLeft(Strip, Math.Max(0, (available - textWidth) / 2));
+        RepeatLabel.Visibility = scroll && LoopOnIdle ? Visibility.Visible : Visibility.Collapsed;
+        if (scroll)
+            StartScrolling(LoopOnIdle ? textWidth + Strip.Spacing : textWidth - available);
     }
 
-    // Tahan di kedua ujung, lalu kembali dengan lembut. Tidak perlu callback UI setiap frame.
     private void StartScrolling(double distance)
     {
-        ElementCompositionPreview.SetIsTranslationEnabled(Label, true);
-        _scrollVisual = ElementCompositionPreview.GetElementVisual(Label);
+        ElementCompositionPreview.SetIsTranslationEnabled(Strip, true);
+        _scrollVisual = ElementCompositionPreview.GetElementVisual(Strip);
         var compositor = _scrollVisual.Compositor;
-        double end = PauseAtStartSeconds + distance / PixelsPerSecond;
-        double back = end + PauseAtEndSeconds;
-        double cycle = back + Math.Clamp(distance / 320, 0.35, 1.2);
         var left = new Vector3(-(float)distance, 0, 0);
         var scroll = compositor.CreateVector3KeyFrameAnimation();
         scroll.InsertKeyFrame(0, Vector3.Zero);
-        scroll.InsertKeyFrame((float)(PauseAtStartSeconds / cycle), Vector3.Zero);
-        scroll.InsertKeyFrame((float)(end / cycle), left, compositor.CreateLinearEasingFunction());
-        scroll.InsertKeyFrame((float)(back / cycle), left);
-        scroll.InsertKeyFrame(1, Vector3.Zero,
-            compositor.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.2f, 1)));
-        scroll.Duration = TimeSpan.FromSeconds(cycle);
+        if (LoopOnIdle)
+        {
+            // Salinan kedua tepat menggantikan yang pertama di ujung setiap putaran.
+            scroll.DelayTime = TimeSpan.FromSeconds(1.2);
+            scroll.InsertKeyFrame(1, left, compositor.CreateLinearEasingFunction());
+            scroll.Duration = TimeSpan.FromSeconds(distance / PixelsPerSecond);
+        }
+        else
+        {
+            double end = PauseAtStartSeconds + distance / PixelsPerSecond;
+            double back = end + PauseAtEndSeconds;
+            double cycle = back + Math.Clamp(distance / 320, 0.35, 1.2);
+            scroll.InsertKeyFrame((float)(PauseAtStartSeconds / cycle), Vector3.Zero);
+            scroll.InsertKeyFrame((float)(end / cycle), left, compositor.CreateLinearEasingFunction());
+            scroll.InsertKeyFrame((float)(back / cycle), left);
+            scroll.InsertKeyFrame(1, Vector3.Zero,
+                compositor.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.2f, 1)));
+            scroll.Duration = TimeSpan.FromSeconds(cycle);
+        }
         scroll.IterationBehavior = AnimationIterationBehavior.Forever;
         _scrollVisual.StartAnimation("Translation", scroll);
     }

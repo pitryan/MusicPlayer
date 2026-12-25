@@ -6,11 +6,21 @@
 
     <!-- Canvas tidak membatasi lebar TextBlock, jadi teks yang panjang bisa digeser ke kiri -->
     <Canvas x:Name="Root" SizeChanged="Root_SizeChanged">
-        <TextBlock
-            x:Name="Label"
-            TextWrapping="NoWrap"
-            FontSize="{x:Bind FontSize, Mode=OneWay}"
-            FontWeight="{x:Bind FontWeight, Mode=OneWay}"
-            Foreground="{x:Bind Foreground, Mode=OneWay}" />
+        <StackPanel x:Name="Strip" Orientation="Horizontal" Spacing="32">
+            <TextBlock
+                x:Name="Label"
+                TextWrapping="NoWrap"
+                FontSize="{x:Bind FontSize, Mode=OneWay}"
+                FontWeight="{x:Bind FontWeight, Mode=OneWay}"
+                Foreground="{x:Bind Foreground, Mode=OneWay}" />
+            <TextBlock
+                x:Name="RepeatLabel"
+                Visibility="Collapsed"
+                AutomationProperties.AccessibilityView="Raw"
+                Text="{x:Bind Label.Text, Mode=OneWay}"
+                FontSize="{x:Bind FontSize, Mode=OneWay}"
+                FontWeight="{x:Bind FontWeight, Mode=OneWay}"
+                Foreground="{x:Bind Foreground, Mode=OneWay}" />
+        </StackPanel>
     </Canvas>
 </UserControl>
