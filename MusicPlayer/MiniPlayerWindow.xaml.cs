@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Specialized;
+using System.Numerics;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using MusicPlayer.Helpers;
@@ -32,20 +35,23 @@ public sealed partial class MiniPlayerWindow : Window
     private const string LyricsPanel = "lyrics";
     private const string QueuePanel = "queue";
 
-    // Panel yang terbuka: "", "lyrics", atau "queue"
+    // Pilihan terakhir pengguna. Selama transisi keluar panel lama masih terlihat.
     private string _panel = "";
+    private bool _panelExiting;
 
     private PointInt32 _position;
 
     public MiniPlayerWindow()
     {
         InitializeComponent();
-        Animations.AttachButtonFeedback(LyricsToggle, QueueToggle, FullScreenButton);
+        // Pertahankan ukuran ikon layar penuh saat hover agar tetap setara tombol ×.
+        Animations.AttachButtonFeedback(LyricsToggle, QueueToggle);
         if (Content is UIElement root)
             PlaybackShortcuts.Attach(root); // Spasi, Ctrl+←/→, Ctrl+↑/↓
 
         string savedPanel = AppSettings.Get(PanelSetting, "");
         _panel = savedPanel is LyricsPanel or QueuePanel ? savedPanel : "";
+        UpdatePanelButtons();
         ShowPanelContent();
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
 
@@ -77,6 +83,7 @@ public sealed partial class MiniPlayerWindow : Window
         };
         Closed += (_, _) =>
         {
+            _panelExiting = false;
             AppSettings.Set("MiniPlayerX", _position.X);
             AppSettings.Set("MiniPlayerY", _position.Y);
             Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
@@ -135,16 +142,64 @@ public sealed partial class MiniPlayerWindow : Window
         string clicked = ReferenceEquals(sender, LyricsToggle) ? LyricsPanel : QueuePanel;
         _panel = _panel == clicked ? "" : clicked;
         AppSettings.Set(PanelSetting, _panel);
+        UpdatePanelButtons();
+        // Klik beruntun cukup mengubah tujuan, tanpa memulai animasi keluar kedua.
+        if (_panelExiting)
+            return;
+        if (PanelArea.Visibility == Visibility.Visible && Animations.Enabled)
+        {
+            BeginPanelExit();
+            return;
+        }
+        ApplyPanelChange();
+    }
+
+    private void BeginPanelExit()
+    {
+        _panelExiting = true;
+        PanelArea.IsHitTestVisible = false;
+        ElementCompositionPreview.SetIsTranslationEnabled(PanelArea, true);
+        var visual = ElementCompositionPreview.GetElementVisual(PanelArea);
+        var compositor = visual.Compositor;
+        var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(1, 1));
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        var move = compositor.CreateVector3KeyFrameAnimation();
+        // Mulai dari posisi saat ini, termasuk bila animasi masuk belum selesai.
+        fade.InsertKeyFrame(1, 0, ease);
+        move.InsertKeyFrame(1, new Vector3(0, -10, 0), ease);
+        fade.Duration = move.Duration = TimeSpan.FromMilliseconds(150);
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        batch.Completed += (_, _) =>
+        {
+            if (!_panelExiting) // jendela sudah ditutup
+                return;
+            _panelExiting = false;
+            PanelArea.IsHitTestVisible = true;
+            visual.Opacity = 1;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            ApplyPanelChange();
+        };
+        visual.StartAnimation("Opacity", fade);
+        visual.StartAnimation("Translation", move);
+        batch.End();
+    }
+
+    private void ApplyPanelChange()
+    {
         ShowPanelContent();
         ResizeForPanel();
         if (_panel.Length > 0)
             Animations.SlideIn(PanelArea, 0, -10, 200);
     }
 
-    private void ShowPanelContent()
+    private void UpdatePanelButtons()
     {
         LyricsToggle.IsChecked = _panel == LyricsPanel;
         QueueToggle.IsChecked = _panel == QueuePanel;
+    }
+
+    private void ShowPanelContent()
+    {
         PanelArea.Visibility = _panel.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         MiniLyrics.Visibility = _panel == LyricsPanel ? Visibility.Visible : Visibility.Collapsed;
         // Lirik hanya dicari selama panelnya terlihat, seperti di jendela utama

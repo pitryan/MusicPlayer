@@ -73,7 +73,7 @@
                         <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="Transparent" />
                         <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
                     </Button.Resources>
-                    <FontIcon Glyph="&#xE740;" FontSize="13" />
+                    <FontIcon Glyph="&#xE740;" FontSize="10" />
                 </Button>
             </Grid>
 
