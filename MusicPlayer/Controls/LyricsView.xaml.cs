@@ -78,6 +78,7 @@ public sealed partial class LyricsView : UserControl
     {
         InitializeComponent();
         Animations.AttachButtonFeedback(LayersButton);
+        Animations.AttachVisibilityFade(MessagePanel, LoadingRing, LayersButton, EditButton);
         // Pengguna bisa menggulir sendiri sebelum animasi pertama dimulai.
         ElementCompositionPreview.SetIsTranslationEnabled(LinesPanel, true);
 

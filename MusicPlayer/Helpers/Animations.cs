@@ -35,6 +35,26 @@ public static class Animations
 
     private static Visual VisualOf(UIElement element) => ElementCompositionPreview.GetElementVisual(element);
 
+    /// <summary>Panel ringan: WinUI mengurus kedua arah tanpa menunda perubahan layout atau input.</summary>
+    public static void AttachVisibilityFade(params UIElement[] elements)
+    {
+        if (!Enabled)
+            return;
+
+        foreach (var element in elements)
+        {
+            var compositor = VisualOf(element).Compositor;
+            var show = Fade(compositor, 160);
+            show.Target = "Opacity";
+            var hide = compositor.CreateScalarKeyFrameAnimation();
+            hide.Target = "Opacity";
+            hide.InsertKeyFrame(1, 0, compositor.CreateLinearEasingFunction());
+            hide.Duration = TimeSpan.FromMilliseconds(120);
+            ElementCompositionPreview.SetImplicitShowAnimation(element, show);
+            ElementCompositionPreview.SetImplicitHideAnimation(element, hide);
+        }
+    }
+
     /// <summary>Muncul dari transparan, untuk isi yang baru berganti (misalnya cover dan judul saat lagu berganti).</summary>
     public static void FadeIn(UIElement element, double milliseconds = 300)
     {

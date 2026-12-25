@@ -42,6 +42,7 @@ public sealed partial class TagEditorPage : Page, IUnsavedChanges
     public TagEditorPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(ArtworkPanel, FieldScroller);
     }
 
     /// <summary>Ada field atau artwork yang diubah dari nilai yang dimuat dan belum disimpan.</summary>

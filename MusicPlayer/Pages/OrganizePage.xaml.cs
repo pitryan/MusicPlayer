@@ -44,6 +44,7 @@ public sealed partial class OrganizePage : Page, IUnsavedChanges
     public OrganizePage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(ProgressPanel);
     }
 
     // Tidak ada yang perlu disimpan, tapi selama file dipindah halaman ini tidak boleh ditinggalkan dan aplikasi tidak boleh

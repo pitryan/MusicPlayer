@@ -24,30 +24,32 @@ public sealed partial class MiniPlayerWindow : Window
 {
     // Ukuran dalam satuan tampilan (DIP); dikali skala layar saat jendela dibuat
     private const double WidthDip = 380;
-    private const double HeightDip = 172;
-
-    // Tinggi tambahan saat panel lirik atau antrean terbuka
-    private const double PanelHeightDip = 340;
+    // Perkiraan untuk penempatan awal saja. Setelah layout, ikuti tinggi kontrol sebenarnya.
+    private const double InitialHeightDip = 150;
+    private const double ExpandedHeightDip = 512;
 
     private const string PanelSetting = "MiniPlayerPanel";
     private const string LyricsPanel = "lyrics";
     private const string QueuePanel = "queue";
 
-    // Panel yang terbuka: "", "lyrics", atau "queue"
+    // Pilihan terakhir pengguna. Selama transisi keluar panel lama masih terlihat.
     private string _panel = "";
+    private readonly PanelTransition _panels = new(0, -10, 200);
 
     private PointInt32 _position;
 
     public MiniPlayerWindow()
     {
         InitializeComponent();
-        Animations.AttachButtonFeedback(LyricsToggle, QueueToggle, FullScreenButton);
+        // Pertahankan ukuran ikon layar penuh saat hover agar tetap setara tombol ×.
+        Animations.AttachButtonFeedback(LyricsToggle, QueueToggle);
         if (Content is UIElement root)
             PlaybackShortcuts.Attach(root); // Spasi, Ctrl+←/→, Ctrl+↑/↓
 
         string savedPanel = AppSettings.Get(PanelSetting, "");
         _panel = savedPanel is LyricsPanel or QueuePanel ? savedPanel : "";
-        ShowPanelContent();
+        UpdatePanelButtons();
+        SwitchPanel();
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
 
         // Selalu di atas, ukuran tetap, tanpa minimize/maximize: di pojok kanan atas hanya tersisa tombol ×
@@ -78,6 +80,7 @@ public sealed partial class MiniPlayerWindow : Window
         };
         Closed += (_, _) =>
         {
+            _panels.Cancel();
             AppSettings.Set("MiniPlayerX", _position.X);
             AppSettings.Set("MiniPlayerY", _position.Y);
             Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
@@ -95,7 +98,7 @@ public sealed partial class MiniPlayerWindow : Window
     {
         double scale = App.MainWindow.Content?.XamlRoot?.RasterizationScale ?? 1.0;
         int width = (int)Math.Round(WidthDip * scale);
-        int height = (int)Math.Round(CurrentHeightDip * scale);
+        int height = (int)Math.Round((_panel.Length > 0 ? ExpandedHeightDip : InitialHeightDip) * scale);
 
         int x = AppSettings.Get("MiniPlayerX", int.MinValue);
         int y = AppSettings.Get("MiniPlayerY", int.MinValue);
@@ -116,7 +119,17 @@ public sealed partial class MiniPlayerWindow : Window
             height));
     }
 
-    private double CurrentHeightDip => HeightDip + (_panel.Length > 0 ? PanelHeightDip : 0);
+    private void CompactPlayer_Loaded(object sender, RoutedEventArgs e)
+    {
+        ResizeForPanel();
+        UpdateTitleBarRegions();
+    }
+
+    private void CompactPlayer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (CompactPlayer.IsLoaded && e.NewSize.Height != e.PreviousSize.Height)
+            ResizeForPanel();
+    }
 
     // ── Panel lirik dan antrean ─────────────────────────────
 
@@ -126,22 +139,27 @@ public sealed partial class MiniPlayerWindow : Window
         string clicked = ReferenceEquals(sender, LyricsToggle) ? LyricsPanel : QueuePanel;
         _panel = _panel == clicked ? "" : clicked;
         AppSettings.Set(PanelSetting, _panel);
-        ShowPanelContent();
-        ResizeForPanel();
-        if (_panel.Length > 0)
-            Animations.SlideIn(PanelArea, 0, -10, 200);
+        UpdatePanelButtons();
+        SwitchPanel();
     }
 
-    private void ShowPanelContent()
+    private void SwitchPanel()
+    {
+        FrameworkElement? target = _panel == LyricsPanel ? MiniLyrics : _panel == QueuePanel ? MiniQueue : null;
+        _panels.Switch(MiniLyrics, MiniQueue, target, () =>
+        {
+            PanelArea.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+            MiniLyrics.IsActive = target == MiniLyrics;
+            UpdateQueueEmpty();
+            if (CompactPlayer.IsLoaded)
+                ResizeForPanel();
+        });
+    }
+
+    private void UpdatePanelButtons()
     {
         LyricsToggle.IsChecked = _panel == LyricsPanel;
         QueueToggle.IsChecked = _panel == QueuePanel;
-        PanelArea.Visibility = _panel.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MiniLyrics.Visibility = _panel == LyricsPanel ? Visibility.Visible : Visibility.Collapsed;
-        // Lirik hanya dicari selama panelnya terlihat, seperti di jendela utama
-        MiniLyrics.IsActive = _panel == LyricsPanel;
-        MiniQueue.Visibility = _panel == QueuePanel ? Visibility.Visible : Visibility.Collapsed;
-        UpdateQueueEmpty();
     }
 
     /// <summary>Memanjang (atau memendek) ke bawah; kalau tidak muat di layar, jendela naik secukupnya.</summary>
@@ -149,7 +167,12 @@ public sealed partial class MiniPlayerWindow : Window
     {
         double scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
         int width = (int)Math.Round(WidthDip * scale);
-        int height = (int)Math.Round(CurrentHeightDip * scale);
+        // Ukuran AppWindow mencakup bingkai Windows, sedangkan ActualHeight hanya isi.
+        int frame = AppWindow.Size.Height - AppWindow.ClientSize.Height;
+        int compactHeight = (int)Math.Ceiling(CompactPlayer.ActualHeight * scale) + frame;
+        int height = _panel.Length == 0 ? compactHeight : Math.Max(compactHeight, (int)Math.Round(ExpandedHeightDip * scale));
+        if (AppWindow.Size.Width == width && AppWindow.Size.Height == height)
+            return;
         var position = AppWindow.Position;
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
         AppWindow.MoveAndResize(new RectInt32(position.X, WindowFit.Top(position.Y, height, work.Y, work.Height), width, height));
@@ -185,8 +208,8 @@ public sealed partial class MiniPlayerWindow : Window
     private void TitleBarArea_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTitleBarRegions();
 
     /// <summary>
-    /// Baris atas berfungsi sebagai title bar, kecuali badge kualitas dan tombol layar penuh yang harus tetap
-    /// bisa diklik. Dihitung ulang saat ukurannya berubah, termasuk saat badge baru muncul begitu lagu diputar.
+    /// Sisakan area interaktif untuk hover judul dan artis/album, badge kualitas, dan tombol layar penuh.
+    /// Cover dan ruang kosong tetap bisa diseret untuk memindahkan jendela.
     /// </summary>
     private void UpdateTitleBarRegions()
     {
@@ -197,11 +220,13 @@ public sealed partial class MiniPlayerWindow : Window
 
         // Sisakan ruang untuk tombol × milik Windows di kanan atas
         double captionWidth = AppWindow.TitleBar.RightInset / scale;
-        if (double.IsFinite(captionWidth) && captionWidth >= 0)
+        if (double.IsFinite(captionWidth) && captionWidth > 0)
             CaptionColumn.Width = new GridLength(captionWidth);
 
         RectInt32[] interactive =
         [
+            ToWindowRect(TrackTitle, scale),
+            ToWindowRect(ArtistAlbum, scale),
             ToWindowRect(Badge, scale),
             ToWindowRect(FullScreenButton, scale),
         ];

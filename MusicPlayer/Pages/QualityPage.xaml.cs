@@ -29,6 +29,7 @@ public sealed partial class QualityPage : Page
     public QualityPage()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(DetailPanel);
         QualityList.ItemsSource = _rows;
     }
 

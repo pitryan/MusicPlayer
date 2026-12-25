@@ -18,6 +18,7 @@ public sealed partial class QualityBadge : UserControl
     public QualityBadge()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(SourcePanel, SourceProgress);
         // Jangan membaca database dari setiap badge ketika lagu berganti dan popup tertutup.
         QualityFlyout.Opening += (_, _) => ShowSourceState();
         Loaded += (_, _) => Playback.PropertyChanged += Playback_PropertyChanged;

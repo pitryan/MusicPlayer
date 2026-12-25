@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Animations.AttachVisibilityFade(LcdCoverOverlay, LcdElapsedText, LcdRemainingText, BackButton,
+            UpNextList, HistoryList, QueueModes, ClearQueueButton, QueueEmptyText);
         Animations.AttachButtonFeedback(ShuffleToggle, RepeatToggle, LyricsToggle, QueueToggle,
             LcdFavouriteButton, LcdMoreButton, BackButton);
         // Spasi, Ctrl+←/→, Ctrl+↑/↓, dan Ctrl+F untuk pencarian; Alt+←/→ dan tombol back/forward mouse untuk berpindah
@@ -131,6 +133,7 @@ public sealed partial class MainWindow : Window
         {
             // Aplikasi ditutup: MiniPlayer atau layar penuh ikut ditutup, supaya tidak ada jendela yang tertinggal
             _isClosing = true;
+            _panels.Cancel();
             TraySettings.Changed -= TraySettings_Changed;
             _windowMessages.Dispose();
             _tray.Dispose();
@@ -212,6 +215,7 @@ public sealed partial class MainWindow : Window
 
     // ── Panel Playing Next ───────────────────────────────────
 
+    private readonly PanelTransition _panels = new(24, 0, 230);
     private const int HistoryLimit = 100;
 
     private bool IsHistoryTabSelected => QueueTabs.SelectedItem == HistoryTab;
@@ -230,19 +234,12 @@ public sealed partial class MainWindow : Window
     {
         QueueToggle.IsChecked = queue;
         LyricsToggle.IsChecked = lyrics;
-        // Panel yang baru dibuka masuk dari kanan sambil memudar
-        if (queue && QueuePanel.Visibility != Visibility.Visible)
-            Animations.SlideIn(QueuePanel, 24, 0, 230);
-        if (lyrics && LyricsPanel.Visibility != Visibility.Visible)
-            Animations.SlideIn(LyricsPanel, 24, 0, 230);
-        QueuePanel.Visibility = queue ? Visibility.Visible : Visibility.Collapsed;
-        LyricsPanel.Visibility = lyrics ? Visibility.Visible : Visibility.Collapsed;
-
-        // Lirik hanya dicari selama panelnya terbuka
-        LyricsPanelView.IsActive = lyrics;
-
-        if (queue && IsHistoryTabSelected)
-            LoadHistory();
+        _panels.Switch(QueuePanel, LyricsPanel, queue ? QueuePanel : lyrics ? LyricsPanel : null, () =>
+        {
+            LyricsPanelView.IsActive = lyrics;
+            if (queue && IsHistoryTabSelected)
+                LoadHistory();
+        });
     }
 
     private void QueueTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -390,7 +387,6 @@ public sealed partial class MainWindow : Window
     private void LcdCover_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         LcdCoverOverlay.Visibility = Visibility.Visible;
-        Animations.FadeIn(LcdCoverOverlay, 150);
     }
 
     private void LcdCover_PointerExited(object sender, PointerRoutedEventArgs e) =>
@@ -588,8 +584,7 @@ public sealed partial class MainWindow : Window
         if (Playback.CurrentTrack is { } track)
         {
             App.Favourites.Toggle(track);
-            if (App.Favourites.IsFavourite(track))
-                Animations.Pop(LcdStarFilled);
+            Animations.Pop(App.Favourites.IsFavourite(track) ? LcdStarFilled : LcdStarOutline);
         }
     }
 
@@ -613,13 +608,7 @@ public sealed partial class MainWindow : Window
         var visibility = visible && Playback.CurrentTrack is not null ? Visibility.Visible : Visibility.Collapsed;
         LcdElapsedText.Visibility = visibility;
         LcdRemainingText.Visibility = visibility;
-        if (visibility == Visibility.Visible)
-        {
-            Animations.FadeIn(LcdElapsedText, 150);
-            Animations.FadeIn(LcdRemainingText, 150);
-        }
     }
-
 
     // ── Navigasi ─────────────────────────────────────────────
 
