@@ -87,8 +87,6 @@ public sealed partial class NowPlayingWindow : Window
     {
         if (e.PropertyName == nameof(PlaybackService.CurrentTrack))
             _ = LoadLargeCoverAsync();
-        else if (e.PropertyName == nameof(PlaybackService.CurrentCover) && Playback.CurrentCover is not null)
-            Animations.FadeIn(BackdropLayer, 450);
     }
 
     /// <summary>
@@ -112,7 +110,7 @@ public sealed partial class NowPlayingWindow : Window
     {
         float diagonal = (float)Math.Sqrt(screen.Width * screen.Width + screen.Height * screen.Height);
         var center = new Vector2((float)screen.Width, (float)screen.Height) / 2;
-        Border[] layers = [BackdropSwirl1, BackdropSwirl2, BackdropSwirl3];
+        FrameworkElement[] layers = [BackdropSwirl1, BackdropSwirl2, BackdropSwirl3];
 
         for (int i = 0; i < layers.Length; i++)
         {

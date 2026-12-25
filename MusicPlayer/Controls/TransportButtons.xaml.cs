@@ -43,8 +43,19 @@ public sealed partial class TransportButtons : UserControl
         string action = playing ? "Pause" : "Play";
         AutomationProperties.SetName(PlayPauseButton, action);
         ToolTipService.SetToolTip(PlayPauseButton, action);
-        PlayIcon.OpacityTransition = animate ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(125) } : null;
-        PauseIcon.OpacityTransition = animate ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(125) } : null;
+        if (animate)
+        {
+            // WinUI tidak mengizinkan animasi Composition pada ikon dengan OpacityTransition.
+            // Skala di Grid juga terpisah dari efek hover dan tekan di Viewbox.
+            PlayIcon.OpacityTransition ??= new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) };
+            PauseIcon.OpacityTransition ??= new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) };
+            Animations.Pop(PlayPauseGlyph);
+        }
+        else
+        {
+            PlayIcon.OpacityTransition = null;
+            PauseIcon.OpacityTransition = null;
+        }
         PlayIcon.Opacity = playing ? 0 : 1;
         PauseIcon.Opacity = playing ? 1 : 0;
     }

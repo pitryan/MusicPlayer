@@ -18,7 +18,7 @@
 
         <Button x:Name="PlayPauseButton" Style="{StaticResource TransportButtonStyle}" Click="PlayPause_Click">
             <Viewbox Width="{x:Bind PlaySize}" Height="{x:Bind PlaySize}">
-                <Grid Width="20" Height="20">
+                <Grid x:Name="PlayPauseGlyph" Width="20" Height="20">
                     <PathIcon x:Name="PlayIcon" Data="F1 M17.2221 8.68458C18.2586 9.25438 18.2586 10.7437 17.2221 11.3135L7.22259 16.8105C6.22292 17.36 5 16.6367 5 15.496L5 4.50214C5 3.36137 6.22292 2.63812 7.22259 3.18766L17.2221 8.68458Z" />
                     <PathIcon x:Name="PauseIcon" Opacity="0" Data="F1 M5 2C3.89543 2 3 2.89543 3 4V16C3 17.1046 3.89543 18 5 18H7C8.10457 18 9 17.1046 9 16V4C9 2.89543 8.10457 2 7 2H5ZM13 2C11.8954 2 11 2.89543 11 4V16C11 17.1046 11.8954 18 13 18H15C16.1046 18 17 17.1046 17 16V4C17 2.89543 16.1046 2 15 2H13Z" />
                 </Grid>

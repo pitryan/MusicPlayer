@@ -22,30 +22,21 @@
              yang sama (dua dicerminkan, setengah transparan) berputar pelan dengan arah dan kecepatan berbeda, jadi warnanya
              seperti mengalir. Setiap lapis lebih besar dari layar di sudut putar mana pun, jadi tepinya tidak pernah terlihat
              (lihat LayOutBackdrop). Kalau efek transparansi Windows dimatikan, acrylic memakai warna gelap polos (FallbackColor). -->
-        <Canvas x:Name="BackdropLayer" SizeChanged="BackdropLayer_SizeChanged">
-            <Border x:Name="BackdropSwirl1">
-                <Border.Background>
-                    <ImageBrush ImageSource="{x:Bind Playback.CurrentCover, Mode=OneWay}" Stretch="UniformToFill" />
-                </Border.Background>
-            </Border>
-            <Border x:Name="BackdropSwirl2" Opacity="0.6">
-                <Border.Background>
-                    <ImageBrush ImageSource="{x:Bind Playback.CurrentCover, Mode=OneWay}" Stretch="UniformToFill">
-                        <ImageBrush.RelativeTransform>
-                            <ScaleTransform ScaleX="-1" CenterX="0.5" />
-                        </ImageBrush.RelativeTransform>
-                    </ImageBrush>
-                </Border.Background>
-            </Border>
-            <Border x:Name="BackdropSwirl3" Opacity="0.4">
-                <Border.Background>
-                    <ImageBrush ImageSource="{x:Bind Playback.CurrentCover, Mode=OneWay}" Stretch="UniformToFill">
-                        <ImageBrush.RelativeTransform>
-                            <ScaleTransform ScaleY="-1" CenterY="0.5" />
-                        </ImageBrush.RelativeTransform>
-                    </ImageBrush>
-                </Border.Background>
-            </Border>
+        <Canvas SizeChanged="BackdropLayer_SizeChanged">
+            <controls:FadingCover x:Name="BackdropSwirl1" TransitionMilliseconds="600"
+                                  Source="{x:Bind Playback.CurrentCover, Mode=OneWay}" />
+            <controls:FadingCover x:Name="BackdropSwirl2" Opacity="0.6" TransitionMilliseconds="600"
+                                  Source="{x:Bind Playback.CurrentCover, Mode=OneWay}">
+                <controls:FadingCover.ImageTransform>
+                    <ScaleTransform ScaleX="-1" CenterX="0.5" />
+                </controls:FadingCover.ImageTransform>
+            </controls:FadingCover>
+            <controls:FadingCover x:Name="BackdropSwirl3" Opacity="0.4" TransitionMilliseconds="600"
+                                  Source="{x:Bind Playback.CurrentCover, Mode=OneWay}">
+                <controls:FadingCover.ImageTransform>
+                    <ScaleTransform ScaleY="-1" CenterY="0.5" />
+                </controls:FadingCover.ImageTransform>
+            </controls:FadingCover>
         </Canvas>
         <Border>
             <Border.Background>
@@ -73,7 +64,7 @@
                     <Grid x:Name="CoverFrame" Width="600" Height="600" CornerRadius="12" Background="{StaticResource CoverPlaceholderBrush}">
                         <FontIcon Glyph="&#xE8D6;" FontSize="96" Foreground="{StaticResource SecondaryTextBrush}" />
                         <!-- Diisi dari kode dengan cover resolusi besar (lihat LoadLargeCoverAsync) -->
-                        <controls:FadingCover x:Name="LargeCover" CornerRadius="12" />
+                        <controls:FadingCover x:Name="LargeCover" CornerRadius="12" TransitionMilliseconds="360" />
                     </Grid>
                 </Viewbox>
 
