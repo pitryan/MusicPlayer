@@ -17,9 +17,9 @@
                 <Setter Property="FontFamily" Value="{StaticResource MusicTextFamily}" />
             </Style>
 
-            <x:Double x:Key="LibraryHeadingSize">22</x:Double>
-            <x:Double x:Key="CollectionTitleSize">30</x:Double>
-            <x:Double x:Key="AlbumArtistSize">23</x:Double>
+            <x:Double x:Key="LibraryHeadingSize">18</x:Double>
+            <x:Double x:Key="CollectionTitleSize">27</x:Double>
+            <x:Double x:Key="AlbumArtistSize">24</x:Double>
             <x:Double x:Key="MusicTitleSize">14</x:Double>
             <x:Double x:Key="MusicMetadataSize">13</x:Double>
             <x:Double x:Key="CompactMetadataSize">12</x:Double>
@@ -52,27 +52,48 @@
 
             <!-- Palet warna ala Apple Music -->
             <SolidColorBrush x:Key="AccentRedBrush" Color="#FFFA2D48" />
-            <Color x:Key="SidebarSurfaceColor">#FF262628</Color>
-            <Color x:Key="ContentSurfaceColor">#FF1C1C1E</Color>
+            <Color x:Key="SidebarSurfaceColor">#FF242426</Color>
+            <Color x:Key="ContentSurfaceColor">#FF202022</Color>
             <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="{StaticResource SidebarSurfaceColor}" />
             <SolidColorBrush x:Key="ContentBackgroundBrush" Color="{StaticResource ContentSurfaceColor}" />
-            <SolidColorBrush x:Key="TopBarBackgroundBrush" Color="#FF232325" />
-            <SolidColorBrush x:Key="LcdBackgroundBrush" Color="#FF323235" />
+            <SolidColorBrush x:Key="TopBarBackgroundBrush" Color="#FF28282A" />
+            <SolidColorBrush x:Key="LcdBackgroundBrush" Color="#FF39393C" />
             <SolidColorBrush x:Key="SurfaceDividerBrush" Color="#19FFFFFF" />
             <!-- Transparan supaya warna hover dan seleksi tetap terlihat di balik baris. -->
-            <SolidColorBrush x:Key="TrackStripeBrush" Color="#0CFFFFFF" />
+            <SolidColorBrush x:Key="TrackStripeBrush" Color="#09FFFFFF" />
             <SolidColorBrush x:Key="CoverPlaceholderBrush" Color="#FF39393D" />
-            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#B3FFFFFF" />
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#ADFFFFFF" />
 
-            <x:Double x:Key="SidebarWidth">248</x:Double>
-            <x:Double x:Key="LibraryHeaderHeight">56</x:Double>
+            <x:Double x:Key="SidebarWidth">288</x:Double>
+            <x:Double x:Key="LibraryHeaderHeight">48</x:Double>
             <x:Double x:Key="TrackRowHeight">48</x:Double>
             <x:Double x:Key="ArtworkRowHeight">56</x:Double>
             <Thickness x:Key="TileMargin">0,0,24,24</Thickness>
+            <x:Double x:Key="ToolbarHeight">65</x:Double>
+            <x:Double x:Key="NowPlayingMaxWidth">628</x:Double>
+            <CornerRadius x:Key="ActionCornerRadius">5</CornerRadius>
+
+            <Style x:Key="LibraryHeaderStyle" TargetType="Grid">
+                <Setter Property="MinHeight" Value="{StaticResource LibraryHeaderHeight}" />
+                <Setter Property="Background" Value="{StaticResource TopBarBackgroundBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource SurfaceDividerBrush}" />
+                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                <Setter Property="Padding" Value="24,0" />
+            </Style>
+
+            <Style x:Key="ToolbarToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="6,4" />
+                <Setter Property="MinWidth" Value="40" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="CornerRadius" Value="{StaticResource ActionCornerRadius}" />
+            </Style>
+
             <Style x:Key="CollectionActionStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
-                <Setter Property="MinHeight" Value="38" />
-                <Setter Property="Padding" Value="20,7" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="18,4" />
+                <Setter Property="CornerRadius" Value="{StaticResource ActionCornerRadius}" />
             </Style>
 
             <!--
@@ -161,7 +182,8 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="3" />
                 <Setter Property="MinWidth" Value="40" />
-                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="CornerRadius" Value="{StaticResource ActionCornerRadius}" />
             </Style>
 
             <!-- Badge kualitas kecil (ikon dan teks, tanpa kotak seperti Apple Music): "Hi-Res", "Lossless", atau codec lossy -->
@@ -171,7 +193,8 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="CornerRadius" Value="3" />
                 <Setter Property="Padding" Value="1,0,3,1" />
-                <Setter Property="FontSize" Value="11" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="Foreground" Value="#CCFFFFFF" />

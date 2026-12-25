@@ -102,7 +102,7 @@
                 HorizontalAlignment="Center" />
             <TextBlock
                 x:Name="EmptyDetail"
-                Text="Add a music folder in Settings (the gear icon at the bottom left)."
+                Text="Add a music folder in Settings."
                 HorizontalAlignment="Center"
                 Foreground="{StaticResource SecondaryTextBrush}" />
         </StackPanel>

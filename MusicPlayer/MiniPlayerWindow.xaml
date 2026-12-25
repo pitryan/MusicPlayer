@@ -45,7 +45,6 @@
                     Foreground="{StaticResource SecondaryTextBrush}" />
                 <controls:QualityBadge
                     x:Name="Badge"
-                    IsCompact="True"
                     HorizontalAlignment="Center"
                     Margin="0,2,0,0"
                     SizeChanged="TitleBarArea_SizeChanged" />

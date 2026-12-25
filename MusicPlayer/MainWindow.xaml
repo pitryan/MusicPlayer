@@ -14,6 +14,7 @@
     <NavigationView
         x:Name="NavView"
         PaneDisplayMode="Left"
+        SizeChanged="NavView_SizeChanged"
         OpenPaneLength="{StaticResource SidebarWidth}"
         IsBackButtonVisible="Collapsed"
         IsPaneToggleButtonVisible="False"
@@ -38,7 +39,7 @@
             MiniPlayer, layar penuh) di kanan, kotak pencarian tepat di bawahnya. Tombol back ada di kiri atas halaman.
         -->
         <NavigationView.PaneHeader>
-            <Grid Width="{StaticResource SidebarWidth}" Height="56" Padding="16,12,12,0" ColumnSpacing="10">
+            <Grid Width="{x:Bind NavView.OpenPaneLength, Mode=OneWay}" Height="44" Padding="16,0,12,0" ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -48,7 +49,7 @@
                 <Viewbox Width="20" Height="20" VerticalAlignment="Center">
                     <PathIcon Data="F1 M0.9,8.3 A1.3,1.3 0 0 1 3.5,8.3 V11.7 A1.3,1.3 0 0 1 0.9,11.7 Z M4.8,5.8 A1.3,1.3 0 0 1 7.4,5.8 V14.2 A1.3,1.3 0 0 1 4.8,14.2 Z M8.7,3.3 A1.3,1.3 0 0 1 11.3,3.3 V16.7 A1.3,1.3 0 0 1 8.7,16.7 Z M12.6,5.8 A1.3,1.3 0 0 1 15.2,5.8 V14.2 A1.3,1.3 0 0 1 12.6,14.2 Z M16.5,8.3 A1.3,1.3 0 0 1 19.1,8.3 V11.7 A1.3,1.3 0 0 1 16.5,11.7 Z" Foreground="{StaticResource AccentRedBrush}" />
                 </Viewbox>
-                <TextBlock Grid.Column="1" Text="MusicPlayer" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="MusicPlayer" FontSize="{StaticResource MusicTitleSize}" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <Button
                     Grid.Column="2"
                     Padding="8,4"
@@ -136,30 +137,6 @@
                     <FontIcon Glyph="&#xE8EC;" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
-            <!-- Pemeriksaan kualitas sumber: hi-res hasil upsampling, lossless dari MP3/AAC -->
-            <NavigationViewItem Content="Quality Check" Tag="quality">
-                <NavigationViewItem.Icon>
-                    <FontIcon Glyph="&#xE9D9;" />
-                </NavigationViewItem.Icon>
-            </NavigationViewItem>
-            <!-- File di folder musik yang tidak diperlukan lagi: padding FLAC, cover dobel, .lrc yang salah nama, backup -->
-            <NavigationViewItem Content="Library Health" Tag="health">
-                <NavigationViewItem.Icon>
-                    <FontIcon Glyph="&#xE95E;" />
-                </NavigationViewItem.Icon>
-            </NavigationViewItem>
-            <!-- Nama folder dan file library disusun ulang dari tag: artis utama (dengan romaji), album, nomor judul -->
-            <NavigationViewItem Content="Organize Files" Tag="organize">
-                <NavigationViewItem.Icon>
-                    <FontIcon Glyph="&#xE8B7;" />
-                </NavigationViewItem.Icon>
-            </NavigationViewItem>
-            <!-- Sync seluruh library dengan pemutar portabel atau kartu SD -->
-            <NavigationViewItem Content="Device" Tag="device">
-                <NavigationViewItem.Icon>
-                    <FontIcon Glyph="&#xE88E;" />
-                </NavigationViewItem.Icon>
-            </NavigationViewItem>
             <!-- Playlists, seperti Apple Music. Playlist buatan sendiri dan "New Playlist" ditambahkan dari kode
                  (RefreshPlaylistItems) tepat di bawah Favourite Songs. -->
             <NavigationViewItemHeader Content="Playlists" />
@@ -173,37 +150,70 @@
                     <FontIcon Glyph="&#xE734;" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
-            <!-- Grup "Folders" ditambahkan dari kode (RefreshFolderItems), karena isinya mengikuti Settings -->
+            <!-- Folder dari Settings disisipkan sebelum Tools. -->
+            <NavigationViewItemSeparator x:Name="ToolsSeparator" />
+            <NavigationViewItem x:Name="ToolsItem" Content="Tools" SelectsOnInvoked="False">
+                <NavigationViewItem.Icon>
+                    <SymbolIcon Symbol="Repair" />
+                </NavigationViewItem.Icon>
+                <NavigationViewItem.MenuItems>
+                    <!-- Pemeriksaan kualitas sumber: hi-res hasil upsampling, lossless dari MP3/AAC -->
+                    <NavigationViewItem Content="Quality Check" Tag="quality">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE9D9;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <!-- File di folder musik yang tidak diperlukan lagi: padding FLAC, cover dobel, .lrc yang salah nama, backup -->
+                    <NavigationViewItem Content="Library Health" Tag="health">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE95E;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <!-- Nama folder dan file library disusun ulang dari tag: artis utama (dengan romaji), album, nomor judul -->
+                    <NavigationViewItem Content="Organize Files" Tag="organize">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE8B7;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <!-- Sync seluruh library dengan pemutar portabel atau kartu SD -->
+                    <NavigationViewItem Content="Device" Tag="device">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE88E;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                </NavigationViewItem.MenuItems>
+            </NavigationViewItem>
         </NavigationView.MenuItems>
 
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="76" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
             <!--
                 Bar atas yang menyatu dengan title bar. Area kosongnya dipakai untuk menggeser jendela;
                 area yang bisa diklik (tombol dan LCD) dikecualikan lewat kode di MainWindow.xaml.cs.
-                Kolom tengah (LCD) maksimal 720 px dan selalu di tengah; kalau jendela sempit, LCD ikut menyusut.
+                Lebar LCD mengikuti ruang yang tersisa di antara kedua grup tombol.
             -->
             <Grid
                 x:Name="TopBar"
+                Height="{StaticResource ToolbarHeight}"
                 Background="{StaticResource TopBarBackgroundBrush}"
                 BorderBrush="{StaticResource SurfaceDividerBrush}"
                 BorderThickness="0,0,0,1"
                 SizeChanged="TopBar_SizeChanged">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="240" />
-                    <ColumnDefinition Width="3*" MaxWidth="720" />
-                    <ColumnDefinition Width="*" MinWidth="240" />
+                    <ColumnDefinition Width="*" MinWidth="220" />
+                    <ColumnDefinition Width="3*" MaxWidth="{StaticResource NowPlayingMaxWidth}" />
+                    <ColumnDefinition Width="*" MinWidth="220" />
                     <ColumnDefinition x:Name="CaptionButtonsColumn" Width="138" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel
                     x:Name="TransportPanel"
                     Orientation="Horizontal"
-                    Spacing="8"
+                    Spacing="4"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">
                     <!--
@@ -212,34 +222,26 @@
                     -->
                     <ToggleButton
                         x:Name="ShuffleToggle"
-                        Padding="8"
-                        MinWidth="40"
-                        MinHeight="40"
-                        Background="Transparent"
-                        BorderThickness="0"
+                        Style="{StaticResource ToolbarToggleStyle}"
                         IsChecked="{x:Bind Playback.IsShuffle, Mode=OneWay}"
                         Click="ShuffleToggle_Click"
                         AutomationProperties.Name="Shuffle"
                         ToolTipService.ToolTip="Shuffle">
-                        <Viewbox Width="23" Height="23">
+                        <Viewbox Width="19" Height="19">
                             <Grid Width="20" Height="20">
                                 <PathIcon Data="F1 M15.7803 3.71967C15.4874 3.42678 15.0126 3.42678 14.7197 3.71967C14.4268 4.01256 14.4268 4.48744 14.7197 4.78033L15.4735 5.53419C12.3828 5.81153 10.5945 7.72788 8.99886 9.43788L8.9517 9.48841C7.18821 11.3779 5.6408 13.0002 2.75 13.0002C2.33579 13.0002 2 13.336 2 13.7502C2 14.1645 2.33579 14.5002 2.75 14.5002C6.32656 14.5002 8.27635 12.4108 10.0011 10.5624L10.0483 10.5119C11.628 8.81932 13.0343 7.34116 15.388 7.05139L14.7197 7.71975C14.4268 8.01265 14.4268 8.48752 14.7197 8.78041C15.0126 9.07331 15.4874 9.07331 15.7803 8.78041L17.7804 6.78037C18.0733 6.48748 18.0733 6.0126 17.7804 5.71971L15.7803 3.71967ZM2.75 5.50024C5.52864 5.50024 7.32539 6.76133 8.79759 8.19071C8.63182 8.36517 8.47131 8.53728 8.31508 8.70481L8.22064 8.80606C8.06689 8.97079 7.9169 9.13088 7.76961 9.2859C6.41908 7.97133 4.98663 7.00024 2.75 7.00024C2.33579 7.00024 2 6.66446 2 6.25024C2 5.83603 2.33579 5.50024 2.75 5.50024ZM15.4735 14.4658C13.1281 14.2554 11.5327 13.1011 10.2024 11.8095C10.3682 11.635 10.5288 11.4628 10.685 11.2953L10.7794 11.1941C10.9331 11.0294 11.0831 10.8693 11.2304 10.7143C12.399 11.8518 13.6289 12.7321 15.388 12.9486L14.7197 12.2802C14.4268 11.9874 14.4268 11.5125 14.7197 11.2196C15.0126 10.9267 15.4874 10.9267 15.7803 11.2196L17.7804 13.2196C18.0733 13.5125 18.0733 13.9874 17.7804 14.2803L15.7803 16.2803C15.4874 16.5732 15.0126 16.5732 14.7197 16.2803C14.4268 15.9874 14.4268 15.5126 14.7197 15.2197L15.4735 14.4658Z" />
                             </Grid>
                         </Viewbox>
                     </ToggleButton>
-                    <controls:TransportButtons />
+                    <controls:TransportButtons IconSize="22" />
                     <ToggleButton
                         x:Name="RepeatToggle"
-                        Padding="8"
-                        MinWidth="40"
-                        MinHeight="40"
-                        Background="Transparent"
-                        BorderThickness="0"
+                        Style="{StaticResource ToolbarToggleStyle}"
                         IsChecked="{x:Bind Playback.IsRepeatOn, Mode=OneWay}"
                         Click="RepeatToggle_Click"
                         AutomationProperties.Name="Repeat"
                         ToolTipService.ToolTip="Repeat: off, all, or one">
-                        <Viewbox Width="23" Height="23">
+                        <Viewbox Width="19" Height="19">
                             <Grid Width="20" Height="20">
                                 <PathIcon
                                     Data="F1 M15.7505 6.01C15.9298 6.01 16.0944 6.07292 16.2234 6.17788C17.3113 7.09184 18.0029 8.46516 18.0029 10C18.0029 12.6888 15.8806 14.8818 13.2198 14.9954L13.0029 15H8.56105L9.7808 16.2197C10.0471 16.4859 10.0713 16.9026 9.85341 17.1962L9.7808 17.2803C9.51453 17.5466 9.09787 17.5708 8.80425 17.3529L8.72014 17.2803L6.22014 14.7803C5.95387 14.5141 5.92966 14.0974 6.14752 13.8038L6.22014 13.7197L8.72014 11.2197C9.01303 10.9268 9.4879 10.9268 9.7808 11.2197C10.0471 11.4859 10.0713 11.9026 9.85341 12.1962L9.7808 12.2803L8.56105 13.5H13.0029C14.8714 13.5 16.398 12.0357 16.4977 10.192L16.5029 10C16.5029 8.91885 16.0127 7.95219 15.2424 7.31017C15.094 7.17538 15.0005 6.97861 15.0005 6.76C15.0005 6.34579 15.3363 6.01 15.7505 6.01ZM10.2201 2.71967C10.4864 2.4534 10.9031 2.4292 11.1967 2.64705L11.2808 2.71967L13.7808 5.21967L13.8534 5.30379C14.0471 5.56478 14.0495 5.92299 13.8606 6.18638L13.7808 6.28033L11.2808 8.78033L11.1967 8.85295C10.9357 9.0466 10.5775 9.04899 10.3141 8.86012L10.2201 8.78033L10.1475 8.69621C9.95387 8.43522 9.95148 8.07701 10.1403 7.81362L10.2201 7.71967L11.439 6.5H6.99805C5.12948 6.5 3.60292 7.96428 3.50323 9.80796L3.49805 10C3.49805 11.0831 3.99006 12.0514 4.76278 12.6934C4.90897 12.8289 5.00047 13.0238 5.00047 13.24C5.00047 13.6542 4.66468 13.99 4.25047 13.99C4.05918 13.99 3.88462 13.9184 3.75213 13.8005C2.67913 12.8872 1.99805 11.5232 1.99805 10C1.99805 7.31125 4.12035 5.11818 6.78116 5.00462L6.99805 5H11.439L10.2201 3.78033L10.1475 3.69621C9.92966 3.4026 9.95387 2.98594 10.2201 2.71967Z"
@@ -259,31 +261,31 @@
                     RightTapped="LcdBorder_RightTapped"
                     PointerEntered="LcdBorder_PointerEntered"
                     PointerExited="LcdBorder_PointerExited"
-                    Height="60"
+                    Height="54"
                     VerticalAlignment="Center"
-                    CornerRadius="8"
+                    CornerRadius="{StaticResource ActionCornerRadius}"
                     Background="{StaticResource LcdBackgroundBrush}"
                     BorderBrush="#14FFFFFF"
                     BorderThickness="1">
                     <!-- Cover dan teks LCD berganti secara terpisah saat gambarnya siap. -->
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="58" />
+                            <ColumnDefinition Width="52" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Arahkan kursor ke cover: cover diburamkan dan ikon MiniPlayer muncul. Klik untuk membuka MiniPlayer. -->
                         <Grid
                             Background="{StaticResource CoverPlaceholderBrush}"
-                            CornerRadius="7,0,0,7"
+                            CornerRadius="4,0,0,4"
                             ToolTipService.ToolTip="MiniPlayer"
                             PointerEntered="LcdCover_PointerEntered"
                             PointerExited="LcdCover_PointerExited"
                             Tapped="LcdCover_Tapped">
                             <FontIcon Glyph="&#xE8D6;" FontSize="20" Foreground="{StaticResource SecondaryTextBrush}" />
-                            <controls:FadingCover CornerRadius="7,0,0,7" Source="{x:Bind Playback.CurrentCover, Mode=OneWay}" />
+                            <controls:FadingCover CornerRadius="4,0,0,4" Source="{x:Bind Playback.CurrentCover, Mode=OneWay}" />
                             <!-- Acrylic memburamkan cover di belakangnya. Ikon: Fluent UI System Icons (MIT). -->
-                            <Grid x:Name="LcdCoverOverlay" CornerRadius="7,0,0,7" Visibility="Collapsed">
+                            <Grid x:Name="LcdCoverOverlay" CornerRadius="4,0,0,4" Visibility="Collapsed">
                                 <Grid.Background>
                                     <AcrylicBrush TintColor="#FF000000" TintOpacity="0.35" FallbackColor="#B3000000" />
                                 </Grid.Background>
@@ -307,22 +309,22 @@
                             di kanan. Garis progres tipis menempel di tepi bawah; waktu baru muncul saat kursor di atas LCD.
                         -->
                         <Grid Grid.Column="1" Visibility="{x:Bind helpers:Formatters.CollapsedIfNull(Playback.CurrentTrack), Mode=OneWay}">
-                            <Grid Padding="8,4,8,10">
+                            <Grid Padding="6,3,6,9">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition x:Name="LcdQualityColumn" Width="88" />
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition x:Name="LcdActionsColumn" Width="88" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="*" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
                                 <!-- Badge kualitas; diklik untuk melihat detail format dan jalur output -->
-                                <controls:QualityBadge HorizontalAlignment="Left" VerticalAlignment="Center" IsCompact="True" />
+                                <controls:QualityBadge x:Name="LcdQuality" HorizontalAlignment="Left" VerticalAlignment="Center" />
                                 <controls:MarqueeText
                                     Grid.Column="1"
                                     Text="{x:Bind Playback.TitleText, Mode=OneWay}"
-                                    FontSize="{StaticResource MusicTitleSize}"
+                                    FontSize="{StaticResource MusicMetadataSize}"
                                     FontWeight="SemiBold"
                                     VerticalAlignment="Center" />
                                 <!-- Menu yang sama dengan klik kanan di LCD -->
@@ -375,7 +377,7 @@
                                     Grid.Row="1"
                                     Grid.Column="1"
                                     Text="{x:Bind Playback.SubtitleText, Mode=OneWay}"
-                                    FontSize="{StaticResource MusicMetadataSize}"
+                                    FontSize="{StaticResource CompactMetadataSize}"
                                     Foreground="{StaticResource SecondaryTextBrush}"
                                     VerticalAlignment="Center" />
                                 <TextBlock
@@ -438,11 +440,7 @@
                              panel mana yang terbuka. Ikon: comment_quote dari Fluent UI System Icons (MIT). -->
                         <ToggleButton
                             x:Name="LyricsToggle"
-                            Padding="8"
-                            MinWidth="40"
-                            MinHeight="40"
-                            Background="Transparent"
-                            BorderThickness="0"
+                            Style="{StaticResource ToolbarToggleStyle}"
                             AutomationProperties.Name="Lyrics"
                             ToolTipService.ToolTip="Lyrics"
                             Click="LyricsToggle_Click">
@@ -450,11 +448,7 @@
                         </ToggleButton>
                         <ToggleButton
                             x:Name="QueueToggle"
-                            Padding="8"
-                            MinWidth="40"
-                            MinHeight="40"
-                            Background="Transparent"
-                            BorderThickness="0"
+                            Style="{StaticResource ToolbarToggleStyle}"
                             AutomationProperties.Name="Playing Next"
                             ToolTipService.ToolTip="Playing Next"
                             Click="QueueToggle_Click">

@@ -10,11 +10,7 @@
 
     <Button
         x:Name="TimerButton"
-        Padding="8"
-        MinWidth="40"
-        MinHeight="40"
-        Background="Transparent"
-        BorderThickness="0"
+        Style="{StaticResource TransportButtonStyle}"
         AutomationProperties.Name="Sleep Timer"
         ToolTipService.ToolTip="Sleep Timer">
         <StackPanel Orientation="Horizontal" Spacing="6">

@@ -9,7 +9,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:MusicPlayer.Controls">
-    <Grid MinHeight="{StaticResource LibraryHeaderHeight}" Padding="32,0">
+    <Grid Style="{StaticResource LibraryHeaderStyle}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="2*" />
@@ -37,6 +37,5 @@
                 Foreground="{StaticResource SecondaryTextBrush}" />
             <controls:LibraryViewMenu Grid.Column="1" x:Name="ViewOptions" Visibility="Collapsed" />
         </Grid>
-        <Rectangle Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Fill="{StaticResource SurfaceDividerBrush}" Margin="-32,0" />
     </Grid>
 </UserControl>

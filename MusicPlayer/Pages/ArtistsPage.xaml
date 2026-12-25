@@ -253,7 +253,7 @@
             <TextBlock x:Name="EmptyTitle" Text="No artists yet" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
             <TextBlock
                 x:Name="EmptyDetail"
-                Text="Add a music folder in Settings (the gear icon at the bottom left)."
+                Text="Add a music folder in Settings."
                 Foreground="{StaticResource SecondaryTextBrush}" />
         </StackPanel>
     </Grid>

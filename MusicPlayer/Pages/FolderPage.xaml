@@ -11,7 +11,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid MinHeight="{StaticResource LibraryHeaderHeight}" Padding="32,0" BorderBrush="{StaticResource SurfaceDividerBrush}" BorderThickness="0,0,0,1">
+        <Grid Style="{StaticResource LibraryHeaderStyle}">
             <controls:LibraryViewMenu x:Name="ViewMenu" HorizontalAlignment="Right" VerticalAlignment="Center" />
         </Grid>
     <!-- Kepala halaman (jalur, subfolder) ikut ter-scroll bersama daftar lagu -->

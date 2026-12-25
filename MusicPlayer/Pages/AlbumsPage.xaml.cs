@@ -70,7 +70,7 @@ public sealed partial class AlbumsPage : Page
     private void LoadAlbums()
     {
         EmptyTitle.Text = "No albums yet";
-        EmptyDetail.Text = "Add a music folder in Settings (the gear icon at the bottom left).";
+        EmptyDetail.Text = "Add a music folder in Settings.";
 
         if (_mode == RecentlyPlayedMode)
         {

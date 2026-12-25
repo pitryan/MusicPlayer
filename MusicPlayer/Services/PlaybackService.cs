@@ -289,7 +289,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         private set => SetProperty(ref _qualityBadgeText, value);
     }
 
-    /// <summary>Versi pendek untuk LCD: "Hi-Res", "Lossless", "MP3", atau "AAC".</summary>
+    /// <summary>Label layar penuh: "Hi-Res", "Lossless", "MP3", atau "AAC".</summary>
     public string QualityShortText
     {
         get => _qualityShortText;
@@ -554,14 +554,10 @@ public sealed class PlaybackService : ObservableObject, IDisposable
             if (!SetProperty(ref _qualityKind, value))
                 return;
 
-            OnPropertyChanged(nameof(IsHiResQuality));
-            OnPropertyChanged(nameof(IsLosslessQuality));
             OnPropertyChanged(nameof(IsLossyQuality));
         }
     }
 
-    public bool IsHiResQuality => QualityKind == QualityKind.HiRes;
-    public bool IsLosslessQuality => QualityKind == QualityKind.Lossless;
     public bool IsLossyQuality => QualityKind == QualityKind.Lossy;
 
     /// <summary>True saat lagu benar-benar berbunyi. Menentukan ikon Play atau Pause di tombol transport.</summary>

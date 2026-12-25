@@ -86,7 +86,7 @@
                         Text="{x:Bind Playback.SubtitleText, Mode=OneWay}"
                         FontSize="{StaticResource FullScreenArtistSize}"
                         Foreground="{StaticResource SecondaryTextBrush}" />
-                    <controls:QualityBadge HorizontalAlignment="Center" Height="22" />
+                    <controls:QualityBadge ShowCodec="True" HorizontalAlignment="Center" Height="22" />
 
                     <!-- Progres lagu: klik di garis untuk lompat ke posisi itu -->
                     <Grid MaxWidth="450" ColumnSpacing="12">

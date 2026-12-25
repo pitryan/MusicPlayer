@@ -56,7 +56,14 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new SizeInt32(1400, 900));
 
         // Hitung ulang area yang bisa diklik setiap kali ukuran LCD berubah atau skala layar diganti
-        LcdBorder.SizeChanged += (_, _) => UpdateTitleBarRegions();
+        LcdBorder.SizeChanged += (_, e) =>
+        {
+            // Kedua sisi sama lebar supaya judul tetap di tengah saat label disembunyikan.
+            bool compact = e.NewSize.Width < 420;
+            LcdQuality.SetIconOnly(compact);
+            LcdQualityColumn.Width = LcdActionsColumn.Width = new GridLength(compact ? 52 : 88);
+            UpdateTitleBarRegions();
+        };
         // Sisa waktu sleep timer melebarkan tombol-tombol kanan
         RightButtonsPanel.SizeChanged += (_, _) => UpdateTitleBarRegions();
         TopBar.Loaded += (_, _) =>
@@ -136,6 +143,12 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Bar atas ─────────────────────────────────────────────
+
+    private void NavView_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Sisakan ruang untuk judul lagu dan kontrol pada jendela laptop.
+        NavView.OpenPaneLength = e.NewSize.Width < 1280 ? 232 : (double)Application.Current.Resources["SidebarWidth"];
+    }
 
     private void TopBar_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTitleBarRegions();
 
@@ -668,13 +681,18 @@ public sealed partial class MainWindow : Window
     }
 
     private NavigationViewItem? FindNavItem(string tag) =>
-        NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == tag);
+        NavView.MenuItems.Concat(ToolsItem.MenuItems).OfType<NavigationViewItem>()
+            .FirstOrDefault(i => i.Tag as string == tag);
 
     /// <summary>Pindah ke salah satu menu sidebar dari kode, dan menandainya terpilih.</summary>
     public void ShowSection(string tag)
     {
         if (FindNavItem(tag) is { } item)
+        {
+            if (ToolsItem.MenuItems.Contains(item))
+                ToolsItem.IsExpanded = true;
             NavView.SelectedItem = item;
+        }
         NavigateToSection(tag);
     }
 
@@ -716,8 +734,9 @@ public sealed partial class MainWindow : Window
             _folderMenuItems.Add(item);
         }
 
+        int index = NavView.MenuItems.IndexOf(ToolsSeparator);
         foreach (object item in _folderMenuItems)
-            NavView.MenuItems.Add(item);
+            NavView.MenuItems.Insert(index++, item);
     }
 
     /// <summary>
@@ -727,6 +746,9 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void NavView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
+        if (args.InvokedItemContainer == ToolsItem)
+            return;
+
         string tag = args.IsSettingsInvoked
             ? "settings"
             : args.InvokedItemContainer?.Tag as string ?? "songs";
