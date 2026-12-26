@@ -13,7 +13,7 @@
     Title="MusicPlayer">
 
     <!-- KeyboardAcceleratorPlacementMode Hidden: tanpa ini WinUI memunculkan kotak "Esc" di dekat kursor -->
-    <Grid Background="#FF1C1C1C" KeyboardAcceleratorPlacementMode="Hidden">
+    <Grid x:Name="PlayerRoot" Background="#FF1C1C1C" KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="Escape" Invoked="Escape_Invoked" />
         </Grid.KeyboardAccelerators>
@@ -24,15 +24,15 @@
              (lihat LayOutBackdrop). Kalau efek transparansi Windows dimatikan, acrylic memakai warna gelap polos (FallbackColor). -->
         <Canvas SizeChanged="BackdropLayer_SizeChanged">
             <controls:FadingCover x:Name="BackdropSwirl1" TransitionMilliseconds="600"
-                                  Source="{x:Bind Playback.CurrentCover, Mode=OneWay}" />
+                                  Source="{Binding CurrentCover, Mode=OneWay}" />
             <controls:FadingCover x:Name="BackdropSwirl2" Opacity="0.6" TransitionMilliseconds="600"
-                                  Source="{x:Bind Playback.CurrentCover, Mode=OneWay}">
+                                  Source="{Binding CurrentCover, Mode=OneWay}">
                 <controls:FadingCover.ImageTransform>
                     <ScaleTransform ScaleX="-1" CenterX="0.5" />
                 </controls:FadingCover.ImageTransform>
             </controls:FadingCover>
             <controls:FadingCover x:Name="BackdropSwirl3" Opacity="0.4" TransitionMilliseconds="600"
-                                  Source="{x:Bind Playback.CurrentCover, Mode=OneWay}">
+                                  Source="{Binding CurrentCover, Mode=OneWay}">
                 <controls:FadingCover.ImageTransform>
                     <ScaleTransform ScaleY="-1" CenterY="0.5" />
                 </controls:FadingCover.ImageTransform>
@@ -70,11 +70,11 @@
 
                 <StackPanel Grid.Row="1" MaxWidth="600" Spacing="4" HorizontalAlignment="Stretch">
                     <controls:MarqueeText
-                        Text="{x:Bind Playback.TitleText, Mode=OneWay}"
+                        Text="{Binding TitleText, Mode=OneWay}"
                         FontSize="{StaticResource FullScreenTitleSize}"
                         FontWeight="SemiBold" />
                     <controls:MarqueeText
-                        Text="{x:Bind Playback.SubtitleText, Mode=OneWay}"
+                        Text="{Binding SubtitleText, Mode=OneWay}"
                         FontSize="{StaticResource FullScreenArtistSize}"
                         Foreground="{StaticResource SecondaryTextBrush}" />
                     <controls:QualityBadge ShowCodec="True" HorizontalAlignment="Center" Height="22" />
@@ -87,7 +87,7 @@
                             <ColumnDefinition Width="Auto" MinWidth="45" />
                         </Grid.ColumnDefinitions>
                         <TextBlock
-                            Text="{x:Bind Playback.ElapsedText, Mode=OneWay}"
+                            Text="{Binding ElapsedText, Mode=OneWay}"
                             FontSize="16"
                             Foreground="{StaticResource SecondaryTextBrush}"
                             VerticalAlignment="Center" />
@@ -103,7 +103,7 @@
                         </controls:SeekBar>
                         <TextBlock
                             Grid.Column="2"
-                            Text="{x:Bind Playback.RemainingText, Mode=OneWay}"
+                            Text="{Binding RemainingText, Mode=OneWay}"
                             FontSize="16"
                             HorizontalAlignment="Right"
                             Foreground="{StaticResource SecondaryTextBrush}"
@@ -171,7 +171,7 @@
                 <ListView
                     x:Name="FullQueueList"
                     Grid.Row="1"
-                    ItemsSource="{x:Bind Playback.UpNext}"
+                    ItemsSource="{Binding UpNext}"
                     SelectionMode="Single"
                     CanDragItems="True"
                     CanReorderItems="True"

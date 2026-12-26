@@ -123,3 +123,32 @@ menghentikan eksekusi sesaat. Hindari saat musik berjalan. Simpan hasil hanya di
 Bandingkan jumlah instance setelah beberapa siklus identik dan periksa jalur referensi ke akar GC.
 Angka `last_collection` mencerminkan GC terakhir. Byte wrapper .NET tidak mencakup seluruh alokasi native
 WinUI. Jika alat memperingatkan buffer dapat kehilangan event, laporkan keterbatasan itu.
+
+## Uji regresi jendela pemutar
+
+Pakai Release x64 dengan pemutaran dijeda. Setelah jendela utama siap, ambil sampel awal.
+Jalankan skenario berikut dalam proses yang sama. Kembali ke jendela utama dengan tombol ×
+di akhir setiap putaran. Ambil sampel setelah putaran ketiga dan keenam tiap skenario.
+
+| Urutan | Skenario per putaran | Jendela yang dibuat dalam enam putaran |
+|---|---|---:|
+| 1 | Buka MiniPlayer lalu tutup | 6 |
+| 2 | Buka fullscreen dari menu utama lalu tutup | 6 |
+| 3 | MiniPlayer → fullscreen → Esc ke MiniPlayer lalu tutup | 18 |
+
+Tunggu animasi selesai, perbarui `$prefix` untuk setiap sampel, lalu ambil grafik heap seperti di atas.
+Periksa juga jumlah handle dan memori privat secara terpisah.
+
+```powershell
+Select-String -Path "$prefix-heap.txt" -Pattern 'MusicPlayer\.(MiniPlayerWindow|NowPlayingWindow|Controls\.LyricsView)\s'
+Get-Process -Id $app.Id | Select-Object Id, HandleCount, PrivateMemorySize64
+```
+
+Setelah GC, jumlah kedua jenis jendela harus kembali ke nol. Jumlah `LyricsView` harus kembali
+ke nilai awal karena jendela utama juga memiliki satu panel lirik. Jika tetap bertambah, periksa
+langganan `Window.Closed`, `Window.Activated` dari x:Bind pada Window, dan `DispatcherQueueTimer.Tick`.
+Periksa pertumbuhan handle walaupun objek .NET sudah dilepas.
+
+Ulangi sambil mengganti panel lirik dan antrean, termasuk menutup pemutar sebelum animasi selesai.
+Pastikan hanya satu pemutar terlihat, jendela utama kembali setelah ×, serta judul panjang, artis,
+sampul, waktu dan daftar antrean mengikuti perubahan lagu. Jangan memicu GC paksa saat audio berjalan.
