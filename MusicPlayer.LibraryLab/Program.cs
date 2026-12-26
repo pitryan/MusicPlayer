@@ -1,6 +1,13 @@
 using System.Text;
 using MusicPlayer.Library;
 
+// Jangan membuka database atau memulai scanner saat mengukur retensi cache.
+if (args is ["--profile-artwork"])
+{
+    Environment.ExitCode = ArtworkProfile.Run();
+    return;
+}
+
 // UTF-16 supaya path dan judul berhuruf Jepang/Korea/Mandarin tampil dengan benar
 Console.InputEncoding = Encoding.Unicode;
 Console.OutputEncoding = Encoding.Unicode;
