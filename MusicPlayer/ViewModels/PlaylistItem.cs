@@ -59,12 +59,12 @@ public sealed class PlaylistItem : ObservableObject
         var paths = Summary.CoverTrackPaths;
         // Mozaik memakai separuh ukuran untuk setiap kotak kecilnya
         int pixels = paths.Count >= 4 ? CoverPixelWidth / 2 : CoverPixelWidth;
-        if (paths.Count >= 1) Cover1 = await CoverCache.GetAsync(paths[0], pixels);
+        if (paths.Count >= 1) await CoverCache.BindAsync(this, paths[0], pixels, image => Cover1 = image, slot: 1);
         if (paths.Count >= 4)
         {
-            Cover2 = await CoverCache.GetAsync(paths[1], pixels);
-            Cover3 = await CoverCache.GetAsync(paths[2], pixels);
-            Cover4 = await CoverCache.GetAsync(paths[3], pixels);
+            await CoverCache.BindAsync(this, paths[1], pixels, image => Cover2 = image, slot: 2);
+            await CoverCache.BindAsync(this, paths[2], pixels, image => Cover3 = image, slot: 3);
+            await CoverCache.BindAsync(this, paths[3], pixels, image => Cover4 = image, slot: 4);
         }
     }
 }

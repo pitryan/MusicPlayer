@@ -123,15 +123,14 @@ public sealed partial class ArtistPage : Page
     private async Task LoadImagesAsync(ArtistOverview overview)
     {
         var photoAlbum = overview.LatestRelease ?? overview.AppearsOn.FirstOrDefault();
-        var photo = photoAlbum is null ? null : await CoverCache.GetAsync(photoAlbum.CoverTrackPath, BannerPixelWidth);
-        var latest = overview.LatestRelease is null ? null : await CoverCache.GetAsync(overview.LatestRelease.CoverTrackPath, LatestCoverPixelWidth);
-
-        // Halaman sudah pindah ke artis lain selama cover dimuat
-        if (!ReferenceEquals(overview, _overview))
-            return;
-
-        BannerImage.Source = photo;
-        LatestCoverBrush.ImageSource = latest;
+        CoverCache.Unbind(this);
+        BannerImage.Source = null;
+        LatestCoverBrush.ImageSource = null;
+        if (photoAlbum is not null)
+            await CoverCache.BindAsync(this, photoAlbum.CoverTrackPath, BannerPixelWidth, image => BannerImage.Source = image);
+        if (ReferenceEquals(overview, _overview) && overview.LatestRelease is { } latest)
+            await CoverCache.BindAsync(this, latest.CoverTrackPath, LatestCoverPixelWidth,
+                image => LatestCoverBrush.ImageSource = image, slot: 1);
     }
 
     private void Favourites_Changed(object? sender, EventArgs e) => TrackRow.RefreshFavourites(_topRows);

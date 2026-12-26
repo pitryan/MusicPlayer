@@ -116,13 +116,14 @@ public sealed class TagEditService
             }
         }));
 
-        var saved = await ReloadAsync(paths, failed);
-
+        // Penulisan sudah selesai. Jangan menunggu pemindaian ulang untuk membatalkan gambar lama.
         if (pictures is not null)
-            _invalidateCovers(saved.Select(t => t.FilePath));
+            _invalidateCovers(paths.Except(failed.Select(f => f.Path), StringComparer.OrdinalIgnoreCase));
+
+        var saved = await ReloadAsync(paths, failed);
         // Data lama lagu yang sedang diputar diambil sebelum diganti, untuk dibandingkan dengan data barunya
         var playing = _playback.CurrentTrack;
-        _playback.UpdateTrackInfo(saved);
+        _playback.UpdateTrackInfo(saved, artworkChanged: pictures is not null);
         if (playing is not null && LyricsNeedReload(playing, edits, saved))
             _reloadLyrics();
 

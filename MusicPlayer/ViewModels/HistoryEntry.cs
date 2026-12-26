@@ -41,6 +41,6 @@ public sealed class HistoryEntry : ObservableObject
             return;
 
         _coverRequested = true;
-        Cover = await CoverCache.GetAsync(Track.FilePath, CoverPixelWidth);
+        await CoverCache.BindAsync(this, Track.FilePath, CoverPixelWidth, image => Cover = image);
     }
 }

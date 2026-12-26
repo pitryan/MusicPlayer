@@ -31,7 +31,13 @@ public sealed class QueueEntry : ObservableObject, IQueueEntry
     /// <summary>Data lagu baru setelah tag-nya diedit; judul dan artis di panel antrean ikut berubah.</summary>
     public void UpdateTrack(Track track)
     {
+        bool moved = !string.Equals(Track.FilePath, track.FilePath, System.StringComparison.OrdinalIgnoreCase);
         Track = track;
+        if (moved && _coverRequested)
+        {
+            _coverRequested = false;
+            EnsureCover();
+        }
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(DurationText));
@@ -55,6 +61,6 @@ public sealed class QueueEntry : ObservableObject, IQueueEntry
             return;
 
         _coverRequested = true;
-        Cover = await CoverCache.GetAsync(Track.FilePath, CoverPixelWidth);
+        await CoverCache.BindAsync(this, Track.FilePath, CoverPixelWidth, image => Cover = image);
     }
 }

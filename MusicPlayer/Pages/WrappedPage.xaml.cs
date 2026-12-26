@@ -96,27 +96,25 @@ public sealed partial class WrappedPage : Page
 
     private async void ShowTopSong(WrappedReport report)
     {
+        CoverCache.Unbind(TopSongCover);
         TopSongCover.Source = null;
         if (report.TopSongs.FirstOrDefault() is not { } top)
             return;
         TopSongTitle.Text = top.Track.DisplayTitle;
         TopSongArtist.Text = top.Track.DisplayArtist;
         TopSongPlays.Text = $"Played {Times(top.Plays)}";
-        var cover = await CoverCache.GetAsync(top.Track.FilePath, 280);
-        if (ReferenceEquals(_report, report))
-            TopSongCover.Source = cover;
+        await CoverCache.BindAsync(TopSongCover, top.Track.FilePath, 280, image => TopSongCover.Source = image);
     }
 
     private async void ShowTopArtist(WrappedReport report)
     {
+        CoverCache.Unbind(TopArtistCover);
         TopArtistCover.ImageSource = null;
         if (report.TopArtists.FirstOrDefault() is not { } top)
             return;
         TopArtistName.Text = top.DisplayName;
         TopArtistPlays.Text = $"{Plays(top.Plays)} · {Percent((double)top.Plays / report.Plays)} of your listening";
-        var cover = await CoverCache.GetAsync(top.CoverTrackPath, 280);
-        if (ReferenceEquals(_report, report))
-            TopArtistCover.ImageSource = cover;
+        await CoverCache.BindAsync(TopArtistCover, top.CoverTrackPath, 280, image => TopArtistCover.ImageSource = image);
     }
 
     private static string Times(int count) => count == 1 ? "once" : count == 2 ? "twice" : $"{count} times";

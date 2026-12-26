@@ -51,6 +51,6 @@ public sealed class WrappedItem : ObservableObject
         if (_coverRequested || _coverPath.Length == 0)
             return;
         _coverRequested = true;
-        Cover = await CoverCache.GetAsync(_coverPath, _coverWidth);
+        await CoverCache.BindAsync(this, _coverPath, _coverWidth, image => Cover = image);
     }
 }
