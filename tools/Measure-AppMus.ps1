@@ -16,6 +16,8 @@ $null = New-Item -Path $OutputDirectory -ItemType Directory -Force
 $key = '{0:yyyyMMdd-HHmmss-fff}-{1}-{2}-{3}' -f (Get-Date),$ProcessId,$build,$Scenario
 $file = Join-Path $OutputDirectory $key
 $samples = [Collections.Generic.List[object]]::new()
+$pending = [Collections.Generic.List[object]]::new()
+$checkpoint = 60
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $app.Refresh()
 $lastCpu = $app.TotalProcessorTime.TotalSeconds
@@ -27,6 +29,8 @@ while ($lastTime -lt $Seconds) {
         try {
             $values = (Get-Counter -Counter $gpuCounter -MaxSamples 1 -ErrorAction Stop).CounterSamples
             $gpu = ($values | Where-Object Status -In 0,1 | Measure-Object CookedValue -Maximum).Maximum
+            # Penghitung Windows bisa memberi angka di luar rentang meski statusnya valid.
+            if ($null -ne $gpu -and !($gpu -ge 0 -and $gpu -le 100)) { $gpu = $null }
         } catch {
             Write-Warning 'Penghitung GPU tidak tersedia. Kolom GPU akan kosong.'
             $NoGpu = $true
@@ -49,9 +53,18 @@ while ($lastTime -lt $Seconds) {
     })
     $lastCpu = $cpu
     $lastTime = $time
+    # Simpan per menit agar sampel uji panjang tetap tersedia jika terminal terputus.
+    $pending.Add($samples[-1])
+    if ($time -ge $checkpoint) {
+        $pending | Export-Csv -LiteralPath "$file.csv" -NoTypeInformation -Append
+        $pending.Clear()
+        $checkpoint = $time + 60
+    }
 }
 if (!$samples.Count) { throw 'Aplikasi berhenti sebelum sampel pertama.' }
-$samples | Export-Csv -LiteralPath "$file.csv" -NoTypeInformation
+if ($pending.Count) {
+    $pending | Export-Csv -LiteralPath "$file.csv" -NoTypeInformation -Append
+}
 $report = [ordered]@{
     Run = $key
     LogicalProcessors = $cores
