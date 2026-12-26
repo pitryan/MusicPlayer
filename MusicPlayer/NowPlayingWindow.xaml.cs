@@ -40,6 +40,8 @@ public sealed partial class NowPlayingWindow : Window
     public NowPlayingWindow(WindowId displayOf)
     {
         InitializeComponent();
+        // Binding di Grid menghindari langganan otomatis x:Bind ke Window.Activated.
+        PlayerRoot.DataContext = Playback;
         Animations.AttachButtonFeedback(LyricsToggle, QueueToggle);
         PlayerArea.SizeChanged += PlayerArea_SizeChanged;
         if (Content is UIElement root)
@@ -65,15 +67,7 @@ public sealed partial class NowPlayingWindow : Window
         Playback.PropertyChanged += OnPlaybackPropertyChanged;
         App.Lyrics.Changed += OnLyricsChanged;
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
-        Closed += (_, _) =>
-        {
-            _panels.Cancel();
-            _coverRequest++;
-            Playback.PropertyChanged -= OnPlaybackPropertyChanged;
-            App.Lyrics.Changed -= OnLyricsChanged;
-            Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
-            LyricsArea.IsActive = false; // berhenti mencari lirik untuk layar ini
-        };
+        Closed += OnClosed;
         LargeCover.Source = Playback.CurrentCover;
         _ = LoadLargeCoverAsync();
 
@@ -84,6 +78,19 @@ public sealed partial class NowPlayingWindow : Window
     }
 
     public PlaybackService Playback { get; } = App.Playback;
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        Closed -= OnClosed;
+        _panels.Cancel();
+        _coverRequest++;
+        PlayerArea.SizeChanged -= PlayerArea_SizeChanged;
+        Playback.PropertyChanged -= OnPlaybackPropertyChanged;
+        App.Lyrics.Changed -= OnLyricsChanged;
+        Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
+        LyricsArea.IsActive = false;
+        PlayerRoot.DataContext = null;
+    }
 
     private void OnPlaybackPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

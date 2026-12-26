@@ -41,6 +41,9 @@ public sealed partial class MiniPlayerWindow : Window
     public MiniPlayerWindow()
     {
         InitializeComponent();
+        // Binding di Grid menghindari langganan otomatis x:Bind ke Window.Activated.
+        PlayerRoot.DataContext = Playback;
+
         // Pertahankan ukuran ikon layar penuh saat hover agar tetap setara tombol ×.
         Animations.AttachButtonFeedback(LyricsToggle, QueueToggle);
         if (Content is UIElement root)
@@ -61,31 +64,43 @@ public sealed partial class MiniPlayerWindow : Window
             presenter.IsMinimizable = false;
         }
 
+        var appWindow = AppWindow;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(InfoArea);
-        AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
-        AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        AppWindow.TitleBar.ButtonForegroundColor = Colors.White;
+        var titleBar = appWindow.TitleBar;
+        titleBar.ButtonBackgroundColor = Colors.Transparent;
+        titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        titleBar.ButtonForegroundColor = Colors.White;
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
         PlaceWindow();
 
-        // Posisi dicatat setiap kali jendela dipindah, lalu disimpan saat ditutup. AppWindow tidak dibaca lagi
-        // di event Closed, karena saat itu jendelanya sedang dibongkar.
-        _position = AppWindow.Position;
-        AppWindow.Changed += (sender, args) =>
+        // Simpan posisi terakhir tanpa membaca ulang posisi jendela yang sedang dibongkar.
+        _position = appWindow.Position;
+        appWindow.Changed += PositionChanged;
+        Closed += OnClosed;
+
+        void PositionChanged(AppWindow sender, AppWindowChangedEventArgs args)
         {
             if (args.DidPositionChange)
                 _position = sender.Position;
-        };
-        Closed += (_, _) =>
+        }
+
+        void OnClosed(object sender, WindowEventArgs args)
         {
+            Closed -= OnClosed;
+            appWindow.Changed -= PositionChanged;
             _panels.Cancel();
             AppSettings.Set("MiniPlayerX", _position.X);
             AppSettings.Set("MiniPlayerY", _position.Y);
             Playback.UpNext.CollectionChanged -= UpNext_CollectionChanged;
             MiniLyrics.IsActive = false;
-        };
+            PlayerRoot.DataContext = null;
+
+            // Lepaskan resource native yang bertambah setiap kali MiniPlayer dibuka.
+            SystemBackdrop = null;
+            titleBar.ResetToDefault();
+        }
     }
 
     public PlaybackService Playback { get; } = App.Playback;

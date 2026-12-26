@@ -449,24 +449,28 @@ public sealed partial class MainWindow : Window
     {
         Window? previous = _replacement;
         _replacement = window;
-        window.Closed += (_, _) =>
-        {
-            // Ditutup karena diganti jendela pengganti lain: jendela utama tetap tersembunyi
-            if (!ReferenceEquals(_replacement, window))
-                return;
-
-            _replacement = null;
-            if (_isClosing)
-                return;
-
-            AppWindow.Show();
-            Activate();
-        };
+        window.Closed += Replacement_Closed;
 
         // Jendela pengganti tampil lebih dulu, supaya aplikasi tidak pernah sesaat tanpa jendela yang terlihat
         window.Activate();
         previous?.Close();
         AppWindow.Hide();
+    }
+
+    private void Replacement_Closed(object sender, WindowEventArgs args)
+    {
+        var window = (Window)sender;
+        window.Closed -= Replacement_Closed;
+        // Kalau ditutup karena berganti pemutar, jendela utama tetap tersembunyi.
+        if (!ReferenceEquals(_replacement, window))
+            return;
+
+        _replacement = null;
+        if (_isClosing)
+            return;
+
+        AppWindow.Show();
+        Activate();
     }
 
     /// <summary>

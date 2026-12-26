@@ -84,7 +84,6 @@ public sealed partial class LyricsView : UserControl
 
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TickInterval;
-        _timer.Tick += (_, _) => OnTick();
 
         Loaded += (_, _) =>
         {
@@ -161,14 +160,16 @@ public sealed partial class LyricsView : UserControl
         _isRunning = run;
         if (run)
         {
+            _timer.Tick += OnTick;
+            _timer.Start();
             _lyrics.Changed += OnLyricsChanged;
             _lyrics.AddViewer(); // bisa langsung memicu Changed, misalnya mulai mencari lirik
             Render();
-            _timer.Start();
         }
         else
         {
             _timer.Stop();
+            _timer.Tick -= OnTick;
             _lyrics.Changed -= OnLyricsChanged;
             _lyrics.RemoveViewer();
         }
@@ -428,7 +429,7 @@ public sealed partial class LyricsView : UserControl
             ScrollToActive(animate: false);
     }
 
-    private void OnTick()
+    private void OnTick(DispatcherQueueTimer sender, object args)
     {
         UpdateLoadingRing();
         UpdateActiveLine(force: false);
