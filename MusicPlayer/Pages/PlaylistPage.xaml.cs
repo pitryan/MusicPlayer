@@ -152,6 +152,7 @@ public sealed partial class PlaylistPage : Page
     private async Task LoadCoverAsync()
     {
         int version = ++_coverVersion;
+        CoverCache.Unbind(this);
         FavouritesTile.Visibility = IsFavourites ? Visibility.Visible : Visibility.Collapsed;
 
         // Cover dari album yang berbeda, dalam urutan playlist: 4 atau lebih jadi mozaik, kurang dari itu satu cover
@@ -170,21 +171,24 @@ public sealed partial class PlaylistPage : Page
         MosaicCover.Visibility = mosaic ? Visibility.Visible : Visibility.Collapsed;
         SingleCover.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
 
+        var brushes = new[] { Mosaic1, Mosaic2, Mosaic3, Mosaic4 };
+        if (!single)
+            SingleCoverBrush.ImageSource = null;
+        if (!mosaic)
+            foreach (var brush in brushes)
+                brush.ImageSource = null;
         if (single)
         {
-            var image = await CoverCache.GetAsync(paths[0], CoverPixelWidth);
-            if (version == _coverVersion)
-                SingleCoverBrush.ImageSource = image;
+            await CoverCache.BindAsync(this, paths[0], CoverPixelWidth, image => SingleCoverBrush.ImageSource = image);
         }
         else if (mosaic)
         {
-            var brushes = new[] { Mosaic1, Mosaic2, Mosaic3, Mosaic4 };
             for (int i = 0; i < 4; i++)
             {
-                var image = await CoverCache.GetAsync(paths[i], CoverPixelWidth / 2);
+                var brush = brushes[i];
+                await CoverCache.BindAsync(this, paths[i], CoverPixelWidth / 2, image => brush.ImageSource = image, slot: i);
                 if (version != _coverVersion)
                     return; // isi playlist sudah berubah lagi; cover yang lebih baru sedang dimuat
-                brushes[i].ImageSource = image;
             }
         }
     }

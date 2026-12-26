@@ -21,10 +21,14 @@ terjemahannya.
   diputar atau disimpan sebagai playlist.
 - **Lirik**: dari tag, file `.lrc`, atau [LRCLIB](https://lrclib.net). Ada editor lirik, dan lapisan cara baca
   (romaji, pinyin) serta terjemahan yang bisa dinyalakan atau dimatikan.
+  Saat **Save downloaded lyrics as .lrc files** aktif, AppMus menyimpan lirik sinkron di sebelah lagu
+  tanpa menimpa file yang ada. Salinan cache dibuang setelah waktu, teks dan lapisan lirik cocok
+  dengan file yang dibaca kembali. Duplikat lama diperiksa saat lirik dibuka.
 - **Tag dan artwork**: editor tag, pencarian di MusicBrainz, cover dari Cover Art Archive, dan keterangan artis dari
   MusicBrainz, Wikidata, dan Wikipedia.
   **Change Artwork** menampilkan resolusi asli, format, dan ukuran file cover sekarang dan cover yang dipilih, supaya
-  keduanya bisa dibandingkan sebelum disimpan.
+  keduanya bisa dibandingkan sebelum disimpan. Setelah penyimpanan berhasil, semua ukuran cover lama
+  di cache lagu itu dibuang dan tampilan yang menggunakannya meminta gambar baru.
   **Change Artwork** juga dapat mengganti cover JPEG/PNG lama yang merusak panjang blok FLAC karena melewati batas 16 MiB,
   jika batas gambar dan struktur file dapat diverifikasi. Pemulihan dilakukan pada salinan sementara tanpa encode ulang
   audio; gambar lain tetap dipertahankan. Setelah artwork diganti atau dihapus, padding FLAC dibuang agar ruang bekas
@@ -77,7 +81,7 @@ dotnet test MusicPlayer.Audio.Tests
 Semua data disimpan di folder data package (`%LOCALAPPDATA%\Packages\<nama package>\LocalState`):
 
 - `library.db`: daftar folder dan lagu, riwayat putar, favorit, playlist, dan hasil Quality Check.
-- `Lyrics\`: lirik dari LRCLIB yang sudah pernah diunduh.
+- `Lyrics\` menyimpan teks biasa, hasil yang belum tersimpan sebagai file lokal, serta status pencarian.
 - `Logs\crash.log`: error yang membuat aplikasi tertutup.
 
 Lokasi database dan crash log juga ditampilkan di Settings → About.

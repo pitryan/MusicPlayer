@@ -1,0 +1,79 @@
+# Profiling AppMus di Windows
+
+Jalankan dari root repo dengan PowerShell 7. Gunakan MusicPlayer (Package) Release x64 tanpa debugger. Tutup proses build sebelum mengambil sampel. Skrip hanya membaca proses yang dipilih dan penghitung GPU Windows.
+
+```powershell
+Get-Process MusicPlayer | Format-List Id,Path
+$app = Get-Process MusicPlayer
+./tools/Measure-AppMus.ps1 -ProcessId $app.Id -Scenario paused -Seconds 60
+```
+
+Ganti nama skenario setiap kali kondisi berubah. Tunggu beberapa detik setelah berpindah tampilan. Catat ukuran jendela, skala layar, format file dan perangkat audio secara terpisah. Nama skenario berasal dari penguji. Skrip tidak membaca judul lagu atau mengubah pemutaran.
+
+| Skenario | Kondisi |
+| --- | --- |
+| paused | Recently Added dalam keadaan jeda |
+| playback | Halaman dan ukuran jendela sama, lagu diputar |
+| albums | Gulir daftar album dengan jarak dan durasi yang sama, ulangi saat cache sudah terisi |
+| mini | MiniPlayer dengan panel tertutup |
+| lyrics | Fullscreen dengan lirik sinkron |
+| tray | Pastikan musik tetap berjalan setelah jendela disembunyikan |
+| soak | Pemutaran 3.600–7.200 detik pada mode yang sama |
+
+Hasil CSV dan ringkasan JSON tersimpan di `MusicPlayer/obj/profiles` yang diabaikan Git. Pastikan `Complete` bernilai benar. Untuk perbandingan, ulangi minimal tiga kali dengan kondisi sama. Bedakan peluncuran pertama dari peluncuran setelah cache sistem terisi.
+
+- `CpuPct` memakai selisih waktu CPU proses dibagi durasi sampel dan jumlah prosesor logis. Angka 100 berarti seluruh kapasitas CPU.
+- `WorkingSetMiB` mengukur memori fisik proses, termasuk halaman yang dibagikan. `PrivateMiB` mengukur memori privat yang dialokasikan. Jangan menjumlahkan keduanya.
+- `GpuBusiestEnginePct` adalah utilisasi tertinggi di antara engine GPU proses yang terdeteksi per sampel. Nilai kosong berarti tidak ada pengukuran valid, termasuk saat angka di luar rentang 0–100. Bandingkan `Count` metrik ini dengan `Samples`. Gunakan `-NoGpu` bila penghitung lokal tidak tersedia.
+- Saat membaca CSV, ikuti pemisah desimal lokal mesin uji. Misalnya, pada sistem Indonesia gunakan `[double]::Parse($row.CpuPct, [cultureinfo]'id-ID')` agar `0,73` tidak terbaca sebagai 73.
+- Sampel diambil kira-kira sekali per detik. Mean adalah rata-rata sampel. P95 memakai peringkat terdekat ke atas. Satu sampel tidak mewakili satu frame.
+- Ukur startup secara terpisah sejak aktivasi paket hingga kontrol Play/Pause tersedia. Gunakan pelacakan frame untuk menilai kelancaran, dan pengukuran heap jika penggunaan memori terus naik setelah beban yang sama diulang.
+
+## Mengulang uji scroll Recently Added
+
+Buka proses baru dan mulai di posisi teratas dalam keadaan jeda. Ukur kondisi awal selama 30 detik. Jika menguji playback, putar selama 30 detik dan jeda lagi sebelum menggulir.
+
+1. Mulai sampel 18 detik. Setelah satu detik, gunakan UI Automation ScrollPattern pada AlbumGrid. Naikkan persentase vertikal dari 0 ke 100 dengan langkah 4 poin setiap 300 ms, lalu kembali ke 0 dengan langkah yang sama.
+2. Periksa posisi akhir dan ukur lagi selama 12 detik tanpa interaksi.
+3. Ulangi dua kali pada proses yang sama. Bandingkan puncak saat scroll dan nilai terakhir setelah jeda. Ulangi seluruh rangkaian pada proses baru untuk memeriksa konsistensi.
+
+AlbumItem menyimpan Cover dan CoverCache juga menyimpan referensi gambar. Periksa keduanya saat menelusuri retensi dengan heap profiler. Kenaikan working set saja belum membuktikan kebocoran.
+
+## MiniPlayer dan layar penuh
+
+Gunakan lagu lokal yang liriknya sinkron. Ukur 30 detik untuk setiap mode. Catat ukuran jendela, posisi pemutaran dan persentase gulir lirik di awal dan akhir. Hindari menggulir manual.
+
+1. Di MiniPlayer, tutup panel, buka antrean, lalu buka lirik. Pastikan tingginya kembali ringkas saat panel ditutup.
+2. Masuk ke layar penuh, ukur dengan lirik, lalu ukur lagi dengan sampul saja. Kembalikan pilihan panel awal saat selesai.
+3. Bandingkan penggunaan GPU pada resolusi yang sama. Untuk mengisolasi biaya panel, ulangi dengan segmen lagu yang sama dan balik urutan pengujian. Catat apakah cache album sudah terisi.
+
+## Memantau pemutaran di tray
+
+Aktifkan opsi menutup jendela ke tray. Pastikan antrean atau Autoplay cukup untuk durasi uji. Mulai pemutaran, tutup jendela ke tray, kemudian jalankan perintah ini di PowerShell 7. Pemantau sesi memakai Windows PowerShell 5.1 bawaan Windows untuk mengakses WinRT.
+
+```powershell
+$app = Get-Process MusicPlayer
+$seconds = 3600
+$watch = (Resolve-Path ./tools/Watch-AppMusPlayback.ps1).Path
+$job = Start-ThreadJob -ArgumentList $watch,$app.Id,$seconds -ScriptBlock {
+    param($script,$processId,$duration)
+    powershell.exe -NoProfile -NonInteractive -File $script -ProcessId $processId -Seconds $duration
+    if ($LASTEXITCODE) { throw 'Pemantau sesi gagal.' }
+}
+./tools/Measure-AppMus.ps1 -ProcessId $app.Id -Scenario traySoak -Seconds $seconds
+$mediaFile = Receive-Job $job -Wait -AutoRemoveJob -ErrorAction Stop
+Import-Csv -LiteralPath $mediaFile | Group-Object Status,HasMainWindow
+```
+
+Kedua skrip hanya mengamati. Buka kembali AppMus dan jeda setelah uji. Pemutaran normal dapat menambah riwayat dengar.
+
+- CSV proses ditulis bertahap setiap sekitar satu menit. Ringkasan JSON baru terbit saat skrip selesai. Periksa jarak waktu sampel untuk mendeteksi komputer tidur atau pencatatan yang terputus.
+- CSV `*-media.csv` berisi status sesi paket MusicPlayer, posisi, durasi dan keberadaan jendela utama setiap sekitar lima detik. Cocokkan PID dan waktu mulai kedua CSV. `Playing, False` sesuai pemutaran dengan jendela tersembunyi jika tray sudah dikonfirmasi. Cek juga posisi yang maju dan kembali ke awal saat lagu berganti.
+- `Missing` berarti sesi tidak ditemukan dan `Unavailable` berarti pembacaan gagal. Status media Windows tidak mendeteksi semua gangguan suara singkat. Periksa memori privat, working set, thread dan handle per interval, termasuk setelah pergantian lagu.
+- Pisahkan interval saat jendela kembali terlihat atau musik dijeda. Jangan menganggap perubahan posisi akibat seek atau Next sebagai pergantian otomatis.
+
+### Memeriksa durasi di kontrol media Windows
+
+Pilih dua lagu dengan durasi berbeda, biarkan Autoplay berganti lagu tanpa seek, lalu bandingkan `DurationMs` sebelum pergantian, saat `PositionMs` pertama kembali mendekati nol, dan saat posisi berikutnya berubah. Durasi seharusnya langsung sesuai lagu baru. Jarak antar-sampel sekitar lima detik membatasi ketelitian pengamatan.
+
+Untuk reproduksi terisolasi, gunakan `IMediaControls` tiruan untuk merekam panggilan `SetTimeline`. Mulai saat pemutaran aktif di detik 270 dari 275. Kirim notifikasi perubahan `CurrentTrack`, lalu `PositionSeconds` menjadi 0,2 dan `DurationSeconds` menjadi 191 sesuai urutan di `PlaybackService.RefreshPosition`. Periksa durasi yang dilaporkan saat itu dan setelah posisi maju menjadi 5,3 detik setelah interval pembaruan.

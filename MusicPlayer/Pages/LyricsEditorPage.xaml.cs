@@ -79,9 +79,10 @@ public sealed partial class LyricsEditorPage : Page, IUnsavedChanges
         try
         {
             var finder = App.Lyrics.Finder;
+            bool pruneDuplicates = LyricsDisplay.SaveDownloadedLyrics;
             var (local, sourceText) = await Task.Run(() =>
             {
-                var lyrics = finder.FindLocal(track);
+                var lyrics = finder.FindLocal(track, pruneDuplicates);
                 return (lyrics, lyrics is null ? null : ReadSourceText(track, lyrics));
             }, cts.Token);
 
@@ -93,6 +94,8 @@ public sealed partial class LyricsEditorPage : Page, IUnsavedChanges
             var found = local ?? (await finder.FindOnlineAsync(track, cts.Token)).Lyrics;
             if (cts.IsCancellationRequested)
                 return;
+            if (found is { Source: LyricsSource.Lrclib, Lyrics.IsSynced: true } && LyricsDisplay.SaveDownloadedLyrics)
+                _ = Task.Run(() => finder.SaveDownloaded(track, found.Lyrics));
             ShowRows(found?.Lyrics, keepLayers: false);
             _sourceText = sourceText;
             _sourceInTag = found?.Source == LyricsSource.Tag;

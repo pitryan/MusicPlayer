@@ -92,7 +92,7 @@ public sealed partial class AlbumDetailPage : Page
         CoverBrush.ImageSource = CoverCache.TryGetAny(album.CoverTrackPath);
         AlbumCoverAnimation.Land(CoverFrame, TrackList);
 
-        CoverBrush.ImageSource = await CoverCache.GetAsync(album.CoverTrackPath, CoverPixelWidth);
+        await CoverCache.BindAsync(this, album.CoverTrackPath, CoverPixelWidth, image => CoverBrush.ImageSource = image);
     }
 
     protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
@@ -107,6 +107,7 @@ public sealed partial class AlbumDetailPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        CoverCache.Unbind(this);
         App.Playback.PropertyChanged -= Playback_PropertyChanged;
         App.Favourites.Changed -= Favourites_Changed;
     }

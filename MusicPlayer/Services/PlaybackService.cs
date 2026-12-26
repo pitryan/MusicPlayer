@@ -1659,16 +1659,20 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     /// Data lagu yang baru (setelah tag-nya diedit) menggantikan data lama di lagu yang sedang diputar, antrean, dan
     /// daftar Previous, supaya LCD dan panel antrean langsung menampilkan judul yang baru.
     /// </summary>
-    public void UpdateTrackInfo(IReadOnlyList<Track> tracks)
+    public void UpdateTrackInfo(IReadOnlyList<Track> tracks, bool artworkChanged = false)
     {
         var byPath = new Dictionary<string, Track>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in tracks)
             byPath[t.FilePath] = t;
 
+        var before = CurrentTrack;
         bool currentReplaced = false;
         ChangeQueue(() => currentReplaced = _queue.ReplaceTracks(t => byPath.GetValueOrDefault(t.FilePath)));
         if (currentReplaced && CurrentTrack is { } now)
         {
+            // Isi gambar bukan bagian dari kesetaraan Track. Layar penuh dan SMTC tetap perlu memuatnya ulang.
+            if (artworkChanged && ReferenceEquals(before, now))
+                OnPropertyChanged(nameof(CurrentTrack));
             TitleText = now.DisplayTitle;
             SubtitleText = $"{now.DisplayArtist} — {now.DisplayAlbum}";
             _ = LoadCoverAsync(now);

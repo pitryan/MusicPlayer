@@ -36,6 +36,6 @@ public sealed class GenreItem : ObservableObject
             return;
 
         _coverRequested = true;
-        Cover = await CoverCache.GetAsync(Summary.CoverTrackPath, AlbumItem.CoverPixelWidth);
+        await CoverCache.BindAsync(this, Summary.CoverTrackPath, AlbumItem.CoverPixelWidth, image => Cover = image);
     }
 }
