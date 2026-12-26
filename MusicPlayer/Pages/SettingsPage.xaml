@@ -224,7 +224,7 @@
                             <StackPanel VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="Save downloaded lyrics as .lrc files" TextWrapping="Wrap" />
                                 <TextBlock
-                                    Text="Lyrics found on LRCLIB are saved next to the song, with the same name. They travel with the song, for example to a portable player. Existing .lrc files are never replaced."
+                                    Text="Save synced lyrics next to the song without replacing existing .lrc files. AppMus removes matching cached lyrics after checking the file. Plain lyrics stay in the cache."
                                     FontSize="12"
                                     TextWrapping="Wrap"
                                     Foreground="{StaticResource SecondaryTextBrush}" />

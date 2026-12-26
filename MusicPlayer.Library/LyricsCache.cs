@@ -17,6 +17,7 @@ public sealed class LyricsCache
     public static readonly TimeSpan NotFoundExpiry = TimeSpan.FromDays(7);
 
     private readonly string _folder;
+    private readonly Lock _writes = new();
 
     public LyricsCache(string folder) => _folder = folder;
 
@@ -63,6 +64,27 @@ public sealed class LyricsCache
 
     /// <summary>Disimpan sebisanya: kalau gagal (misalnya disk penuh), lirik dicari lagi lain kali.</summary>
     public void Put(string key, CachedLyrics entry)
+    {
+        lock (_writes)
+            Write(key, entry);
+    }
+
+    // Pencarian ulang bisa selesai saat .lrc sedang ditulis. Jangan membuang hasil yang lebih baru.
+    internal void RemoveDuplicate(string key, CachedLyrics expected)
+    {
+        lock (_writes)
+        {
+            if (expected.Status != OnlineStatus.Found || Get(key, DateTime.UtcNow) != expected)
+                return;
+            try { File.Delete(PathFor(key)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // File terkunci atau read-only: coba lagi saat lirik lokal dibaca.
+            }
+        }
+    }
+
+    private void Write(string key, CachedLyrics entry)
     {
         try
         {

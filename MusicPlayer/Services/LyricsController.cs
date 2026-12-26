@@ -138,7 +138,8 @@ public sealed class LyricsController
         try
         {
             // Tag dan file .lrc dibaca di luar UI thread; drive eksternal atau jaringan bisa lambat
-            local = await Task.Run(() => _finder.FindLocal(track), token);
+            bool pruneDuplicates = LyricsDisplay.SaveDownloadedLyrics;
+            local = await Task.Run(() => _finder.FindLocal(track, pruneDuplicates), token);
             if (token.IsCancellationRequested)
                 return;
 
@@ -178,8 +179,9 @@ public sealed class LyricsController
         {
             case LyricsOutcome.Found:
                 // Lirik dari LRCLIB disimpan sebagai .lrc di sebelah lagunya (lihat LyricsDisplay.SaveDownloadedLyrics)
-                if (choice.Lyrics is { Source: LyricsSource.Lrclib } downloaded && LyricsDisplay.SaveDownloadedLyrics)
-                    _ = Task.Run(() => LyricsFinder.SaveAsLrcFile(track, downloaded.Lyrics));
+                if (online.Lyrics is { Source: LyricsSource.Lrclib, Lyrics.IsSynced: true } downloaded &&
+                    LyricsDisplay.SaveDownloadedLyrics)
+                    _ = Task.Run(() => _finder.SaveDownloaded(track, downloaded.Lyrics));
 
                 // Lirik dari file yang sudah tampil tidak diganti objek baru, supaya tampilan tidak dibangun ulang
                 Publish(LyricsState.Ready,

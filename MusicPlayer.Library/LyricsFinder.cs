@@ -67,7 +67,7 @@ public sealed class LyricsFinder
     /// Lirik dari file lokal: tag dulu, lalu file .lrc. Yang bertanda waktu didahulukan, jadi file .lrc menang dari
     /// tag yang hanya berisi teks biasa. Membaca disk, jadi panggil di luar UI thread.
     /// </summary>
-    public FoundLyrics? FindLocal(Track track)
+    public FoundLyrics? FindLocal(Track track, bool pruneDuplicates = false)
     {
         var fromTag = WithLayers(LrcParser.Parse(TagReader.ReadLyrics(track.FilePath)), track.FilePath);
         if (fromTag is { IsSynced: true })
@@ -77,6 +77,8 @@ public sealed class LyricsFinder
         var fromFile = lrcPath is null ? null : LrcParser.Parse(TextFiles.ReadSmallText(lrcPath));
         if (fromFile is { IsSynced: true })
         {
+            if (pruneDuplicates)
+                RemoveDuplicate(track, fromFile);
             // Cara baca dan terjemahan tersimpan bersama lirik di tag; kalau file .lrc yang menang, lapisannya
             // dipindahkan ke baris .lrc yang teksnya sama, supaya tidak hilang
             if (fromTag is not null)
@@ -117,16 +119,18 @@ public sealed class LyricsFinder
     /// pernah ditimpa. Hasilnya path file yang ditulis, atau null kalau tidak ditulis (sudah ada, atau folder-nya tidak bisa
     /// ditulisi). Menulis ke disk, jadi panggil di luar UI thread.
     /// </summary>
-    public static string? SaveAsLrcFile(Track track, Lyrics lyrics)
+    public static string? SaveAsLrcFile(Track track, Lyrics lyrics) => WriteLrc(track, LrcWriter.Format(lyrics));
+
+    private static string? WriteLrc(Track track, string text)
     {
-        if (lyrics.Lines.Count == 0 || FindLrcFile(track.FilePath) is not null)
+        if (string.IsNullOrWhiteSpace(text) || !File.Exists(track.FilePath) || FindLrcFile(track.FilePath) is not null)
             return null;
 
         string path = Path.ChangeExtension(track.FilePath, ".lrc");
-        string temporary = path + ".tmp";
+        string temporary = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            File.WriteAllText(temporary, LrcWriter.Format(lyrics) + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.WriteAllText(temporary, text.TrimEnd('\r', '\n') + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.Move(temporary, path, overwrite: false); // file .lrc yang muncul sementara itu tetap menang
             return path;
         }
@@ -135,6 +139,55 @@ public sealed class LyricsFinder
             try { File.Delete(temporary); } catch (Exception) { }
             return null;
         }
+    }
+
+    /// <summary>Hanya lirik sinkron menjadi .lrc otomatis. Teks biasa tetap tersedia lewat cache.</summary>
+    public void SaveDownloaded(Track track, Lyrics lyrics)
+    {
+        if (!lyrics.IsSynced || !File.Exists(track.FilePath))
+            return;
+
+        // Pertahankan waktu milidetik, metadata dan lapisan tambahan dari sumber aslinya.
+        var entry = CachedFor(track, out string key);
+        if (entry is not null && !Matches(entry, lyrics))
+            return; // pencarian yang lebih baru sudah menggantikan hasil ini
+
+        string? path = entry?.SyncedLyrics is { } original
+            ? WriteLrc(track, original)
+            : SaveAsLrcFile(track, lyrics);
+        path ??= FindLrcFile(track.FilePath);
+        if (path is null || entry is null)
+            return;
+
+        // Folder tidak bisa ditulis, berkas berubah atau lirik pengguna berbeda: pertahankan cache.
+        var saved = LrcParser.Parse(TextFiles.ReadSmallText(path));
+        if (saved is { IsSynced: true } && Matches(entry, saved))
+            _cache!.RemoveDuplicate(key, entry);
+    }
+
+    private void RemoveDuplicate(Track track, Lyrics saved)
+    {
+        if (CachedFor(track, out string key) is { } entry && Matches(entry, saved))
+            _cache!.RemoveDuplicate(key, entry);
+    }
+
+    private CachedLyrics? CachedFor(Track track, out string key)
+    {
+        key = "";
+        if (_cache is null || QueryFor(track) is not { } query)
+            return null;
+        key = LyricsCache.KeyFor(query.Title, query.Artist, query.Album, query.Duration);
+        return _cache.Get(key, DateTime.UtcNow);
+    }
+
+    private static bool Matches(CachedLyrics entry, Lyrics lyrics)
+    {
+        if (entry.Status != OnlineStatus.Found || LrcParser.Parse(entry.SyncedLyrics) is not { IsSynced: true } cached)
+            return false;
+        return cached.Lines.Count == lyrics.Lines.Count && cached.Lines.Zip(lyrics.Lines).All(pair =>
+            pair.First.Time == pair.Second.Time && pair.First.Text == pair.Second.Text &&
+            pair.First.Reading == pair.Second.Reading && pair.First.Translation == pair.Second.Translation &&
+            pair.First.Extra.SequenceEqual(pair.Second.Extra));
     }
 
     /// <summary>
@@ -167,6 +220,16 @@ public sealed class LyricsFinder
         }
     }
 
+    private static (string Title, string Artist, string Album, int Duration)? QueryFor(Track track)
+    {
+        string? title = track.Title?.Trim();
+        string? artist = (track.Artist ?? track.AlbumArtist)?.Trim();
+        if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(artist))
+            return null;
+        string album = ReleaseSuffix.Replace(track.Album ?? "", "").Trim();
+        return (title, artist, album, (int)Math.Round(track.Duration.TotalSeconds));
+    }
+
     /// <summary>
     /// Lirik dari LRCLIB: cache lokal dulu, baru internet. Hasilnya (termasuk "tidak ditemukan") disimpan di cache.
     /// Tidak pernah melempar exception kecuali dibatalkan lewat <paramref name="ct"/>.
@@ -176,15 +239,11 @@ public sealed class LyricsFinder
     /// </param>
     public async Task<OnlineLookup> FindOnlineAsync(Track track, CancellationToken ct, bool refresh = false)
     {
-        string? title = track.Title?.Trim();
-        string? artist = (track.Artist ?? track.AlbumArtist)?.Trim();
-
         // Tanpa judul dan artis dari tag, hasil pencarian terlalu sering salah lagu
-        if (_lrclib is null || string.IsNullOrEmpty(title) || string.IsNullOrEmpty(artist))
+        if (_lrclib is null || QueryFor(track) is not { } query)
             return new OnlineLookup(OnlineStatus.Skipped);
 
-        string album = ReleaseSuffix.Replace(track.Album ?? "", "").Trim();
-        int duration = (int)Math.Round(track.Duration.TotalSeconds);
+        var (title, artist, album, duration) = query;
         string key = LyricsCache.KeyFor(title, artist, album, duration);
 
         if (!refresh && _cache?.Get(key, DateTime.UtcNow) is { } cached)
