@@ -77,3 +77,49 @@ Kedua skrip hanya mengamati. Buka kembali AppMus dan jeda setelah uji. Pemutaran
 Pilih dua lagu dengan durasi berbeda, biarkan Autoplay berganti lagu tanpa seek, lalu bandingkan `DurationMs` sebelum pergantian, saat `PositionMs` pertama kembali mendekati nol, dan saat posisi berikutnya berubah. Durasi seharusnya langsung sesuai lagu baru. Jarak antar-sampel sekitar lima detik membatasi ketelitian pengamatan.
 
 Untuk reproduksi terisolasi, gunakan `IMediaControls` tiruan untuk merekam panggilan `SetTimeline`. Mulai saat pemutaran aktif di detik 270 dari 275. Kirim notifikasi perubahan `CurrentTrack`, lalu `PositionSeconds` menjadi 0,2 dan `DurationSeconds` menjadi 191 sesuai urutan di `PlaybackService.RefreshPosition`. Periksa durasi yang dilaporkan saat itu dan setelah posisi maju menjadi 5,3 detik setelah interval pembaruan.
+
+## Retensi artwork
+
+```powershell
+dotnet run --project MusicPlayer.LibraryLab -c Release -- --profile-artwork
+```
+
+Mode ini berjalan di proses terpisah sebelum LibraryLab membuka database. Ia menggunakan implementasi
+`ArtworkCache` dari branch saat ini dengan 411 path sintetis, pemuatan sinkron, dan objek penanda
+sebagai pengganti bitmap. Ia tidak membaca koleksi musik. Kode keluar 1 menandakan hasil di luar ekspektasi.
+
+| Fase | Operasi | Penanda gambar hidup | Objek tampilan hidup |
+|---|---|---:|---:|
+| initial | Tampilkan 411 album | 411 | 411 |
+| replaced | Ganti semua cover 30 kali sambil mempertahankan tampilan | 411 | 411 |
+| closed | Buat dan lepaskan 30 set tampilan pada path yang sama | 411 | 0 |
+| invalidated | Buang semua entri setelah tampilan dilepas | 0 | 0 |
+
+Jumlah objek dihitung lewat referensi lemah setelah GC terkontrol. Uji ini mengukur apakah versi lama
+tertahan. Ukuran memori WinUI, penggunaan GPU, dan pertumbuhan cache saat membuka album berbeda
+perlu diuji secara terpisah.
+
+## Heap proses WinUI
+
+Catat versi biner yang benar-benar sedang berjalan. Build ulang di repo tidak mengganti proses yang sudah
+dibuka. Ambil sampel alami lebih dulu. Jalankan dari root repo di PowerShell 7 dengan dotnet-counters dan
+dotnet-gcdump yang sudah dipasang lokal menggunakan `dotnet tool install <nama> --tool-path MusicPlayer/obj/diagnostics`.
+
+```powershell
+$app = Get-Process MusicPlayer
+$prefix = "MusicPlayer/obj/profiles/$(Get-Date -Format yyyyMMdd-HHmmss)-$($app.Id)"
+$null = New-Item -ItemType Directory -Force MusicPlayer/obj/profiles
+./MusicPlayer/obj/diagnostics/dotnet-counters.exe collect -p $app.Id --counters System.Runtime --format csv --duration 00:00:01:00 -o "$prefix-runtime.csv"
+```
+
+Saat pemutar sudah dijeda, ambil grafik heap jika dibutuhkan. Langkah ini memicu GC penuh dan bisa
+menghentikan eksekusi sesaat. Hindari saat musik berjalan. Simpan hasil hanya di folder profil lokal.
+
+```powershell
+./MusicPlayer/obj/diagnostics/dotnet-gcdump.exe collect -p $app.Id -o "$prefix.gcdump"
+./MusicPlayer/obj/diagnostics/dotnet-gcdump.exe report "$prefix.gcdump" | Set-Content "$prefix-heap.txt"
+```
+
+Bandingkan jumlah instance setelah beberapa siklus identik dan periksa jalur referensi ke akar GC.
+Angka `last_collection` mencerminkan GC terakhir. Byte wrapper .NET tidak mencakup seluruh alokasi native
+WinUI. Jika alat memperingatkan buffer dapat kehilangan event, laporkan keterbatasan itu.
