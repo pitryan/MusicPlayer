@@ -3,14 +3,17 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Threading.Tasks;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using MusicPlayer.Helpers;
 using MusicPlayer.Services;
 using MusicPlayer.ViewModels;
 using Windows.Foundation;
+using Windows.UI.ViewManagement;
 
 namespace MusicPlayer;
 
@@ -67,6 +70,10 @@ public sealed partial class NowPlayingWindow : Window
         Playback.PropertyChanged += OnPlaybackPropertyChanged;
         App.Lyrics.Changed += OnLyricsChanged;
         Playback.UpNext.CollectionChanged += UpNext_CollectionChanged;
+        VisibilityChanged += OnVisibilityChanged;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            Animations.Settings.AnimationsEnabledChanged += OnEffectsChanged;
+        Animations.Settings.AdvancedEffectsEnabledChanged += OnEffectsChanged;
         Closed += OnClosed;
         LargeCover.Source = Playback.CurrentCover;
         _ = LoadLargeCoverAsync();
@@ -82,6 +89,13 @@ public sealed partial class NowPlayingWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         Closed -= OnClosed;
+        VisibilityChanged -= OnVisibilityChanged;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            Animations.Settings.AnimationsEnabledChanged -= OnEffectsChanged;
+        Animations.Settings.AdvancedEffectsEnabledChanged -= OnEffectsChanged;
+        foreach (var layer in new[] { BackdropSwirl1, BackdropSwirl2, BackdropSwirl3 })
+            ElementCompositionPreview.GetElementVisual(layer).StopAnimation("RotationAngleInDegrees");
+        Array.Clear(_spins);
         _panels.Cancel();
         _coverRequest++;
         PlayerArea.SizeChanged -= PlayerArea_SizeChanged;
@@ -96,6 +110,8 @@ public sealed partial class NowPlayingWindow : Window
     {
         if (e.PropertyName == nameof(PlaybackService.CurrentTrack))
             _ = LoadLargeCoverAsync();
+        else if (e.PropertyName is nameof(PlaybackService.IsPlaying) or nameof(PlaybackService.CurrentCover))
+            UpdateBackdropMotion();
     }
 
     /// <summary>
@@ -111,6 +127,29 @@ public sealed partial class NowPlayingWindow : Window
         new(1.6f, new Vector2(0.12f, -0.08f), 120, Clockwise: false, TimeSpan.FromSeconds(50)),
         new(1.35f, new Vector2(-0.06f, 0.05f), 240, Clockwise: true, TimeSpan.FromSeconds(90)),
     ];
+
+    private readonly AnimationController?[] _spins = new AnimationController?[Swirls.Length];
+
+    private void OnVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) => UpdateBackdropMotion();
+
+    private void OnEffectsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(UpdateBackdropMotion);
+
+    // Jeda pada sudut terakhir. Saat transparansi dimatikan acrylic menutupi seluruh latar.
+    private void UpdateBackdropMotion()
+    {
+        if (_spins[0] is null)
+            return; // Belum ditata, atau notifikasi Windows tiba setelah jendela ditutup.
+
+        bool run = Visible && Playback.IsPlaying && Playback.CurrentCover is not null
+            && Animations.Enabled && Animations.Settings.AdvancedEffectsEnabled;
+        foreach (var spin in _spins)
+        {
+            if (run)
+                spin?.Resume();
+            else
+                spin?.Pause();
+        }
+    }
 
     private void BackdropLayer_SizeChanged(object sender, SizeChangedEventArgs e) => LayOutBackdrop(e.NewSize);
 
@@ -130,8 +169,11 @@ public sealed partial class NowPlayingWindow : Window
             Canvas.SetLeft(layers[i], center.X - size / 2);
             Canvas.SetTop(layers[i], center.Y - size / 2);
             var pivot = new Vector2(size / 2) + swirl.PivotOffset * diagonal;
-            Animations.Spin(layers[i], pivot, swirl.StartDegrees, swirl.Clockwise, swirl.Period);
+            var visual = ElementCompositionPreview.GetElementVisual(layers[i]);
+            visual.CenterPoint = new Vector3(pivot, 0);
+            _spins[i] ??= Animations.Spin(visual, swirl.StartDegrees, swirl.Clockwise, swirl.Period);
         }
+        UpdateBackdropMotion();
     }
 
     private async Task LoadLargeCoverAsync()

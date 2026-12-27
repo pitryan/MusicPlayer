@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Linq;
 using System.Numerics;
 using System.Collections.Generic;
@@ -24,7 +25,7 @@ namespace MusicPlayer.Controls;
 /// </summary>
 public sealed partial class LyricsView : UserControl
 {
-    // Baris aktif dihitung ulang 10 kali per detik. Hitungannya dimajukan 0,1 detik, supaya jeda timer tidak membuat
+    // Selama lagu berbunyi, baris aktif dihitung ulang 10 kali per detik. Dimajukan 0,1 detik supaya jeda timer tidak membuat
     // baris menyala sesudah mulai dinyanyikan.
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan HighlightLead = TimeSpan.FromMilliseconds(100);
@@ -73,6 +74,7 @@ public sealed partial class LyricsView : UserControl
     private bool _isLoaded;
     private bool _isActive;
     private bool _isRunning;
+    private XamlRoot? _host;
 
     public LyricsView()
     {
@@ -83,7 +85,6 @@ public sealed partial class LyricsView : UserControl
         ElementCompositionPreview.SetIsTranslationEnabled(LinesPanel, true);
 
         _timer = DispatcherQueue.CreateTimer();
-        _timer.Interval = TickInterval;
 
         Loaded += (_, _) =>
         {
@@ -160,8 +161,10 @@ public sealed partial class LyricsView : UserControl
         _isRunning = run;
         if (run)
         {
+            _host = XamlRoot;
+            _host.Changed += OnHostChanged;
             _timer.Tick += OnTick;
-            _timer.Start();
+            _playback.PropertyChanged += OnPlaybackChanged;
             _lyrics.Changed += OnLyricsChanged;
             _lyrics.AddViewer(); // bisa langsung memicu Changed, misalnya mulai mencari lirik
             Render();
@@ -170,12 +173,26 @@ public sealed partial class LyricsView : UserControl
         {
             _timer.Stop();
             _timer.Tick -= OnTick;
+            if (_host is not null)
+                _host.Changed -= OnHostChanged;
+            _host = null;
+            _playback.PropertyChanged -= OnPlaybackChanged;
             _lyrics.Changed -= OnLyricsChanged;
             _lyrics.RemoveViewer();
         }
     }
 
     private void OnLyricsChanged(object? sender, EventArgs e) => Render();
+
+    private void OnHostChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateTimer();
+
+    private void OnPlaybackChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PlaybackService.IsPlaying))
+            UpdateTimer();
+        else if (e.PropertyName == nameof(PlaybackService.PositionSeconds) && !_playback.IsPlaying && _host?.IsHostVisible == true)
+            UpdateActiveLine(force: false); // Seek saat dijeda, tanpa menunggu lagu diputar lagi.
+    }
 
     // Cara baca atau terjemahan dinyalakan/dimatikan (di panel ini atau panel lirik lain): baris digambar ulang
     private void OnDisplayChanged(object? sender, EventArgs e)
@@ -261,7 +278,7 @@ public sealed partial class LyricsView : UserControl
             UpdateFooter();
 
         ShowMessage(state);
-        UpdateLoadingRing();
+        UpdateTimer();
     }
 
     private void ShowMessage(LyricsState state)
@@ -292,11 +309,40 @@ public sealed partial class LyricsView : UserControl
             : Visibility.Collapsed;
     }
 
-    private void UpdateLoadingRing()
+    // Tetap terima hasil pencarian dan seek selama jeda. Hanya lirik sinkron yang sedang
+    // berjalan perlu timer berulang. Indikator memuat dan akhir gulir manual cukup sekali.
+    private void UpdateTimer()
     {
-        bool show = _lyrics.State == LyricsState.Loading && DateTime.UtcNow - _loadingSince >= LoadingRingDelay;
+        _timer.Stop();
+        if (!_isRunning || _host?.IsHostVisible != true)
+            return;
+
+        bool loading = _lyrics.State == LyricsState.Loading;
+        var delay = _loadingSince + LoadingRingDelay - DateTime.UtcNow;
+        bool show = loading && delay <= TimeSpan.Zero;
         LoadingRing.IsActive = show;
         LoadingRing.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (loading && !show)
+        {
+            ScheduleTick(delay);
+            return;
+        }
+
+        if (_shown is not { IsSynced: true })
+            return;
+
+        UpdateActiveLine(force: false);
+        if (_playback.IsPlaying)
+            ScheduleTick(TickInterval, repeat: true);
+        else if (_recenterPending)
+            ScheduleTick(_browseUntil - DateTime.UtcNow);
+    }
+
+    private void ScheduleTick(TimeSpan delay, bool repeat = false)
+    {
+        _timer.IsRepeating = repeat;
+        _timer.Interval = delay > TimeSpan.Zero ? delay : TimeSpan.FromMilliseconds(1);
+        _timer.Start();
     }
 
     private void BuildRows(Lyrics? lyrics)
@@ -431,8 +477,10 @@ public sealed partial class LyricsView : UserControl
 
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
-        UpdateLoadingRing();
-        UpdateActiveLine(force: false);
+        if (sender.IsRepeating)
+            UpdateActiveLine(force: false);
+        else
+            UpdateTimer();
     }
 
     private void UpdateActiveLine(bool force)
@@ -536,9 +584,13 @@ public sealed partial class LyricsView : UserControl
 
     private void StartBrowsing()
     {
+        if (_shown is not { IsSynced: true })
+            return;
         StopScrollAnimation();
         _browseUntil = DateTime.UtcNow + BrowseHold;
         _recenterPending = true;
+        if (!_playback.IsPlaying)
+            UpdateTimer();
     }
 
     private void Row_Tapped(object sender, TappedRoutedEventArgs e)
