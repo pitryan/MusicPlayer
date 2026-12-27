@@ -1772,7 +1772,9 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
         if (!restored || CurrentTrack is not { } track)
             return false;
 
+        StartupProfile.Mark("QueueRestored");
         ShowTrackInfo(track);
+        StartupProfile.Mark("TrackInfoShown");
         try
         {
             _engine.OpenWithoutDevice(track.FilePath);

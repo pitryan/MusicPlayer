@@ -50,8 +50,10 @@ public sealed class SessionService
     {
         if (restore && PlaybackSessionFile.Load(_path) is { } session)
         {
+            StartupProfile.Mark("SessionRead");
             var paths = session.Previous.Concat(session.UpNext.Select(e => e.Path)).Append(session.Current);
             var tracks = database.GetTracksByPath(paths);
+            StartupProfile.Mark("SessionTracksFound");
             _playback.RestoreSession(session, path => tracks.GetValueOrDefault(path));
         }
 

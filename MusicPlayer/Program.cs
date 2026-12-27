@@ -21,14 +21,17 @@ public static class Program
     [STAThread]
     private static void Main()
     {
+        StartupProfile.Mark("Main");
         WinRT.ComWrappersSupport.InitializeComWrappers();
         if (RedirectedToRunningInstance())
             return;
+        StartupProfile.Mark("InstanceRegistered");
 
         Application.Start(_ =>
         {
             var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
             SynchronizationContext.SetSynchronizationContext(context);
+            StartupProfile.Mark("XamlStarted");
             new App();
         });
     }
