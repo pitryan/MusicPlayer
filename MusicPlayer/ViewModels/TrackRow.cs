@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
-using MusicPlayer.Services;
 
 namespace MusicPlayer.ViewModels;
 
@@ -13,7 +12,7 @@ namespace MusicPlayer.ViewModels;
 /// (atau cover kecilnya) diganti batang yang bergerak (PlayingBars), dan lagu favorit diberi bintang merah di kiri,
 /// seperti di Apple Music.
 /// </summary>
-public sealed class TrackRow : ObservableObject
+public sealed class TrackRow : CoverItem
 {
     // Baris ke-1, 3, 5, ... sedikit lebih terang, supaya baris mudah diikuti mata
     private static readonly Brush StripeBrush = (Brush)Application.Current.Resources["TrackStripeBrush"];
@@ -24,8 +23,6 @@ public sealed class TrackRow : ObservableObject
 
     private bool _isPlaying;
     private bool _isFavourite;
-    private ImageSource? _cover;
-    private bool _coverRequested;
     private Brush _rowBackground;
 
     /// <param name="albumArtist">
@@ -119,21 +116,7 @@ public sealed class TrackRow : ObservableObject
 
     public Visibility FavouriteVisibility => IsFavourite ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>Cover kecil untuk baris playlist; baru dimuat saat barisnya akan tampil (lihat EnsureCover).</summary>
-    public ImageSource? Cover
-    {
-        get => _cover;
-        private set => SetProperty(ref _cover, value);
-    }
-
-    public async void EnsureCover()
-    {
-        if (_coverRequested)
-            return;
-
-        _coverRequested = true;
-        await CoverCache.BindAsync(this, Track.FilePath, CoverPixelWidth, image => Cover = image);
-    }
+    protected override (string Path, int Width) CoverSource => (Track.FilePath, CoverPixelWidth);
 
     /// <summary>
     /// Menyamakan bintang semua baris dengan daftar favorit sekarang. Dipanggil halaman saat favorit berubah dari mana

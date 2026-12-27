@@ -12,6 +12,9 @@ public static class CoverCache
     private static readonly ArtworkCache<ImageSource> Images =
         new(async (path, width) => await CoverImageLoader.LoadAsync(path, width));
 
+    public static ArtworkThumbnail<ImageSource> Thumbnail(string path, int width, Action changed) =>
+        new(Images, path, width, changed);
+
     public static Task BindAsync(object owner, string path, int width, Action<ImageSource?> display, int slot = 0) =>
         Images.BindAsync(owner, path, width, display, slot);
 

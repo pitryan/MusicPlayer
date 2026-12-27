@@ -1,17 +1,11 @@
-using Microsoft.UI.Xaml.Media;
-using MusicPlayer.Helpers;
 using MusicPlayer.Library;
-using MusicPlayer.Services;
 
 namespace MusicPlayer.ViewModels;
 
 /// <summary>Satu kotak album di grid. Cover-nya baru dimuat saat kotaknya akan tampil di layar.</summary>
-public sealed class AlbumItem : ObservableObject
+public sealed class AlbumItem : CoverItem
 {
     public const int CoverPixelWidth = 360; // dua kali ukuran tampilnya, supaya tetap tajam di layar HiDPI
-
-    private ImageSource? _cover;
-    private bool _coverRequested;
 
     public AlbumItem(AlbumSummary summary)
     {
@@ -38,18 +32,5 @@ public sealed class AlbumItem : ObservableObject
 
     private readonly string? _subtitle;
 
-    public ImageSource? Cover
-    {
-        get => _cover;
-        private set => SetProperty(ref _cover, value);
-    }
-
-    public async void EnsureCover()
-    {
-        if (_coverRequested)
-            return;
-
-        _coverRequested = true;
-        await CoverCache.BindAsync(this, Summary.CoverTrackPath, CoverPixelWidth, image => Cover = image);
-    }
+    protected override (string Path, int Width) CoverSource => (Summary.CoverTrackPath, CoverPixelWidth);
 }

@@ -1,7 +1,5 @@
-using Microsoft.UI.Xaml.Media;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
-using MusicPlayer.Services;
 
 namespace MusicPlayer.ViewModels;
 
@@ -9,12 +7,9 @@ namespace MusicPlayer.ViewModels;
 /// Satu lagu di antrean Playing Next. Sengaja berupa objek tersendiri (bukan Track langsung),
 /// supaya lagu yang sama bisa masuk antrean dua kali dan tetap bisa digeser atau dihapus satu per satu.
 /// </summary>
-public sealed class QueueEntry : ObservableObject, IQueueEntry
+public sealed class QueueEntry : CoverItem, IQueueEntry
 {
     private const int CoverPixelWidth = 96;
-
-    private ImageSource? _cover;
-    private bool _coverRequested;
 
     public QueueEntry(Track track)
     {
@@ -33,11 +28,8 @@ public sealed class QueueEntry : ObservableObject, IQueueEntry
     {
         bool moved = !string.Equals(Track.FilePath, track.FilePath, System.StringComparison.OrdinalIgnoreCase);
         Track = track;
-        if (moved && _coverRequested)
-        {
-            _coverRequested = false;
-            EnsureCover();
-        }
+        if (moved)
+            ResetCover();
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(DurationText));
@@ -49,18 +41,5 @@ public sealed class QueueEntry : ObservableObject, IQueueEntry
 
     public string DurationText => Formatters.Time(Track.Duration);
 
-    public ImageSource? Cover
-    {
-        get => _cover;
-        private set => SetProperty(ref _cover, value);
-    }
-
-    public async void EnsureCover()
-    {
-        if (_coverRequested)
-            return;
-
-        _coverRequested = true;
-        await CoverCache.BindAsync(this, Track.FilePath, CoverPixelWidth, image => Cover = image);
-    }
+    protected override (string Path, int Width) CoverSource => (Track.FilePath, CoverPixelWidth);
 }
