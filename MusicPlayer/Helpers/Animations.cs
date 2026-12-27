@@ -19,7 +19,7 @@ namespace MusicPlayer.Helpers;
 /// </summary>
 public static class Animations
 {
-    private static readonly UISettings Settings = new();
+    internal static readonly UISettings Settings = new();
 
     /// <summary>
     /// Pengaturan Windows "Animation effects" (Accessibility → Visual effects). Kalau dimatikan, animasi yang besar atau
@@ -202,28 +202,21 @@ public static class Animations
     }
 
     /// <summary>
-    /// Berputar terus dengan kecepatan tetap, satu putaran setiap <paramref name="period"/>, mengelilingi
-    /// <paramref name="pivot"/> (piksel, dari kiri atas elemen). Untuk latar layar penuh. Kalau animasi Windows dimatikan,
-    /// elemen hanya diputar ke sudut awalnya. Dipanggil lagi dengan pivot baru saat ukurannya berubah.
+    /// Latar fullscreen bergerak pelan di balik acrylic. Batasi perubahan sudut pada compositor
+    /// supaya blur tidak dihitung ulang pada setiap refresh layar. Durasi satu putaran tetap sama.
     /// </summary>
-    public static void Spin(UIElement element, Vector2 pivot, float startDegrees, bool clockwise, TimeSpan period)
+    public static AnimationController Spin(Visual visual, float startDegrees, bool clockwise, TimeSpan period)
     {
-        var visual = VisualOf(element);
-        visual.CenterPoint = new Vector3(pivot, 0);
-        if (!Enabled)
-        {
-            visual.StopAnimation("RotationAngleInDegrees");
-            visual.RotationAngleInDegrees = startDegrees;
-            return;
-        }
-
+        const int stepsPerSecond = 20;
         var compositor = visual.Compositor;
         var spin = compositor.CreateScalarKeyFrameAnimation();
         spin.InsertKeyFrame(0f, startDegrees);
-        spin.InsertKeyFrame(1f, startDegrees + (clockwise ? 360f : -360f), compositor.CreateLinearEasingFunction());
+        spin.InsertKeyFrame(1f, startDegrees + (clockwise ? 360f : -360f),
+            compositor.CreateStepEasingFunction((int)(period.TotalSeconds * stepsPerSecond)));
         spin.Duration = period;
         spin.IterationBehavior = AnimationIterationBehavior.Forever;
         visual.StartAnimation("RotationAngleInDegrees", spin);
+        return visual.TryGetAnimationController("RotationAngleInDegrees");
     }
 
     private static ScalarKeyFrameAnimation Fade(Compositor compositor, double milliseconds)

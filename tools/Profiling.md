@@ -47,6 +47,23 @@ Gunakan lagu lokal yang liriknya sinkron. Ukur 30 detik untuk setiap mode. Catat
 2. Masuk ke layar penuh, ukur dengan lirik, lalu ukur lagi dengan sampul saja. Kembalikan pilihan panel awal saat selesai.
 3. Bandingkan penggunaan GPU pada resolusi yang sama. Untuk mengisolasi biaya panel, ulangi dengan segmen lagu yang sama dan balik urutan pengujian. Catat apakah cache album sudah terisi.
 
+### Gerak latar dan lirik saat jeda
+
+Catat pengaturan animasi dan transparansi Windows. Gunakan sampul berwarna dan judul pendek
+agar teks berjalan tidak ikut membebani GPU. Bandingkan kondisi berikut pada monitor yang sama.
+
+1. Ambil sampel saat musik diputar dengan sampul saja, lalu dengan lirik sinkron. Perhatikan gerak
+   latar selama satu putaran terpanjang (90 detik). Batas 20 langkah per detik hanya berlaku pada
+   sudut lapisan sampul. Pergantian baris, transisi panel dan kontrol tetap mengikuti animasi biasa.
+2. Jeda tanpa menutup lirik, tunggu transisi selesai dan ambil sampel lagi. Latar harus diam.
+   Geser progres saat jeda dan pastikan sorotan berpindah. Gulir manual dan tunggu empat detik
+   hingga baris aktif kembali ke titik fokus.
+3. Lanjutkan pemutaran. Periksa latar meneruskan arah dan sudut sebelumnya, termasuk setelah
+   menyembunyikan lalu menampilkan jendela. Ganti panel ke antrean dan kembali ke lirik.
+4. Ulangi dengan teks tanpa waktu, lagu instrumental dan lagu tanpa sampul. Saat menelusuri
+   `LyricsView.OnTick`, hanya lirik sinkron yang diputar di jendela terlihat yang perlu panggilan
+   berulang. Periksa juga MiniPlayer dan panel lirik utama setelah keluar dari fullscreen.
+
 ## Memantau pemutaran di tray
 
 Aktifkan opsi menutup jendela ke tray. Pastikan antrean atau Autoplay cukup untuk durasi uji. Mulai pemutaran, tutup jendela ke tray, kemudian jalankan perintah ini di PowerShell 7. Pemantau sesi memakai Windows PowerShell 5.1 bawaan Windows untuk mengakses WinRT.
