@@ -9,6 +9,8 @@ internal static class ArtworkProfile
 {
     private const int Albums = 411;
     private const int Rounds = 30;
+    private const int Width = 360;
+    private const int Retained = 64 * 1024 * 1024 / (Width * Width * 4);
 
     private sealed class Tile
     {
@@ -31,20 +33,33 @@ internal static class ArtworkProfile
         Console.WriteLine("Phase,Loads,LiveImages,LiveTiles");
         bool ok = ReplaceWhileVisible(cache, paths, images, tiles);
 
-        ReopenTiles(cache, paths, tiles);
-        ok &= Check("closed", images, tiles, Albums, 0);
         ok &= images.Count == Albums * (Rounds + 1);
+        ok &= Check("closed", images, tiles, Retained, 0);
         cache.Invalidate(paths);
         ok &= Check("invalidated", images, tiles, 0, 0);
+
+        images.Clear();
+        tiles.Clear();
+        // Data semua album tetap hidup walaupun kotak di luar layar sudah didaur ulang.
+        var covers = paths.Select(path => new ArtworkThumbnail<object>(cache, path, Width, () => { })).ToArray();
+        Visit(covers);
+        ok &= Check("scroll", images, tiles, Retained, 0);
+        for (int round = 0; round < Rounds; round++)
+            Visit(covers.AsSpan(Albums - 65));
+        ok &= Check("nearby", images, tiles, Retained, 0) && images.Count == Albums;
+        Visit(covers.AsSpan(0, 65));
+        ok &= Check("back", images, tiles, Retained, 0) && images.Count == Albums + 65;
+        GC.KeepAlive(covers);
         GC.KeepAlive(cache);
         return ok ? 0 : 1;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ReopenTiles(ArtworkCache<object> cache, string[] paths, List<WeakReference> tiles)
+    private static void Visit(ReadOnlySpan<ArtworkThumbnail<object>> covers)
     {
-        for (int round = 0; round < Rounds; round++)
-            BindTiles(cache, paths, tiles);
+        foreach (var cover in covers)
+            if (cover.Get() is null)
+                throw new InvalidOperationException("Cover tidak terpasang.");
     }
 
     // Batas stack memastikan variabel lokal tidak menahan tampilan saat mengukur fase berikutnya.
@@ -71,7 +86,7 @@ internal static class ArtworkProfile
             var tile = result[i] = new Tile();
             tiles.Add(new WeakReference(tile));
             // Pemuatan tiruan selalu sinkron.
-            cache.BindAsync(tile, paths[i], 360, tile.Display).GetAwaiter().GetResult();
+            cache.BindAsync(tile, paths[i], Width, tile.Display).GetAwaiter().GetResult();
             if (tile.Cover is null)
                 throw new InvalidOperationException("Cover tidak terpasang.");
         }

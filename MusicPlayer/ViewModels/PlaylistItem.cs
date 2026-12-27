@@ -14,8 +14,7 @@ public sealed class PlaylistItem : ObservableObject
 {
     private const int CoverPixelWidth = 360; // dua kali ukuran tampilnya (180 px)
 
-    private ImageSource? _cover1, _cover2, _cover3, _cover4;
-    private bool _coversRequested;
+    private readonly ArtworkThumbnail<ImageSource>?[] _covers = new ArtworkThumbnail<ImageSource>?[4];
 
     public PlaylistItem(PlaylistSummary summary)
     {
@@ -45,26 +44,30 @@ public sealed class PlaylistItem : ObservableObject
     public Visibility MosaicVisibility => CoverCount >= 4 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SingleVisibility => CoverCount is >= 1 and < 4 ? Visibility.Visible : Visibility.Collapsed;
 
-    public ImageSource? Cover1 { get => _cover1; private set => SetProperty(ref _cover1, value); }
-    public ImageSource? Cover2 { get => _cover2; private set => SetProperty(ref _cover2, value); }
-    public ImageSource? Cover3 { get => _cover3; private set => SetProperty(ref _cover3, value); }
-    public ImageSource? Cover4 { get => _cover4; private set => SetProperty(ref _cover4, value); }
+    public ImageSource? Cover1 => GetCover(0, nameof(Cover1));
+    public ImageSource? Cover2 => GetCover(1, nameof(Cover2));
+    public ImageSource? Cover3 => GetCover(2, nameof(Cover3));
+    public ImageSource? Cover4 => GetCover(3, nameof(Cover4));
 
-    public async void EnsureCovers()
+    private ImageSource? GetCover(int index, string property)
     {
-        if (_coversRequested || Summary is null)
-            return;
+        if (Summary is null || CoverCount == 0 || (index != 0 && CoverCount < 4))
+            return null;
 
-        _coversRequested = true;
-        var paths = Summary.CoverTrackPaths;
-        // Mozaik memakai separuh ukuran untuk setiap kotak kecilnya
-        int pixels = paths.Count >= 4 ? CoverPixelWidth / 2 : CoverPixelWidth;
-        if (paths.Count >= 1) await CoverCache.BindAsync(this, paths[0], pixels, image => Cover1 = image, slot: 1);
-        if (paths.Count >= 4)
+        int pixels = CoverCount >= 4 ? CoverPixelWidth / 2 : CoverPixelWidth;
+        var cover = _covers[index] ??= CoverCache.Thumbnail(Summary.CoverTrackPaths[index], pixels,
+            () => OnPropertyChanged(property));
+        return cover.Get();
+    }
+
+    public void EnsureCovers()
+    {
+        _ = Cover1;
+        if (CoverCount >= 4)
         {
-            await CoverCache.BindAsync(this, paths[1], pixels, image => Cover2 = image, slot: 2);
-            await CoverCache.BindAsync(this, paths[2], pixels, image => Cover3 = image, slot: 3);
-            await CoverCache.BindAsync(this, paths[3], pixels, image => Cover4 = image, slot: 4);
+            _ = Cover2;
+            _ = Cover3;
+            _ = Cover4;
         }
     }
 }

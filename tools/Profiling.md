@@ -92,12 +92,26 @@ sebagai pengganti bitmap. Ia tidak membaca koleksi musik. Kode keluar 1 menandak
 |---|---|---:|---:|
 | initial | Tampilkan 411 album | 411 | 411 |
 | replaced | Ganti semua cover 30 kali sambil mempertahankan tampilan | 411 | 411 |
-| closed | Buat dan lepaskan 30 set tampilan pada path yang sama | 411 | 0 |
+| closed | Lepas semua tampilan | 129 | 0 |
 | invalidated | Buang semua entri setelah tampilan dilepas | 0 | 0 |
+| scroll | Baca 411 cover, pertahankan semua data album | 129 | 0 |
+| nearby | Baca ulang 65 album terakhir sebanyak 30 kali | 129 | 0 |
+| back | Kembali ke 65 album pertama | 129 | 0 |
 
-Jumlah objek dihitung lewat referensi lemah setelah GC terkontrol. Uji ini mengukur apakah versi lama
-tertahan. Ukuran memori WinUI, penggunaan GPU, dan pertumbuhan cache saat membuka album berbeda
-perlu diuji secara terpisah.
+Cache membuang hasil yang paling lama tidak dipakai ketika mencapai 256 entri atau anggaran
+perkiraan 64 MiB. Setiap ukuran dihitung terpisah. Untuk sampul persegi selebar 360 piksel,
+perkiraannya 360 × 360 × 4 byte per gambar sehingga 129 gambar muat. Hasil kosong hanya
+menghabiskan satu slot. Gambar yang masih tampil dapat tetap hidup di luar cache.
+
+Jumlah objek dihitung lewat referensi lemah setelah GC terkontrol. Penghitung pemuatan direset
+sebelum fase `scroll`. Harapkan 411 pembacaan setelah `scroll` dan `nearby`, lalu 476 setelah
+`back`. Ukur memori proses dan GPU secara terpisah karena ukuran gambar asli, alokasi WinUI,
+dan pemuatan yang masih berjalan tidak tercakup dalam estimasi.
+
+Untuk menguji WinUI, buka Albums pada ukuran jendela tetap, telusuri sampai akhir koleksi,
+mundur sedikit, lalu kembali ke awal. Ulangi tiga kali dalam satu proses. Bandingkan jumlah
+`BitmapImage` setelah GC di posisi yang sama. Pastikan cover yang terpakai kembali masih
+sesuai dengan album, termasuk saat kembali dari halaman detail dan setelah mengganti artwork.
 
 ## Heap proses WinUI
 
