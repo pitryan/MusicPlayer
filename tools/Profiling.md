@@ -93,7 +93,17 @@ Kedua skrip hanya mengamati. Buka kembali AppMus dan jeda setelah uji. Pemutaran
 
 Pilih dua lagu dengan durasi berbeda, biarkan Autoplay berganti lagu tanpa seek, lalu bandingkan `DurationMs` sebelum pergantian, saat `PositionMs` pertama kembali mendekati nol, dan saat posisi berikutnya berubah. Durasi seharusnya langsung sesuai lagu baru. Jarak antar-sampel sekitar lima detik membatasi ketelitian pengamatan.
 
-Untuk reproduksi terisolasi, gunakan `IMediaControls` tiruan untuk merekam panggilan `SetTimeline`. Mulai saat pemutaran aktif di detik 270 dari 275. Kirim notifikasi perubahan `CurrentTrack`, lalu `PositionSeconds` menjadi 0,2 dan `DurationSeconds` menjadi 191 sesuai urutan di `PlaybackService.RefreshPosition`. Periksa durasi yang dilaporkan saat itu dan setelah posisi maju menjadi 5,3 detik setelah interval pembaruan.
+Untuk menguji sinkronisasi tanpa membuka perangkat audio, jalankan tes berikut.
+
+```powershell
+dotnet test MusicPlayer.Library.Tests -c Release --filter FullyQualifiedName~MediaControlsSyncTests
+```
+
+Tes gapless meniru urutan lama yang mengubah posisi sebelum durasi. Setelah `TimelineUpdated`,
+kontrol media harus menerima satu pasangan baru, yaitu posisi 0,2 detik dan durasi 191 detik.
+Tidak boleh ada laporan antara yang masih membawa durasi 275 detik. Interval lima detik hanya
+berlaku saat posisi maju normal. Coba juga seek pendek saat jeda, Next dan Previous pada lagu
+berdurasi sama, serta pergantian A → B → A sebelum sampul pertama selesai dibaca.
 
 ## Retensi artwork
 

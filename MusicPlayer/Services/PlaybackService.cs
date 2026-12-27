@@ -22,7 +22,7 @@ namespace MusicPlayer.Services;
 /// Mengatur antrean lagu dan menghubungkan AudioEngine dengan tampilan.
 /// Semua properti publik di sini bisa di-binding dari XAML.
 /// </summary>
-public sealed class PlaybackService : ObservableObject, IDisposable
+public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposable
 {
     private const string IdleTitle = "MusicPlayer";
     private const string IdleSubtitle = "Double-click a song to play it";
@@ -223,6 +223,9 @@ public sealed class PlaybackService : ObservableObject, IDisposable
 
     /// <summary>Dipicu setiap kali sebuah lagu tercatat di riwayat putar.</summary>
     public event EventHandler? PlayRecorded;
+
+    /// <inheritdoc />
+    public event Action<bool>? TimelineUpdated;
 
     /// <summary>Lagu sekarang, dari antrean. PropertyChanged-nya dipicu ChangeQueue.</summary>
     public Track? CurrentTrack => _queue.Current;
@@ -2096,7 +2099,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     private void OnTimerTick()
     {
         TrackListening();
-        RefreshPosition();
+        RefreshPosition(periodic: true);
         PrepareNextIfDue();
     }
 
@@ -2127,7 +2130,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         }
     }
 
-    private void RefreshPosition()
+    private void RefreshPosition(bool periodic = false)
     {
         // Selama file lagu dilepas untuk edit tag, tampilan tetap menunjukkan posisi dari sebelum dilepas, dan tombol
         // Play/Pause menunjukkan apakah lagu lanjut berbunyi setelah penyimpanan selesai
@@ -2136,11 +2139,16 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         var duration = TrackDuration;
         var remaining = duration > position ? duration - position : TimeSpan.Zero;
 
-        PositionSeconds = position.TotalSeconds;
+        // Atur batas SeekBar sebelum nilainya, termasuk saat memulihkan posisi sesi.
         DurationSeconds = Math.Max(duration.TotalSeconds, 1);
+        PositionSeconds = position.TotalSeconds;
         ElapsedText = Formatters.Time(position);
         RemainingText = "-" + Formatters.Time(remaining);
         IsPlaying = release?.Resume ?? (_engine.State == PlaybackState.Playing);
         PlayPauseSymbol = IsPlaying ? Symbol.Pause : Symbol.Play;
+
+        // Saat gapless, CurrentTrack sudah berubah sebelum posisi dan durasi siap.
+        // Kirim keduanya setelah lengkap, juga saat dua lagu berdurasi sama atau seek kecil.
+        TimelineUpdated?.Invoke(!periodic);
     }
 }
