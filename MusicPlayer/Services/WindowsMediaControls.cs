@@ -20,6 +20,7 @@ public sealed class WindowsMediaControls : IMediaControls, IDisposable
     private readonly SystemMediaTransportControls _controls;
     private readonly DispatcherQueue _dispatcher;
     private InMemoryRandomAccessStream? _coverStream;
+    private int _infoRequest;
 
     public WindowsMediaControls(DispatcherQueue dispatcher)
     {
@@ -84,35 +85,45 @@ public sealed class WindowsMediaControls : IMediaControls, IDisposable
 
     public async Task SetInfoAsync(MediaInfo? info)
     {
-        var updater = _controls.DisplayUpdater;
-        if (info is null)
+        // DisplayUpdater dipakai bersama. Jangan ubah satu pun propertinya sebelum
+        // penulisan cover selesai dan permintaannya masih yang terbaru.
+        int request = ++_infoRequest;
+        InMemoryRandomAccessStream? stream = null;
+        try
         {
+            if (info?.Cover is { } cover)
+            {
+                stream = new InMemoryRandomAccessStream();
+                await stream.WriteAsync(cover.AsBuffer());
+                if (request != _infoRequest)
+                    return;
+                stream.Seek(0);
+            }
+
+            var updater = _controls.DisplayUpdater;
             updater.ClearAll();
+            if (info is not null)
+            {
+                updater.Type = MediaPlaybackType.Music;
+                updater.MusicProperties.Title = info.Title;
+                updater.MusicProperties.Artist = info.Artist;
+                updater.MusicProperties.AlbumTitle = info.Album;
+                updater.MusicProperties.AlbumArtist = info.AlbumArtist;
+                updater.MusicProperties.TrackNumber = info.TrackNumber;
+                if (stream is not null)
+                    updater.Thumbnail = RandomAccessStreamReference.CreateFromStream(stream);
+            }
             updater.Update();
-            return;
-        }
 
-        // Dikosongkan dulu, supaya cover lagu sebelumnya tidak tertinggal
-        updater.ClearAll();
-        updater.Type = MediaPlaybackType.Music;
-        updater.MusicProperties.Title = info.Title;
-        updater.MusicProperties.Artist = info.Artist;
-        updater.MusicProperties.AlbumTitle = info.Album;
-        updater.MusicProperties.AlbumArtist = info.AlbumArtist;
-        updater.MusicProperties.TrackNumber = info.TrackNumber;
-
-        if (info.Cover is { } cover)
-        {
-            // Stream cover disimpan selama ditampilkan; Windows membacanya kapan saja
-            var stream = new InMemoryRandomAccessStream();
-            await stream.WriteAsync(cover.AsBuffer());
-            stream.Seek(0);
+            // Windows dapat membaca stream ini selama gambarnya ditampilkan.
             _coverStream?.Dispose();
             _coverStream = stream;
-            updater.Thumbnail = RandomAccessStreamReference.CreateFromStream(stream);
+            stream = null;
         }
-
-        updater.Update();
+        finally
+        {
+            stream?.Dispose(); // penulisan dibatalkan atau gagal
+        }
     }
 
     public void SetTimeline(TimeSpan position, TimeSpan duration) =>
@@ -136,6 +147,7 @@ public sealed class WindowsMediaControls : IMediaControls, IDisposable
 
     public void Dispose()
     {
+        _infoRequest++;
         _coverStream?.Dispose();
         _player.Dispose();
     }

@@ -47,6 +47,25 @@ public interface IMediaControls
     void SetRepeat(RepeatMode mode);
 }
 
+/// <summary>Bagian pemutar yang terhubung ke kontrol media Windows, tanpa ketergantungan WinUI.</summary>
+public interface IMediaPlayback : INotifyPropertyChanged
+{
+    Track? CurrentTrack { get; }
+    bool IsPlaying { get; }
+    double PositionSeconds { get; }
+    double DurationSeconds { get; }
+    bool IsShuffle { get; set; }
+    RepeatMode RepeatMode { get; set; }
+
+    /// <summary>Posisi, durasi dan status sudah diperbarui bersama. True untuk perubahan langsung di luar timer.</summary>
+    event Action<bool>? TimelineUpdated;
+
+    void TogglePlayPause();
+    void Next();
+    void Previous();
+    void SeekTo(TimeSpan position);
+}
+
 /// <summary>
 /// Menyamakan kontrol media sistem dengan PlaybackService, dua arah: lagu, status, posisi, shuffle, dan repeat ke panel
 /// media Windows; tombol media dan perintah dari panel itu ke PlaybackService. Terpisah dari API Windows supaya bisa
@@ -58,32 +77,33 @@ public sealed class MediaControlsSync
     private static readonly TimeSpan TimelineInterval = TimeSpan.FromSeconds(5);
     private const double JumpThresholdSeconds = 2;
 
-    private readonly PlaybackService _playback;
+    private readonly IMediaPlayback _playback;
     private readonly IMediaControls _controls;
     private readonly Func<string, byte[]?> _readCover;
-    private double _reportedPosition = -1;
-    private DateTime _reportedAtUtc;
-    private string? _infoPath;
+    private readonly TimeProvider _clock;
+    private MediaStatus? _reportedStatus;
+    private double _reportedPosition;
+    private double _reportedDuration;
+    private long _reportedAt;
+    private int _infoRequest;
 
     /// <param name="readCover">Membaca cover dari file lagu (CoverArt.TryRead); dipanggil di luar UI thread.</param>
-    public MediaControlsSync(PlaybackService playback, IMediaControls controls, Func<string, byte[]?> readCover)
+    public MediaControlsSync(IMediaPlayback playback, IMediaControls controls, Func<string, byte[]?> readCover,
+        TimeProvider? clock = null)
     {
         _playback = playback;
         _controls = controls;
         _readCover = readCover;
+        _clock = clock ?? TimeProvider.System;
 
         controls.ButtonPressed += (_, button) => OnButton(button);
-        controls.SeekRequested += (_, position) =>
-        {
-            _playback.SeekTo(position);
-            ReportTimeline(force: true);
-        };
+        controls.SeekRequested += (_, position) => _playback.SeekTo(position);
         controls.ShuffleRequested += (_, enabled) => _playback.IsShuffle = enabled;
         controls.RepeatRequested += (_, mode) => _playback.RepeatMode = mode;
         playback.PropertyChanged += OnPlaybackChanged;
+        playback.TimelineUpdated += ReportTimeline;
 
         LoadTask = UpdateInfoAsync();
-        UpdateStatus();
         ReportTimeline(force: true);
         controls.SetShuffle(playback.IsShuffle);
         controls.SetRepeat(playback.RepeatMode);
@@ -115,35 +135,24 @@ public sealed class MediaControlsSync
     {
         switch (e.PropertyName)
         {
-            case nameof(PlaybackService.CurrentTrack):
+            case nameof(IMediaPlayback.CurrentTrack):
                 LoadTask = UpdateInfoAsync();
-                UpdateStatus();
-                ReportTimeline(force: true);
                 break;
-            case nameof(PlaybackService.IsPlaying):
-                UpdateStatus();
-                ReportTimeline(force: true);
-                break;
-            case nameof(PlaybackService.PositionSeconds):
-                ReportTimeline(force: false);
-                break;
-            case nameof(PlaybackService.IsShuffle):
+            case nameof(IMediaPlayback.IsShuffle):
                 _controls.SetShuffle(_playback.IsShuffle);
                 break;
-            case nameof(PlaybackService.RepeatMode):
+            case nameof(IMediaPlayback.RepeatMode):
                 _controls.SetRepeat(_playback.RepeatMode);
                 break;
         }
     }
 
-    private void UpdateStatus() => _controls.SetStatus(
-        _playback.CurrentTrack is null ? MediaStatus.Closed : _playback.IsPlaying ? MediaStatus.Playing : MediaStatus.Paused);
-
     /// <summary>Info tampil langsung tanpa cover, lalu sekali lagi setelah cover terbaca (membaca tag bisa lambat).</summary>
     private async Task UpdateInfoAsync()
     {
+        // Path saja tidak cukup saat A → B → A atau saat tag file yang sama diedit.
+        int request = ++_infoRequest;
         var track = _playback.CurrentTrack;
-        _infoPath = track?.FilePath;
         if (track is null)
         {
             await _controls.SetInfoAsync(null);
@@ -153,27 +162,43 @@ public sealed class MediaControlsSync
         var info = new MediaInfo(track.DisplayTitle, track.DisplayArtist, track.DisplayAlbum,
             track.AlbumArtist ?? track.DisplayArtist, (uint)Math.Max(track.TrackNumber ?? 0, 0), null);
         await _controls.SetInfoAsync(info);
+        if (request != _infoRequest)
+            return;
 
         byte[]? cover = await Task.Run(() => _readCover(track.FilePath));
-        if (cover is not null && _infoPath == track.FilePath)
+        if (cover is not null && request == _infoRequest)
             await _controls.SetInfoAsync(info with { Cover = cover });
     }
 
     private void ReportTimeline(bool force)
     {
-        double position = _playback.PositionSeconds;
-        var now = DateTime.UtcNow;
-        if (!force)
+        var status = _playback.CurrentTrack is null ? MediaStatus.Closed
+            : _playback.IsPlaying ? MediaStatus.Playing : MediaStatus.Paused;
+        if (status != _reportedStatus)
         {
-            // Saat berbunyi, posisi yang diharapkan maju sesuai waktu; selisih besar berarti lompat (seek)
-            double expected = _reportedPosition + (_playback.IsPlaying ? (now - _reportedAtUtc).TotalSeconds : 0);
-            bool jumped = Math.Abs(position - expected) > JumpThresholdSeconds;
-            if (!jumped && now - _reportedAtUtc < TimelineInterval)
+            _controls.SetStatus(status);
+            _reportedStatus = status;
+            force = true;
+        }
+
+        double position = _playback.PositionSeconds;
+        double duration = _playback.DurationSeconds;
+        long now = _clock.GetTimestamp();
+        if (!force && duration == _reportedDuration)
+        {
+            if (position == _reportedPosition)
+                return;
+            // Batasi hanya gerak normal dari timer. Seek dan pergantian lagu selalu langsung.
+            var elapsed = _clock.GetElapsedTime(_reportedAt, now);
+            double expected = _reportedPosition + elapsed.TotalSeconds;
+            if (status == MediaStatus.Playing && elapsed < TimelineInterval
+                && Math.Abs(position - expected) <= JumpThresholdSeconds)
                 return;
         }
 
         _reportedPosition = position;
-        _reportedAtUtc = now;
-        _controls.SetTimeline(TimeSpan.FromSeconds(position), TimeSpan.FromSeconds(_playback.DurationSeconds));
+        _reportedDuration = duration;
+        _reportedAt = now;
+        _controls.SetTimeline(TimeSpan.FromSeconds(position), TimeSpan.FromSeconds(duration));
     }
 }
