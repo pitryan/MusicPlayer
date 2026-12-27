@@ -1,6 +1,6 @@
 # Profiling AppMus di Windows
 
-Jalankan dari root repo dengan PowerShell 7. Gunakan MusicPlayer (Package) Release x64 tanpa debugger. Tutup proses build sebelum mengambil sampel. Skrip hanya membaca proses yang dipilih dan penghitung GPU Windows.
+Jalankan dari root repo dengan PowerShell 7. Gunakan MusicPlayer (Package) Release x64 tanpa debugger. Tutup proses build sebelum mengambil sampel. Untuk mengukur proses yang sudah berjalan, `Measure-AppMus.ps1` hanya membaca proses yang dipilih dan penghitung GPU Windows.
 
 ```powershell
 Get-Process MusicPlayer | Format-List Id,Path
@@ -27,7 +27,61 @@ Hasil CSV dan ringkasan JSON tersimpan di `MusicPlayer/obj/profiles` yang diabai
 - `GpuBusiestEnginePct` adalah utilisasi tertinggi di antara engine GPU proses yang terdeteksi per sampel. Nilai kosong berarti tidak ada pengukuran valid, termasuk saat angka di luar rentang 0–100. Bandingkan `Count` metrik ini dengan `Samples`. Gunakan `-NoGpu` bila penghitung lokal tidak tersedia.
 - Saat membaca CSV, ikuti pemisah desimal lokal mesin uji. Misalnya, pada sistem Indonesia gunakan `[double]::Parse($row.CpuPct, [cultureinfo]'id-ID')` agar `0,73` tidak terbaca sebagai 73.
 - Sampel diambil kira-kira sekali per detik. Mean adalah rata-rata sampel. P95 memakai peringkat terdekat ke atas. Satu sampel tidak mewakili satu frame.
-- Ukur startup secara terpisah sejak aktivasi paket hingga kontrol Play/Pause tersedia. Gunakan pelacakan frame untuk menilai kelancaran, dan pengukuran heap jika penggunaan memori terus naik setelah beban yang sama diulang.
+- Gunakan pelacakan frame untuk menilai kelancaran dan pengukuran heap jika penggunaan memori terus naik setelah beban yang sama diulang.
+
+## Startup sampai tombol Play/Pause siap
+
+Tutup AppMus lewat **Exit** di tray. Jalankan satu kali per proses baru.
+
+```powershell
+./tools/Measure-AppMusStartup.ps1
+```
+
+Skrip mengaktifkan paket MusicPlayer yang terdaftar di Windows dan membiarkan jendelanya terbuka.
+Skrip menolak proses yang sudah berjalan, termasuk di tray. Skrip tidak menekan Play. Gunakan sesi,
+ukuran jendela, dan koleksi yang sama. Pisahkan peluncuran pertama dari minimal tiga pengulangan
+berikutnya. Bandingkan median dengan metode aktivasi yang sama. Cache Windows bisa sudah terisi
+bahkan pada peluncuran pertama.
+
+Laporan `*-startup.json` ada di `MusicPlayer/obj/profiles`. Ketiga waktu berikut dihitung sejak
+panggilan aktivasi paket. Jangan menjumlahkannya.
+
+| Kolom | Titik ukur |
+| --- | --- |
+| `ActivationReturnedMs` | Windows mengembalikan PID proses yang diaktifkan |
+| `WindowDetectedMs` | Handle jendela utama pertama kali terdeteksi |
+| `PlayPauseReadyMs` | UI Automation menemukan `PlayPauseButton` aktif, terlihat, dan bernama Play atau Pause |
+
+Antarpemeriksaan ada jeda 50 ms ditambah waktu respons UI Automation. Pengukuran ini tidak
+menentukan kapan frame pertama muncul atau kapan audio mulai terdengar. Jika proses keluar
+atau melewati batas waktu, skrip tidak menyimpan hasil sukses.
+
+### Rincian internal opsional
+
+Untuk melihat tahap di dalam AppMus, aktifkan properti MSBuild `ProfileStartup=true` saat membangun
+dan men-deploy paket pengembangan. Pastikan paket terdaftar memakai hasil build tersebut.
+Build saja belum tentu memperbarui salinan yang dijalankan Windows.
+
+```powershell
+dotnet build MusicPlayer/MusicPlayer.csproj -c Release -p:Platform=x64 -p:ProfileStartup=true
+# Setelah deploy dengan properti yang sama, tutup AppMus lewat Exit.
+$run = ./tools/Measure-AppMusStartup.ps1 -IncludeStages | ConvertFrom-Json
+$run.Steps | Format-Table Name, StepMs, ElapsedMs
+```
+
+Pada build ini, AppMus menulis satu laporan sementara `TempState/appmus-startup.json` per paket,
+ditimpa setiap peluncuran. Isinya hanya PID, nama tahap dan waktu. Skrip menunggu hingga lima
+detik setelah pengukuran eksternal dan hanya menyertakan data baru dengan PID yang cocok.
+Build biasa menghilangkan panggilan profil saat kompilasi.
+
+- `ElapsedMs` dihitung dari `Main` di proses aplikasi. `StepMs` adalah selang sejak penanda sebelumnya.
+- `ServicesCreated` sampai `SessionStarted` mencakup pemeriksaan aktivasi dan pemulihan sesi.
+  Penanda seperti `QueueRestored` hanya muncul bila tahap tersebut dijalankan.
+- `SessionStarted` sampai `WindowCreated` mencakup pembuatan jendela, XAML, sidebar dan navigasi awal.
+  `RecentlyAddedBound` menandai kembalinya panggilan navigasi. Sampul masih bisa dimuat kemudian.
+- `TransportLoaded` dicatat setelah kontrol pertama memperbarui tombol Play/Pause.
+  `LowPriorityCallback` berarti dispatcher menjalankan callback prioritas rendah.
+  Pekerjaan asinkron seperti pencarian lirik dan scan bisa masih berlangsung.
 
 ## Mengulang uji scroll Recently Added
 

@@ -99,13 +99,16 @@ public partial class App : Application
         // Sebelum yang lain, supaya error saat aplikasi baru mulai juga tercatat
         CrashLog.Install(this);
         InitializeComponent();
+        StartupProfile.Mark("AppInitialized");
     }
 
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
+        StartupProfile.Mark("OnLaunched");
         // Aplikasi packaged punya folder data sendiri, terpisah dari database LibraryLab
         string databasePath = Path.Combine(ApplicationData.Current.LocalFolder.Path, "library.db");
         Database = new LibraryDatabase(databasePath);
+        StartupProfile.Mark("DatabaseOpened");
 
         // Organize Files yang terputus (aplikasi tertutup di tengah jalan): file yang sudah pindah dicatat di database dulu,
         // sebelum sesi terakhir dipulihkan dan sebelum scan pertama, supaya riwayat, favorit, dan playlist-nya tidak terputus
@@ -117,14 +120,17 @@ public partial class App : Application
         {
             // Apa pun yang gagal di sini tidak boleh menghentikan aplikasi: dicoba lagi lain kali (jurnalnya tetap ada)
         }
+        StartupProfile.Mark("RecoveryChecked");
         Favourites = new FavouritesService(Database);
         Playlists = new PlaylistsService(Database);
         Playback = new PlaybackService(DispatcherQueue.GetForCurrentThread(), Database);
         RestorePlaybackSettings();
+        StartupProfile.Mark("PlaybackConfigured");
         Lyrics = CreateLyrics();
         TagEdits = new TagEditService(Database, Playback, CoverCache.Invalidate, () => Lyrics.Retry(), CoverFitter.FitAsync);
         MediaControls = CreateMediaControls();
         QualityChecks = new QualityCheckService(Database, QualityCheckService.AnalyzeFile);
+        StartupProfile.Mark("ServicesCreated");
 
         // Sesi terakhir dipulihkan sebelum jendela dibuat, supaya lagunya langsung tampil. Setelah lirik dan kontrol media
         // Windows siap, supaya keduanya ikut menampilkan lagu itu. Kalau aplikasi dibuka dengan file ("Open with"), file
@@ -133,14 +139,18 @@ public partial class App : Application
         string sessionPath = Path.Combine(ApplicationData.Current.LocalFolder.Path, "session.json");
         Session = new SessionService(Playback, sessionPath, DispatcherQueue.GetForCurrentThread());
         Session.Start(Database, restore: openedFiles.Count == 0);
+        StartupProfile.Mark("SessionStarted");
 
         MainWindow = new MainWindow();
+        StartupProfile.Mark("WindowCreated");
         MainWindow.Activate();
+        StartupProfile.Mark("WindowActivated");
         if (openedFiles.Count > 0)
             _ = FileOpener.OpenAsync(openedFiles);
 
         LibraryWatcher = new LibraryWatcher(Database, DispatcherQueue.GetForCurrentThread());
         LibraryWatcher.Start();
+        StartupProfile.Mark("WatcherStarted");
     }
 
     /// <summary>

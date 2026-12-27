@@ -21,6 +21,7 @@ public sealed partial class TransportButtons : UserControl
             Playback.PropertyChanged += Playback_PropertyChanged;
             // MiniPlayer dan layar penuh bisa dibuka saat lagu sedang diputar
             UpdatePlayPause(animate: false);
+            StartupProfile.TransportLoaded();
         };
         Unloaded += (_, _) => Playback.PropertyChanged -= Playback_PropertyChanged;
     }

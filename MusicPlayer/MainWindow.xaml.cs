@@ -35,7 +35,9 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        StartupProfile.Mark("WindowConstructor");
         InitializeComponent();
+        StartupProfile.Mark("WindowXamlInitialized");
         Animations.AttachVisibilityFade(LcdCoverOverlay, LcdElapsedText, LcdRemainingText, BackButton,
             UpNextList, HistoryList, QueueModes, ClearQueueButton, QueueEmptyText);
         Animations.AttachButtonFeedback(ShuffleToggle, RepeatToggle, LyricsToggle, QueueToggle,
@@ -94,6 +96,7 @@ public sealed partial class MainWindow : Window
         _searchTimer.IsRepeating = false;
         _searchTimer.Tick += (_, _) => _ = ShowSearchAsync(SearchBox.Text);
 
+        StartupProfile.Mark("WindowConfigured");
         RefreshFolderItems();
 
         Playback.UpNext.CollectionChanged += (_, _) => UpdateQueueTexts();
@@ -113,9 +116,12 @@ public sealed partial class MainWindow : Window
         RefreshPlaylistItems();
         App.Playlists.Changed += (_, _) => RefreshPlaylistItems();
 
+        StartupProfile.Mark("SidebarReady");
+
         // Halaman pertama: Recently Added
         NavView.SelectedItem = NavView.MenuItems.OfType<NavigationViewItem>().First();
         NavigateToSection("recent");
+        StartupProfile.Mark("RecentlyAddedBound");
 
         // Menutup jendela saat editor punya perubahan yang belum disimpan: ditanya dulu
         AppWindow.Closing += AppWindow_Closing;
