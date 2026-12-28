@@ -372,8 +372,32 @@ selama scan belum teruji.
 
 Log mencatat waktu navigasi dan selang terpanjang antarpanggilan `CompositionTarget.Rendering`
 setelah kembali. Angka tersebut bergantung pada desktop, animasi dan penjadwalan Windows.
-Posisi pemutar yang maju menunjukkan jalur playback aktif. Untuk menilai suara putus-putus atau
-exclusive mode tetap diperlukan pengujian audio tersendiri.
+
+#### Pasokan PCM saat scan
+
+Build `ScanPlayback` juga mencatat jumlah byte yang diminta dari `PcmOutputProvider` dan yang
+terisi dari decoder dalam format output. WAV hening tetap dihitung sebagai data. Hening yang
+ditambahkan saat pause, seek atau akhir lagu tidak dihitung. Pencatatan hanya menyimpan ukuran
+dan waktu di memori. Build Debug dan Release tidak menyertakan pencatat ini.
+
+Bandingkan baris `Settings idle` (sekitar satu detik sebelum scan) dengan `Scanning` (selama
+`LibraryScanState.IsRunning`). Tes gagal jika perangkat berganti provider, jendela ukur tidak
+memiliki bacaan yang cukup, atau ada permintaan yang tidak sepenuhnya dipenuhi dari decoder.
+
+- Durasi PCM dihitung dari jumlah byte dan format output. Nilainya dapat berbeda dari waktu
+  pengamatan karena batas pengukuran jatuh di antara dua permintaan buffer.
+- Selang terpanjang mencakup interval yang melintasi awal dan akhir pengamatan. Log juga
+  menampilkan durasi data yang disuplai pada bacaan setelah jeda itu. Bacaan tepat setelah
+  pengamatan dipakai untuk mengukur selang terakhir dan dikecualikan dari total byte.
+- Data ini hanya mencakup sisi penyedia PCM. Gangguan setelah mixer Windows, suara yang
+  terdengar di perangkat, dan exclusive mode perlu diuji terpisah.
+
+Jalankan tes khusus konfigurasi ini tanpa membuka perangkat audio untuk menguji pencatatan
+pada pergantian lagu, konversi bit depth, pause, seek, akhir file dan permintaan berukuran berbeda.
+
+```powershell
+dotnet test MusicPlayer.Audio.Tests -c ScanPlayback -p:Optimize=true --filter FullyQualifiedName~ScanPlaybackTests
+```
 
 ## Retensi artwork
 

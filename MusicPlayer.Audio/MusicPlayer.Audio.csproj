@@ -15,4 +15,9 @@
     <InternalsVisibleTo Include="MusicPlayer.Audio.Tests" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(Configuration)' == 'ScanPlayback'">
+    <InternalsVisibleTo Include="MusicPlayer" />
+    <Compile Include="..\tools\ScanPlaybackAudio.cs" Link="ScanPlaybackAudio.cs" />
+  </ItemGroup>
+
 </Project>

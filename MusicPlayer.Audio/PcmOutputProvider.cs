@@ -12,7 +12,7 @@ namespace MusicPlayer.Audio;
 /// 4. Menyambung lagu berikutnya tanpa jeda (gapless, lihat <see cref="ReplaceNext"/>).
 /// 5. Mengubah kerasnya sampel kalau diminta: volume digital (<see cref="Gain"/>) dan ReplayGain (<see cref="SourceGain"/>).
 /// </summary>
-public sealed class PcmOutputProvider : IWaveProvider
+public sealed partial class PcmOutputProvider : IWaveProvider
 {
     private readonly object _gate = new();
     private readonly int _inBytes;
@@ -194,11 +194,15 @@ public sealed class PcmOutputProvider : IWaveProvider
         }
     }
 
+    // Hanya diimplementasikan di profil ScanPlayback. Compiler menghapus panggilan ini di build biasa.
+    partial void RecordRead(int requested, int decoded);
+
     public int Read(Span<byte> buffer)
     {
         if (_isPaused || _isSeeking || _hasEnded)
         {
             buffer.Clear();
+            RecordRead(buffer.Length, 0);
             return buffer.Length;
         }
 
@@ -245,6 +249,8 @@ public sealed class PcmOutputProvider : IWaveProvider
             }
         }
 
+        // total hanya berisi data dari decoder, sebelum sisa buffer diisi hening.
+        RecordRead(buffer.Length, total);
         if (seeking)
         {
             buffer.Clear();

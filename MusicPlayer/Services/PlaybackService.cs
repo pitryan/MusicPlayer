@@ -28,6 +28,9 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     private const string IdleSubtitle = "Double-click a song to play it";
 
     private readonly AudioEngine _engine = new();
+#if APPMUS_PROFILE_SCAN
+    internal PcmOutputProvider? ScanOutput => _engine.Output;
+#endif
     private readonly LibraryDatabase _database;
     private readonly DispatcherQueue _dispatcher;
 
