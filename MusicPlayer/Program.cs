@@ -27,6 +27,7 @@ public static class Program
             return;
         StartupProfile.Mark("InstanceRegistered");
 
+        _ = App.OpenDatabaseAsync();
         Application.Start(_ =>
         {
             var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
