@@ -36,6 +36,26 @@ public sealed class LibraryScannerTests : IDisposable
     }
 
     [Fact]
+    public void Scan_TimingsCoverTheWholeScanWithAndWithoutTagReads()
+    {
+        string song = CopyFixture("first.flac", "Music", FirstModified);
+        _database.AddFolder(Path.GetDirectoryName(song)!);
+
+        foreach (int added in new[] { 1, 0 })
+        {
+            var result = _scanner.Scan(out var timings);
+            Assert.Equal(added, result.Added);
+            Assert.Equal(1 - added, result.Unchanged);
+            Assert.Empty(result.Errors);
+            Assert.True(timings.Preparation >= TimeSpan.Zero);
+            Assert.True(timings.FindingFiles >= TimeSpan.Zero);
+            Assert.True(timings.ReadingTags >= TimeSpan.Zero);
+            Assert.True(timings.Saving >= TimeSpan.Zero);
+            Assert.Equal(result.Elapsed, timings.Preparation + timings.FindingFiles + timings.ReadingTags + timings.Saving);
+        }
+    }
+
+    [Fact]
     public void Scan_FolderRemovedWhileScanning_DoesNotBringItsSongsBack()
     {
         string keptSong = CopyFixture("first.flac", "Kept", FirstModified);

@@ -21,13 +21,20 @@ public sealed record ScanResult(
     int Added, int Updated, int Removed, int Unchanged,
     IReadOnlyList<string> Errors, IReadOnlyList<string> UnavailableFolders, TimeSpan Elapsed);
 
+/// <summary>Durasi tiap tahap scan. Pembacaan tag paralel diukur dari awal hingga semua pekerja selesai.</summary>
+public readonly record struct ScanTimings(TimeSpan Preparation, TimeSpan FindingFiles, TimeSpan ReadingTags, TimeSpan Saving);
+
 /// <summary>
 /// Menyamakan isi database dengan isi folder library di disk. Hanya file baru atau yang berubah
 /// (ukuran atau waktu ubahnya berbeda) yang dibaca ulang tag-nya, jadi scan berikutnya jauh lebih cepat.
 /// </summary>
 public sealed class LibraryScanner(LibraryDatabase database)
 {
-    public ScanResult Scan(IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default)
+    public ScanResult Scan(IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        Scan(out _, progress, cancellationToken);
+
+    public ScanResult Scan(out ScanTimings timings, IProgress<ScanProgress>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
 
@@ -46,6 +53,7 @@ public sealed class LibraryScanner(LibraryDatabase database)
         int unchanged = 0;
 
         // 1. Kumpulkan semua file audio, lalu bandingkan dengan isi database
+        var prepared = stopwatch.Elapsed;
         foreach (string folder in database.GetFolders())
         {
             if (!Directory.Exists(folder))
@@ -84,6 +92,7 @@ public sealed class LibraryScanner(LibraryDatabase database)
         }
 
         // 2. Baca tag file baru dan yang berubah, beberapa file sekaligus
+        var foundFiles = stopwatch.Elapsed;
         var tracks = new ConcurrentBag<(Track Track, FileStamp? Seen)>();
         var errors = new ConcurrentBag<string>();
         int done = 0;
@@ -116,6 +125,7 @@ public sealed class LibraryScanner(LibraryDatabase database)
 
         // 3. Simpan ke database, lalu hapus lagu yang filenya sudah tidak ada. Lagu yang tag-nya disimpan editor selama
         // scan berjalan dilewati, supaya tidak tertimpa tag lama yang dibaca scan sebelumnya.
+        var readTags = stopwatch.Elapsed;
         progress?.Report(new ScanProgress(ScanStage.Saving, 0, 0));
         var written = database.UpsertScannedTracks(tracks);
 
@@ -128,13 +138,16 @@ public sealed class LibraryScanner(LibraryDatabase database)
         // tersimpan sebagai baris sementara; lagu lama yang gagal dibaca tidak tersimpan). Lagu yang dilewati sudah
         // berisi data terbaru dari editor dan tidak diubah scan ini, jadi dihitung "unchanged".
         int added = written.Count(x => x.Seen is null);
+        var errorList = errors.ToList();
+        var elapsed = stopwatch.Elapsed;
+        timings = new ScanTimings(prepared, foundFiles - prepared, readTags - foundFiles, elapsed - readTags);
         return new ScanResult(
             Added: added,
             Updated: written.Count - added,
             Removed: removed.Count + orphans,
             Unchanged: unchanged + (tracks.Count - written.Count),
-            Errors: errors.ToList(),
+            Errors: errorList,
             UnavailableFolders: unavailableFolders,
-            Elapsed: stopwatch.Elapsed);
+            Elapsed: elapsed);
     }
 }
