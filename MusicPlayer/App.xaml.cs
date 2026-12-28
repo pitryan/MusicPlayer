@@ -27,10 +27,16 @@ public partial class App : Application
     // yang boleh memeriksa skema, sambil WinUI menyiapkan XAML.
     private static Task<LibraryDatabase>? _openingDatabase;
 
+#if APPMUS_PROFILE_SCAN
+    private static string LocalFolder => ScanPlaybackProfile.Folder.FullName;
+#else
+    private static string LocalFolder => ApplicationData.Current.LocalFolder.Path;
+#endif
+
     internal static Task<LibraryDatabase> OpenDatabaseAsync() =>
         _openingDatabase ??= Task.Run(() =>
         {
-            string path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "library.db");
+            string path = Path.Combine(LocalFolder, "library.db");
             return new LibraryDatabase(path);
         });
 
@@ -65,7 +71,7 @@ public partial class App : Application
     public static LibraryWatcher LibraryWatcher { get; private set; } = null!;
 
     /// <summary>Jurnal Organize Files (lihat LibraryOrganizer.Apply), untuk menyelesaikan pemindahan yang terputus.</summary>
-    public static string OrganizeJournalPath => Path.Combine(ApplicationData.Current.LocalFolder.Path, "organize-journal.json");
+    public static string OrganizeJournalPath => Path.Combine(LocalFolder, "organize-journal.json");
 
     /// <summary>
     /// Klien MusicBrainz untuk editor tag (Look up on MusicBrainz) dan Library Health. Satu instance, supaya batas 1
@@ -91,7 +97,7 @@ public partial class App : Application
         // Foto artis yang sempat diunduh Stage 14a tidak dipakai lagi; folder-nya dibuang supaya tidak memakan ruang
         try
         {
-            string oldPhotos = Path.Combine(ApplicationData.Current.LocalFolder.Path, "ArtistPhotos");
+            string oldPhotos = Path.Combine(LocalFolder, "ArtistPhotos");
             if (Directory.Exists(oldPhotos))
                 Directory.Delete(oldPhotos, recursive: true);
         }
@@ -145,8 +151,12 @@ public partial class App : Application
         // Sesi terakhir dipulihkan sebelum jendela dibuat, supaya lagunya langsung tampil. Setelah lirik dan kontrol media
         // Windows siap, supaya keduanya ikut menampilkan lagu itu. Kalau aplikasi dibuka dengan file ("Open with"), file
         // itulah yang diputar, jadi sesinya tidak dipulihkan.
+#if APPMUS_PROFILE_SCAN
+        IReadOnlyList<string> openedFiles = [];
+#else
         var openedFiles = FilesOf(AppInstance.GetCurrent().GetActivatedEventArgs());
-        string sessionPath = Path.Combine(ApplicationData.Current.LocalFolder.Path, "session.json");
+#endif
+        string sessionPath = Path.Combine(LocalFolder, "session.json");
         Session = new SessionService(Playback, sessionPath, DispatcherQueue.GetForCurrentThread());
         Session.Start(Database, restore: openedFiles.Count == 0);
         StartupProfile.Mark("SessionStarted");
@@ -159,8 +169,13 @@ public partial class App : Application
             _ = FileOpener.OpenAsync(openedFiles);
 
         LibraryWatcher = new LibraryWatcher(Database, DispatcherQueue.GetForCurrentThread());
+#if APPMUS_PROFILE_SCAN
+        // Hanya scan dari tombol Settings, tanpa scan otomatis lima detik setelah startup.
+        await ScanPlaybackProfile.RunAsync(MainWindow);
+#else
         LibraryWatcher.Start();
         StartupProfile.Mark("WatcherStarted");
+#endif
     }
 
     /// <summary>
@@ -207,7 +222,7 @@ public partial class App : Application
     /// </summary>
     private static LyricsController CreateLyrics()
     {
-        string cacheFolder = Path.Combine(ApplicationData.Current.LocalFolder.Path, "Lyrics");
+        string cacheFolder = Path.Combine(LocalFolder, "Lyrics");
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         var finder = new LyricsFinder(new LyricsCache(cacheFolder), new LrclibClient(http));
         return new LyricsController(Playback, finder);

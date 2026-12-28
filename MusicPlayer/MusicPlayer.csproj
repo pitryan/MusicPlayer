@@ -17,6 +17,17 @@
     <DefineConstants Condition="'$(ProfileStartup)' == 'true'">$(DefineConstants);APPMUS_PROFILE_STARTUP</DefineConstants>
   </PropertyGroup>
 
+  <!-- Profil terpisah dari paket AppMus dan dari output Debug/Release. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'ScanPlayback'">
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <DefineConstants>$(DefineConstants);APPMUS_PROFILE_SCAN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'ScanPlayback'">
+    <Compile Include="..\tools\ScanPlaybackProfile.cs" Link="ScanPlaybackProfile.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <Content Include="Assets\SplashScreen.scale-200.png" />
     <Content Include="Assets\LockScreenLogo.scale-200.png" />
