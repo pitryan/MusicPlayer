@@ -245,6 +245,41 @@ tidak tersedia, dan penyimpanan tag ketika scan berjalan.
 dotnet test MusicPlayer.Library.Tests -c Release --filter 'FullyQualifiedName~LibraryScannerTests|FullyQualifiedName~AudioFilesTests'
 ```
 
+### Validasi scan ulang pada koleksi lokal
+
+Gunakan database AppMus milik sendiri yang sudah selesai dipindai. Tutup aplikasi lewat
+**Exit** di tray. Jangan menghapus file jurnal SQLite untuk memaksa pengukuran.
+Hindari mengubah folder atau tag selama pengujian.
+
+```powershell
+$package = Get-AppxPackage -Name '9a5b825c-e934-41c7-86c7-11a5fa36bfb3'
+if (!$package -or (Get-Process MusicPlayer -ErrorAction SilentlyContinue)) {
+    throw 'Pastikan AppMus terpasang dan sudah ditutup.'
+}
+$db = Join-Path $env:LOCALAPPDATA "Packages/$($package.PackageFamilyName)/LocalState/library.db"
+dotnet build MusicPlayer.LibraryLab -c Release
+if ($LASTEXITCODE) { throw 'Build LibraryLab gagal.' }
+$csv = dotnet MusicPlayer.LibraryLab/bin/Release/net10.0/MusicPlayer.LibraryLab.dll --profile-rescan $db
+if ($LASTEXITCODE -or $csv.Count -ne 7) { throw 'Pengukuran tidak lengkap.' }
+$csv | ConvertFrom-Csv | Where-Object Round -ne 0 | Format-Table
+```
+
+LibraryLab membuka sumber hanya untuk dibaca. SQLite bekerja pada salinan sementara yang
+dibersihkan saat pengujian selesai. Folder sumber tetap menunjuk ke koleksi asli. Jangan
+memakai database dari orang lain. Tidak ada perubahan tag atau pemutaran musik.
+
+Sebelum dan sesudah enam scan, LibraryLab memeriksa path, ukuran dan waktu modifikasi
+dengan membaca informasi tiap file secara terpisah. CSV hanya diterbitkan jika koleksi
+cocok dan keenam hasil tidak memuat perubahan, kegagalan baca atau folder yang hilang.
+Pemeriksaan di luar pengukuran ini menghangatkan cache sistem. Angka hanya berlaku untuk
+scan ulang koleksi stabil, tanpa impor, pembacaan tag baru atau kerja UI.
+
+Untuk perbandingan A/B, gunakan dua salinan output Release LibraryLab yang sama dan ganti
+`MusicPlayer.Library.dll` di tiap salinan dengan build Release dari revisi yang diuji.
+Keduanya harus mendukung `Scan(out ScanTimings)`. Jalankan urutan A B B A A B B A seperti
+di atas. Pisahkan putaran 0 di tiap proses dan pastikan `Unchanged` sama di semua laporan.
+Bandingkan hash database dan file sesi sebelum dan sesudah rangkaian uji.
+
 ## Retensi artwork
 
 ```powershell
