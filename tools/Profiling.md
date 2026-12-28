@@ -399,6 +399,32 @@ pada pergantian lagu, konversi bit depth, pause, seek, akhir file dan permintaan
 dotnet test MusicPlayer.Audio.Tests -c ScanPlayback -p:Optimize=true --filter FullyQualifiedName~ScanPlaybackTests
 ```
 
+#### Pergantian lagu gapless saat scan
+
+Setelah build di atas, jalankan profil dengan `--gapless-scan` saja. Mode ini memakai antrean
+dua WAV hening dengan format sama (48 kHz, 16-bit, mono). Sekitar 250 ms sebelum lagu pertama
+berakhir, aplikasi menekan **Rescan library** dan menjalankan navigasi yang sama dengan mode
+singkat. Kedua lagu berada di luar folder berisi 4.000 file yang dipindai.
+
+```powershell
+$dir = (Resolve-Path 'MusicPlayer/bin/x64/ScanPlayback/net10.0-windows10.0.19041.0/win-x64').Path
+$run = Start-Process -FilePath "$dir/MusicPlayer.exe" -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Wait -ArgumentList '--gapless-scan'
+$log = Get-Content "$dir/scan-playback.log" -ErrorAction Stop
+$log
+if ($run.ExitCode -ne 0 -or $log[0] -notlike "Process $($run.Id),*" -or $log[-1] -ne 'PASS') {
+    throw 'Periksa hasil uji gapless selama scan'
+}
+```
+
+Baris `Scanning` harus mencatat tepat satu pergantian. Penanda berasal dari bacaan PCM yang
+beralih ke decoder kedua, termasuk jika pergantian terjadi di tengah buffer. Bacaan setelah
+scan hanya dipakai untuk menghitung selang terakhir. Jika scan selesai terlalu cepat dan
+pergantian terjadi di luar pengamatan, tes gagal karena skenarionya belum tercakup.
+
+Posisi kumulatif menambahkan durasi lagu pertama begitu decoder beralih. Tes juga memeriksa
+bahwa provider tetap sama, semua permintaan PCM terisi, antrean menunjuk lagu kedua dan
+posisinya terus maju. Hasil ini terbatas pada shared mode di sisi penyedia PCM.
+
 #### Scan otomatis berulang dalam satu sesi
 
 Setelah build di atas, gunakan `--repeat-scans` untuk meneruskan pengujian yang sama sekitar

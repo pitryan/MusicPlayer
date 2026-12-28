@@ -195,14 +195,14 @@ public sealed partial class PcmOutputProvider : IWaveProvider
     }
 
     // Hanya diimplementasikan di profil ScanPlayback. Compiler menghapus panggilan ini di build biasa.
-    partial void RecordRead(int requested, int decoded);
+    partial void RecordRead(int requested, int decoded, bool nextStarted);
 
     public int Read(Span<byte> buffer)
     {
         if (_isPaused || _isSeeking || _hasEnded)
         {
             buffer.Clear();
-            RecordRead(buffer.Length, 0);
+            RecordRead(buffer.Length, 0, false);
             return buffer.Length;
         }
 
@@ -250,7 +250,7 @@ public sealed partial class PcmOutputProvider : IWaveProvider
         }
 
         // total hanya berisi data dari decoder, sebelum sisa buffer diisi hening.
-        RecordRead(buffer.Length, total);
+        RecordRead(buffer.Length, total, nextStarted);
         if (seeking)
         {
             buffer.Clear();
