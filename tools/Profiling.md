@@ -227,6 +227,24 @@ judul yang diperbarui tidak cocok. Gunakan CSV hanya setelah proses berhasil.
 Untuk membandingkan kontribusi tiap tahap, hitung persentase per baris sebelum mengambil median.
 Hasil pada file kecil ini perlu diuji kembali sebelum diterapkan ke koleksi besar dengan artwork tertanam.
 
+### Membandingkan dua cara membaca metadata file
+
+Bangun LibraryLab Release sebelum dan sesudah perubahan ke dua folder output terpisah
+dengan `dotnet build MusicPlayer.LibraryLab -c Release -o MusicPlayer.LibraryLab/obj/3D2-before`
+dan opsi `-o MusicPlayer.LibraryLab/obj/3D2-after` untuk versi baru. Jalankan DLL di masing-masing
+folder dengan `--profile-scan` dalam urutan A B B A A B B A. Simpan CSV per proses.
+Setelah mengecualikan putaran 0 dari setiap proses, bandingkan median 20 sampel per versi
+untuk setiap skenario. Periksa `FindMs`, `TotalMs` dan `AllocatedBytes` secara terpisah.
+
+Scanner memakai ukuran dan waktu modifikasi dari hasil enumerasi folder Windows. Uji bahwa
+perubahan ukuran saja atau waktu saja tetap memicu pembacaan tag dan ID lagu tetap sama.
+Periksa juga filter file tersembunyi, file sistem, subfolder, file terkunci, drive yang
+tidak tersedia, dan penyimpanan tag ketika scan berjalan.
+
+```powershell
+dotnet test MusicPlayer.Library.Tests -c Release --filter 'FullyQualifiedName~LibraryScannerTests|FullyQualifiedName~AudioFilesTests'
+```
+
 ## Retensi artwork
 
 ```powershell

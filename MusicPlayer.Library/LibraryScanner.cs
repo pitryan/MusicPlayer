@@ -64,20 +64,21 @@ public sealed class LibraryScanner(LibraryDatabase database)
             }
             availableFolders.Add(folder);
 
-            foreach (string file in AudioFiles.InFolder(folder))
+            foreach (FileInfo info in AudioFiles.ForScan(folder))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
                 FileStamp stamp;
                 try
                 {
-                    stamp = FileStamp.From(new FileInfo(file));
+                    stamp = FileStamp.From(info);
                 }
                 catch (IOException)
                 {
                     continue; // file terhapus atau dipindah saat scan sedang berjalan
                 }
 
+                string file = info.FullName;
                 found.Add(file);
                 if (!known.TryGetValue(file, out var old))
                     toRead.Add((file, stamp, null));

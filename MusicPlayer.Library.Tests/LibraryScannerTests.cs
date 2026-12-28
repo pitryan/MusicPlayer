@@ -56,6 +56,60 @@ public sealed class LibraryScannerTests : IDisposable
     }
 
     [Fact]
+    public void Scan_RefreshesStampWhenOnlySizeOrOnlyTimeChanges()
+    {
+        string song = CopyFixture("first.flac", "Music", FirstModified);
+        _database.AddFolder(Path.GetDirectoryName(song)!);
+        _scanner.Scan();
+        var first = Assert.Single(_database.GetTracks());
+
+        // File pengganti berbeda ukuran, tetapi waktu ubahnya dipertahankan.
+        CopyFixture("second.flac", "Music", FirstModified);
+        Assert.NotEqual(first.FileSize, new FileInfo(song).Length);
+        Assert.Equal(1, _scanner.Scan().Updated);
+        var replaced = Assert.Single(_database.GetTracks());
+        Assert.Equal(first.Id, replaced.Id);
+        Assert.Equal("Second Title", replaced.Title);
+        Assert.Equal(first.ModifiedUtcTicks, replaced.ModifiedUtcTicks);
+        Assert.Equal(new FileInfo(song).Length, replaced.FileSize);
+
+        // Waktu ubah berubah tanpa perubahan isi, lalu scan berikutnya harus stabil.
+        File.SetLastWriteTimeUtc(song, SecondModified.AddMilliseconds(123));
+        Assert.Equal(1, _scanner.Scan().Updated);
+        var touched = Assert.Single(_database.GetTracks());
+        Assert.Equal(replaced.Id, touched.Id);
+        Assert.Equal(replaced.FileSize, touched.FileSize);
+        Assert.Equal(File.GetLastWriteTimeUtc(song).Ticks, touched.ModifiedUtcTicks);
+        Assert.Equal(1, _scanner.Scan().Unchanged);
+    }
+
+    [Fact]
+    public void Scan_FindsTheSameNestedAudioFilesAsOpenFolder()
+    {
+        string music = Path.Combine(_root, "Music");
+        string song = CopyFixture("first.flac", Path.Combine("Music", "Disc 1"), FirstModified);
+        string other = Path.Combine(music, "02 夜.FLAC");
+        File.Copy(song, other);
+        File.Copy(song, Path.Combine(music, "._extra.flac"));
+        File.WriteAllText(Path.Combine(music, "lyrics.lrc"), "text");
+        if (OperatingSystem.IsWindows())
+        {
+            string hidden = CopyFixture("first.flac", Path.Combine("Music", "Hidden"), FirstModified);
+            File.SetAttributes(hidden, FileAttributes.Hidden);
+            string system = CopyFixture("first.flac", Path.Combine("Music", "System"), FirstModified);
+            File.SetAttributes(system, FileAttributes.System);
+        }
+
+        _database.AddFolder(music);
+        var result = _scanner.Scan();
+        Assert.Empty(result.Errors);
+        Assert.Equal(2, result.Added);
+        var scanned = _database.GetTracks().Select(track => track.FilePath).Order(StringComparer.Ordinal);
+        Assert.Equal(AudioFiles.InFolder(music).Order(StringComparer.Ordinal), scanned);
+        Assert.Equal(new[] { song, other }.Order(StringComparer.Ordinal), scanned);
+    }
+
+    [Fact]
     public void Scan_FolderRemovedWhileScanning_DoesNotBringItsSongsBack()
     {
         string keptSong = CopyFixture("first.flac", "Kept", FirstModified);
