@@ -44,8 +44,8 @@ public sealed class LibraryScanner(LibraryDatabase database)
         var known = database.GetFileStamps();
         // Path lagu lama ditulis persis seperti di database: kalau foldernya diganti namanya hanya huruf besar/kecil
         // non-ASCII ("élan" → "Élan"), NOCASE di SQLite menganggapnya path lain dan lagunya tersimpan ganda
-        var knownPaths = new HashSet<string>(known.Keys, StringComparer.OrdinalIgnoreCase);
-        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var byPath = known.GetAlternateLookup<ReadOnlySpan<char>>();
+        var found = new HashSet<string>(known.Count, StringComparer.OrdinalIgnoreCase);
         // Seen: stempel lagu itu di database saat scan dimulai, null untuk lagu baru (lihat UpsertScannedTracks)
         var toRead = new List<(string Path, FileStamp Stamp, FileStamp? Seen)>();
         var availableFolders = new List<string>();
@@ -64,26 +64,17 @@ public sealed class LibraryScanner(LibraryDatabase database)
             }
             availableFolders.Add(folder);
 
-            foreach (FileInfo info in AudioFiles.ForScan(folder))
+            foreach (var entry in AudioFiles.ForScan(folder))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                FileStamp stamp;
-                try
-                {
-                    stamp = FileStamp.From(info);
-                }
-                catch (IOException)
-                {
-                    continue; // file terhapus atau dipindah saat scan sedang berjalan
-                }
-
-                string file = info.FullName;
+                if (entry is not { } item)
+                    continue;
+                var (file, stamp) = item;
                 found.Add(file);
-                if (!known.TryGetValue(file, out var old))
+                if (!byPath.TryGetValue(file.AsSpan(), out string? stored, out var old))
                     toRead.Add((file, stamp, null));
                 else if (old != stamp)
-                    toRead.Add((knownPaths.TryGetValue(file, out string? stored) ? stored : file, stamp, old));
+                    toRead.Add((stored, stamp, old));
                 else
                     unchanged++;
 

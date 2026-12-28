@@ -245,6 +245,24 @@ tidak tersedia, dan penyimpanan tag ketika scan berjalan.
 dotnet test MusicPlayer.Library.Tests -c Release --filter 'FullyQualifiedName~LibraryScannerTests|FullyQualifiedName~AudioFilesTests'
 ```
 
+### Alokasi saat folder juga berisi lirik dan sampul
+
+Bandingkan dua susunan folder dengan build Release yang sama. Perintah kedua menambahkan
+1.000 file pendamping `.lrc` dan 100 `cover.jpg` kosong sebelum pengukuran. Jumlah lagu,
+perubahan tag dan pergantian nama tetap sama. Tujuannya mengukur biaya menyaring nama
+file di direktori, tanpa mengukur pembacaan isi lirik atau gambar.
+
+```powershell
+dotnet run --project MusicPlayer.LibraryLab -c Release --no-build -- --profile-scan
+dotnet run --project MusicPlayer.LibraryLab -c Release --no-build -- --profile-scan --sidecars
+```
+
+Untuk perbandingan A/B gunakan LibraryLab yang sudah mengenali `--sidecars` pada kedua
+versi. Ganti hanya DLL library yang diuji. Jalankan urutan A B B A A B B A untuk setiap
+susunan folder dan bandingkan median `AllocatedBytes` serta `TotalMs` pada fase `unchanged`.
+Gunakan `--profile-rescan` secara terpisah untuk menguji dampaknya pada koleksi lokal.
+Penurunan alokasi per scan tidak menunjukkan berapa banyak RAM yang bertahan setelah GC.
+
 ### Validasi scan ulang pada koleksi lokal
 
 Gunakan database AppMus milik sendiri yang sudah selesai dipindai. Tutup aplikasi lewat

@@ -110,6 +110,26 @@ public sealed class LibraryScannerTests : IDisposable
     }
 
     [Fact]
+    public void Scan_IgnoresSidecarsButDescendsIntoFoldersNamedLikeAudioFiles()
+    {
+        string album = Path.Combine("Albums", "Disc.flac");
+        string song = CopyFixture("first.flac", album, FirstModified);
+        _database.AddFolder(Path.Combine(_root, "Albums"));
+        Assert.Equal(1, _scanner.Scan().Added);
+        var original = Assert.Single(_database.GetTracks());
+
+        File.WriteAllText(Path.ChangeExtension(song, ".lrc"), "text");
+        File.WriteAllBytes(Path.Combine(_root, album, "cover.jpg"), []);
+        File.Copy(song, Path.Combine(_root, album, "._copy.FLAC"));
+        File.Copy(song, song + ".tmp");
+        var result = _scanner.Scan();
+
+        Assert.Empty(result.Errors);
+        Assert.Equal((0, 0, 0, 1), (result.Added, result.Updated, result.Removed, result.Unchanged));
+        Assert.Equal(original, Assert.Single(_database.GetTracks()));
+    }
+
+    [Fact]
     public void Scan_FolderRemovedWhileScanning_DoesNotBringItsSongsBack()
     {
         string keptSong = CopyFixture("first.flac", "Kept", FirstModified);

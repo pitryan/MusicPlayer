@@ -63,8 +63,13 @@ public sealed class AudioFilesTests : IDisposable
 
     [Theory]
     [InlineData("song.FLAC", true)]
+    [InlineData("夜.part2.Mp3", true)]
+    [InlineData("song.WaV", true)]
+    [InlineData("song.AAC", true)]
     [InlineData("song.m4a", true)]
     [InlineData("song.ogg", false)]
+    [InlineData("song.flac.lrc", false)]
+    [InlineData("song", false)]
     [InlineData("._song.flac", false)]
     [InlineData("cover.jpg", false)]
     public void IsAudioFile_KnowsTheSupportedFormats(string name, bool expected) =>
