@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
@@ -21,6 +22,17 @@ public partial class App : Application
 
     /// <summary>Database library yang dipakai bersama oleh semua halaman.</summary>
     public static LibraryDatabase Database { get; private set; } = null!;
+
+    // Dipanggil dari thread utama setelah registrasi instance. Hanya proses utama
+    // yang boleh memeriksa skema, sambil WinUI menyiapkan XAML.
+    private static Task<LibraryDatabase>? _openingDatabase;
+
+    internal static Task<LibraryDatabase> OpenDatabaseAsync() =>
+        _openingDatabase ??= Task.Run(() =>
+        {
+            string path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "library.db");
+            return new LibraryDatabase(path);
+        });
 
     /// <summary>Pemutar dan antrean lagu yang dipakai bersama oleh semua halaman.</summary>
     public static PlaybackService Playback { get; private set; } = null!;
@@ -102,12 +114,10 @@ public partial class App : Application
         StartupProfile.Mark("AppInitialized");
     }
 
-    protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
         StartupProfile.Mark("OnLaunched");
-        // Aplikasi packaged punya folder data sendiri, terpisah dari database LibraryLab
-        string databasePath = Path.Combine(ApplicationData.Current.LocalFolder.Path, "library.db");
-        Database = new LibraryDatabase(databasePath);
+        Database = await OpenDatabaseAsync();
         StartupProfile.Mark("DatabaseOpened");
 
         // Organize Files yang terputus (aplikasi tertutup di tengah jalan): file yang sudah pindah dicatat di database dulu,

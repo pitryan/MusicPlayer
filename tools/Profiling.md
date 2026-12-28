@@ -75,6 +75,9 @@ detik setelah pengukuran eksternal dan hanya menyertakan data baru dengan PID ya
 Build biasa menghilangkan panggilan profil saat kompilasi.
 
 - `ElapsedMs` dihitung dari `Main` di proses aplikasi. `StepMs` adalah selang sejak penanda sebelumnya.
+- Setelah `InstanceRegistered`, proses utama mulai membuka database di thread latar sambil
+  menyiapkan WinUI. Selang `OnLaunched` sampai `DatabaseOpened` hanya mengukur sisa waktu tunggu
+  hingga database siap digunakan. Pemeriksaan jurnal dan pemulihan sesi tetap menunggu database.
 - `ServicesCreated` sampai `SessionStarted` mencakup pemeriksaan aktivasi dan pemulihan sesi.
   Penanda seperti `QueueRestored` hanya muncul bila tahap tersebut dijalankan.
 - `SessionStarted` sampai `WindowCreated` mencakup pembuatan jendela, XAML, sidebar dan navigasi awal.
@@ -82,6 +85,28 @@ Build biasa menghilangkan panggilan profil saat kompilasi.
 - `TransportLoaded` dicatat setelah kontrol pertama memperbarui tombol Play/Pause.
   `LowPriorityCallback` berarti dispatcher menjalankan callback prioritas rendah.
   Pekerjaan asinkron seperti pencarian lirik dan scan bisa masih berlangsung.
+
+### Uji regresi startup dan panel kanan
+
+Bandingkan dua build Release x64 dengan konfigurasi profil yang sama. Pastikan DLL dan
+`resources.pri` berasal dari build yang sama dalam paket terdaftar. Jalankan versi awal dan
+versi baru bergantian. Pisahkan hasil dengan sesi tersimpan dan sesi kosong. Pakai data uji
+terpisah untuk sesi kosong supaya antrean pribadi tetap tersimpan.
+
+1. Pulihkan sesi dengan antrean dan posisi di tengah lagu. Segera tekan Play ketika tombol siap.
+   Pastikan waktu berlanjut dari posisi tersimpan. Buka juga WAV uji lewat **Open with** saat
+   aplikasi tertutup dan periksa bahwa file pilihan yang diputar.
+2. Periksa bahwa isi panel belum dibuat ketika jendela baru tampil. Buka Playing Next, pilih
+   History, tutup dan buka lagi. Tab yang dipilih harus bertahan. Kembali ke Playing Next dan
+   periksa jumlah lagu serta isi daftar. Ulangi setelah antrean berubah selagi panel tertutup.
+3. Buka lirik lebih dulu, beralih ke antrean, lalu ganti panel dengan cepat. Pilihan terakhir
+   harus terlihat sendiri. Ulangi saat sesi kosong dan tutup aplikasi saat panel masih terbuka.
+4. Ukur pembukaan pertama dan pembukaan ulang secara terpisah. Mulai dari panel tertutup.
+   Melalui UI Automation, hitung waktu dari pemanggilan `Toggle()` pada `QueueToggle` sampai
+   `QueueCountText` terlihat. Tutup panel, tunggu transisi selesai, lalu ulangi. Lakukan hal
+   yang sama pada `LyricsToggle` dan `Scroller`. Jeda antarpemeriksaan 20 ms ditambah waktu
+   respons UI Automation. Angka ini mengukur kemunculan kontrol. Gambar sampul atau isi
+   lirik masih bisa dimuat setelahnya.
 
 ## Mengulang uji scroll Recently Added
 

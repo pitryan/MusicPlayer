@@ -14,7 +14,7 @@ using MusicPlayer.Library;
 using MusicPlayer.Pages;
 using MusicPlayer.Helpers;
 using MusicPlayer.Services;
-using MusicPlayer.ViewModels;
+using MusicPlayer.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.ApplicationModel.DataTransfer.DragDrop;
 using Windows.Foundation;
@@ -38,8 +38,7 @@ public sealed partial class MainWindow : Window
         StartupProfile.Mark("WindowConstructor");
         InitializeComponent();
         StartupProfile.Mark("WindowXamlInitialized");
-        Animations.AttachVisibilityFade(LcdCoverOverlay, LcdElapsedText, LcdRemainingText, BackButton,
-            UpNextList, HistoryList, QueueModes, ClearQueueButton, QueueEmptyText);
+        Animations.AttachVisibilityFade(LcdCoverOverlay, LcdElapsedText, LcdRemainingText, BackButton);
         Animations.AttachButtonFeedback(ShuffleToggle, RepeatToggle, LyricsToggle, QueueToggle,
             LcdFavouriteButton, LcdMoreButton, BackButton);
         // Spasi, Ctrl+←/→, Ctrl+↑/↓, dan Ctrl+F untuk pencarian; Alt+←/→ dan tombol back/forward mouse untuk berpindah
@@ -99,10 +98,6 @@ public sealed partial class MainWindow : Window
         StartupProfile.Mark("WindowConfigured");
         RefreshFolderItems();
 
-        Playback.UpNext.CollectionChanged += (_, _) => UpdateQueueTexts();
-        Playback.PlayRecorded += (_, _) => { if (IsHistoryTabSelected) LoadHistory(); };
-        UpdateQueueTexts();
-
         // Bintang di LCD mengikuti lagu yang sedang diputar, dan perubahan favorit dari mana pun
         Playback.PropertyChanged += (_, e) =>
         {
@@ -140,6 +135,8 @@ public sealed partial class MainWindow : Window
             // Aplikasi ditutup: MiniPlayer atau layar penuh ikut ditutup, supaya tidak ada jendela yang tertinggal
             _isClosing = true;
             _panels.Cancel();
+            if (QueuePanel.Child is QueueView queueView)
+                queueView.SetActive(false);
             TraySettings.Changed -= TraySettings_Changed;
             _windowMessages.Dispose();
             _tray.Dispose();
@@ -222,9 +219,6 @@ public sealed partial class MainWindow : Window
     // ── Panel Playing Next ───────────────────────────────────
 
     private readonly PanelTransition _panels = new(24, 0, 230);
-    private const int HistoryLimit = 100;
-
-    private bool IsHistoryTabSelected => QueueTabs.SelectedItem == HistoryTab;
 
     private void QueueToggle_Click(object sender, RoutedEventArgs e) =>
         ShowRightPanel(queue: QueueToggle.IsChecked == true, lyrics: false);
@@ -242,94 +236,16 @@ public sealed partial class MainWindow : Window
         LyricsToggle.IsChecked = lyrics;
         _panels.Switch(QueuePanel, LyricsPanel, queue ? QueuePanel : lyrics ? LyricsPanel : null, () =>
         {
-            LyricsPanelView.IsActive = lyrics;
-            if (queue && IsHistoryTabSelected)
-                LoadHistory();
+            if (queue)
+                QueuePanel.Child ??= new QueueView();
+            if (lyrics)
+                LyricsPanel.Child ??= new LyricsView();
+
+            if (QueuePanel.Child is QueueView queueView)
+                queueView.SetActive(queue);
+            if (LyricsPanel.Child is LyricsView lyricsView)
+                lyricsView.IsActive = lyrics;
         });
-    }
-
-    private void QueueTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        bool history = IsHistoryTabSelected;
-        UpNextList.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-        HistoryList.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
-        ClearQueueButton.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-        QueueModes.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-
-        if (history)
-            LoadHistory();
-        else
-            UpdateQueueTexts();
-    }
-
-    private void UpdateQueueTexts()
-    {
-        if (IsHistoryTabSelected)
-            return;
-
-        int count = Playback.UpNext.Count;
-        QueueCountText.Text = Formatters.Count(count, "song");
-        QueueEmptyText.Text = "Nothing up next. Right-click a song and choose Play Next or Add to Queue.";
-        QueueEmptyText.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void LoadHistory()
-    {
-        var plays = App.Database.GetRecentPlays(HistoryLimit);
-        HistoryList.ItemsSource = plays.Select(p => new HistoryEntry(p)).ToList();
-
-        QueueCountText.Text = plays.Count >= HistoryLimit ? $"Last {HistoryLimit} plays" : Formatters.Count(plays.Count, "play");
-        QueueEmptyText.Text = "Songs you listen to appear here.";
-        QueueEmptyText.Visibility = plays.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void HistoryList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
-    {
-        if (!args.InRecycleQueue && args.Item is HistoryEntry entry)
-            entry.EnsureCover();
-    }
-
-    private void HistoryList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        // Putar lagu itu sekarang juga, tanpa mengubah Playing Next
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is HistoryEntry entry)
-            Playback.PlayNow(entry.Track);
-    }
-
-    private void HistoryList_RightTapped(object sender, RightTappedRoutedEventArgs e)
-    {
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is not HistoryEntry entry)
-            return;
-
-        var menu = new MenuFlyout();
-        menu.Items.Add(TrackMenu.CreateItem("Play Now", "\uE768", () => Playback.PlayNow(entry.Track)));
-        menu.Items.Add(TrackMenu.CreateItem("Play Next", "\uE893", () => Playback.PlayNext(entry.Track)));
-        menu.Items.Add(TrackMenu.CreateItem("Add to Queue", "\uE710", () => Playback.AddToQueue(entry.Track)));
-        TrackMenu.AddPlaylistItem(menu, [entry.Track]);
-        TrackMenu.AddFavouriteItem(menu, entry.Track);
-        TrackMenu.AddGoToItems(menu, entry.Track);
-        TrackMenu.AddInfoItem(menu, [entry.Track]);
-        menu.ShowAt(HistoryList, e.GetPosition(HistoryList));
-    }
-
-    private void ClearQueue_Click(object sender, RoutedEventArgs e) => Playback.ClearQueue();
-
-    private void UpNextList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
-    {
-        if (!args.InRecycleQueue && args.Item is QueueEntry entry)
-            entry.EnsureCover();
-    }
-
-    private void UpNextList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is QueueEntry entry)
-            Playback.PlayFromQueue(entry);
-    }
-
-    private void UpNextList_RightTapped(object sender, RightTappedRoutedEventArgs e)
-    {
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is QueueEntry entry)
-            TrackMenu.ShowForQueueEntry(UpNextList, e.GetPosition(UpNextList), entry);
     }
 
     // ── Drag & drop dari Explorer ────────────────────────────
