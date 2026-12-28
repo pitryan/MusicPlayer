@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using MusicPlayer.Library;
 
@@ -81,13 +82,11 @@ public static class LibraryScanState
         IsRunning = true;
         SetStatus("");
 
-        // Progress<T> yang dibuat di UI thread otomatis melapor kembali ke UI thread
-        var progress = new Progress<ScanProgress>(p =>
-            SetStatus(p.Total > 0 ? $"{p.StageText}... {p.Done}/{p.Total}" : $"{p.StageText}..."));
-
         string message;
         try
         {
+            using var progress = new ScanProgressReporter(SynchronizationContext.Current!, p =>
+                SetStatus(p.Total > 0 ? $"{p.StageText}... {p.Done}/{p.Total}" : $"{p.StageText}..."));
             var scanner = new LibraryScanner(database);
             var result = await Task.Run(() => scanner.Scan(progress));
 

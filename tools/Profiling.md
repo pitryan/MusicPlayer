@@ -334,6 +334,21 @@ Periksa perubahan tiap proses dari acuan ke 500 scan serta tren beberapa kelompo
 Lonjakan sementara pada working set saja tidak membuktikan kebocoran. Uji ini tidak
 mencakup jendela WinUI, playback, cache artwork, atau perilaku GC alami dalam sesi panjang.
 
+### Antrean progres scan di UI
+
+```powershell
+dotnet test MusicPlayer.Library.Tests -c Release --filter FullyQualifiedName~ScanProgressReporterTests
+```
+
+Tes menahan antrean UI selama simulasi 10.000 file. Setelah 50 laporan pencarian dan 500
+laporan pembacaan tag paralel, hanya boleh ada satu callback tertunda. Saat dijalankan,
+callback harus menampilkan 10.000/10.000. Tahap Saving yang dikirim sesudahnya tetap muncul.
+Tes lain memeriksa urutan laporan dan callback yang tersisa saat scan berakhir.
+
+Untuk mengecek aplikasi, buka Settings saat scan berjalan, pindah halaman, lalu kembali.
+Status harus mengikuti tahap terbaru, hitungan tidak mundur, dan tombol scan aktif lagi
+setelah hasil akhir tampil. Ukur durasi scan dan waktu render secara terpisah dari jumlah callback.
+
 ## Retensi artwork
 
 ```powershell
