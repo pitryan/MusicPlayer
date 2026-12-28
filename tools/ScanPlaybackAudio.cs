@@ -7,15 +7,23 @@ namespace MusicPlayer.Audio;
 public sealed partial class PcmOutputProvider
 {
     internal const int ReadCapacity = 8192;
-    private readonly (long Tick, int Requested, int Decoded)[] _reads = new (long, int, int)[ReadCapacity];
+    private readonly (long Tick, int Requested, int Decoded, bool NextStarted)[] _reads = new (long, int, int, bool)[ReadCapacity];
     private int _readCount;
 
     internal int ReadCount => Volatile.Read(ref _readCount);
 
-    partial void RecordRead(int requested, int decoded)
+    // Untuk antrean dua lagu tanpa seek. Ambil identitas dan posisi dalam lock yang sama
+    // karena posisi kembali ke nol saat decoder berganti, sebelum UI menerima notifikasi.
+    internal TimeSpan QueuePosition(NAudio.Wave.WaveStream first, TimeSpan firstDuration)
+    {
+        lock (_gate)
+            return ReferenceEquals(_source, first) ? _source.CurrentTime : firstDuration + _source.CurrentTime;
+    }
+
+    partial void RecordRead(int requested, int decoded, bool nextStarted)
     {
         int i = _readCount;
-        _reads[i % ReadCapacity] = (Stopwatch.GetTimestamp(), requested, decoded);
+        _reads[i % ReadCapacity] = (Stopwatch.GetTimestamp(), requested, decoded, nextStarted);
         Volatile.Write(ref _readCount, i + 1);
     }
 
@@ -34,7 +42,7 @@ public sealed partial class PcmOutputProvider
         }
         CheckRetained();
 
-        int incomplete = 0;
+        int incomplete = 0, transitions = 0;
         long requested = 0, decoded = 0;
         for (int i = start; i < end; i++)
         {
@@ -43,6 +51,8 @@ public sealed partial class PcmOutputProvider
             decoded += read.Decoded;
             if (read.Decoded != read.Requested)
                 incomplete++;
+            if (read.NextStarted)
+                transitions++;
         }
 
         // WASAPI bisa meminta buffer lebih besar setelah selang yang panjang.
@@ -58,11 +68,11 @@ public sealed partial class PcmOutputProvider
         Interlocked.MemoryBarrier();
         CheckRetained();
         TimeSpan Duration(long bytes) => TimeSpan.FromSeconds((double)bytes / WaveFormat.AverageBytesPerSecond);
-        return new ReadSummary(end - start, incomplete, requested, decoded, Duration(decoded),
+        return new ReadSummary(end - start, incomplete, transitions, requested, decoded, Duration(decoded),
             Stopwatch.GetElapsedTime(0, longestTicks), Duration(after));
     }
 
     internal readonly record struct ReadSummary(
-        int Reads, int Incomplete, long RequestedBytes, long DecodedBytes, TimeSpan DecodedDuration,
+        int Reads, int Incomplete, int Transitions, long RequestedBytes, long DecodedBytes, TimeSpan DecodedDuration,
         TimeSpan LongestInterval, TimeSpan DataAfterInterval);
 }

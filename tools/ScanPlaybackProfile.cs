@@ -30,6 +30,7 @@ internal static class ScanPlaybackProfile
 {
     private const int Files = 4000;
     private static readonly bool RepeatScans = Array.IndexOf(Environment.GetCommandLineArgs(), "--repeat-scans") >= 0;
+    private static readonly bool GaplessScan = Array.IndexOf(Environment.GetCommandLineArgs(), "--gapless-scan") >= 0;
     internal static readonly DirectoryInfo Folder = Directory.CreateTempSubdirectory("AppMus-ScanPlayback-");
     private static readonly string Log = Path.Combine(AppContext.BaseDirectory, "scan-playback.log");
 
@@ -39,9 +40,10 @@ internal static class ScanPlaybackProfile
         {
             File.WriteAllText(Log, $"Process {Environment.ProcessId}, {Files} files{Environment.NewLine}");
             window.Title = "AppMus · Scan playback test";
-            var track = await Task.Run(Prepare);
+            Check(!GaplessScan || !RepeatScans, "Use --gapless-scan and --repeat-scans separately");
+            var tracks = await Task.Run(Prepare);
             Check(!App.Playback.UseExclusiveMode, "Shared mode required");
-            App.Playback.PlayQueue(new[] { track }, 0);
+            App.Playback.PlayQueue(tracks, 0);
             await WaitAsync(() => App.Playback.IsPlaying && App.Playback.Position.TotalSeconds >= 0.5,
                 "Playback did not start");
 
@@ -49,6 +51,15 @@ internal static class ScanPlaybackProfile
             await WaitAsync(() => settings.IsLoaded, "Settings did not load");
             VerifyControls(settings, false);
             await ScanDuringPlaybackAsync(window, settings);
+            if (GaplessScan)
+            {
+                await WaitAsync(() => App.Playback.CurrentTrack?.FilePath == tracks[1].FilePath,
+                    "Playback queue did not advance to the second track");
+                var position = App.Playback.Position;
+                await WaitAsync(() => App.Playback.IsPlaying && App.Playback.Position > position,
+                    "Second track stalled");
+                Write("Gapless: second track playing");
+            }
             Check(App.Database.CountTracks() == Files, "Wrong number of tracks");
             Write("PASS");
         }
@@ -68,11 +79,21 @@ internal static class ScanPlaybackProfile
     private static async Task ScanDuringPlaybackAsync(MainWindow window, SettingsPage settings)
     {
         var output = App.Playback.ScanOutput ?? throw new InvalidOperationException("No PCM output");
+        var firstSource = output.Source;
+        var duration = output.TotalTime;
+        TimeSpan Position() => GaplessScan ? output.QueuePosition(firstSource, duration) : App.Playback.Position;
         var idle = Stopwatch.StartNew();
         int baselineStart = output.ReadCount;
         await Task.Delay(1000);
         int baselineEnd = output.ReadCount;
         idle.Stop();
+
+        if (GaplessScan)
+        {
+            var triggerAt = duration - TimeSpan.FromMilliseconds(250);
+            await WaitAsync(() => Position() >= triggerAt, "Did not reach end of first track");
+            Check(output.Source == firstSource, "First track ended before scan");
+        }
 
         var scan = await MeasureScanAsync(output, async () =>
         {
@@ -80,10 +101,13 @@ internal static class ScanPlaybackProfile
             ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
             await WaitAsync(() => LibraryScanState.IsRunning, "Scan did not start");
             VerifyControls(settings, true);
-            settings = await ObserveAsync(window, settings);
+            settings = await ObserveAsync(window, settings, Position);
         });
         VerifyAudio("Settings idle", idle.Elapsed, output.MeasureReads(baselineStart, baselineEnd));
-        VerifyAudio("Scanning", scan.Elapsed, output.MeasureReads(scan.Start, scan.End));
+        var during = output.MeasureReads(scan.Start, scan.End);
+        VerifyAudio("Scanning", scan.Elapsed, during);
+        if (GaplessScan)
+            Check(during.Transitions == 1, $"Expected one gapless transition during scan, got {during.Transitions}");
         if (RepeatScans)
             await ObserveWatcherAsync(output, settings);
     }
@@ -191,14 +215,15 @@ internal static class ScanPlaybackProfile
     {
         Write($"{label}: {summary.Reads} PCM reads, {summary.DecodedBytes}/{summary.RequestedBytes} bytes from decoder, " +
             $"{summary.Incomplete} incomplete, {summary.DecodedDuration.TotalMilliseconds:F1} ms PCM in {elapsed.TotalMilliseconds:F1} ms, " +
-            $"longest interval {summary.LongestInterval.TotalMilliseconds:F2} ms followed by {summary.DataAfterInterval.TotalMilliseconds:F1} ms PCM");
+            $"longest interval {summary.LongestInterval.TotalMilliseconds:F2} ms followed by {summary.DataAfterInterval.TotalMilliseconds:F1} ms PCM" +
+            (GaplessScan ? $", gapless transitions: {summary.Transitions}" : ""));
         Check(summary.DecodedBytes > 0 && summary.Incomplete == 0, $"{label}: missing PCM data");
     }
 
-    private static async Task<SettingsPage> ObserveAsync(MainWindow window, SettingsPage first)
+    private static async Task<SettingsPage> ObserveAsync(MainWindow window, SettingsPage first, Func<TimeSpan> readPosition)
     {
         var playback = App.Playback;
-        var initial = playback.Position;
+        var initial = readPosition();
         var previous = initial;
         var watch = Stopwatch.StartNew();
         var recent = window.OpenScanPage("recent");
@@ -232,7 +257,7 @@ internal static class ScanPlaybackProfile
                 Check(status.Text == LibraryScanState.Status, "Stale progress");
                 Check(watch.Elapsed < TimeSpan.FromSeconds(40), "Scan timeout");
                 await Task.Delay(16);
-                var position = playback.Position;
+                var position = readPosition();
                 Check(playback.IsPlaying && position >= previous, "Playback interrupted");
                 previous = position;
             }
@@ -273,19 +298,27 @@ internal static class ScanPlaybackProfile
         }
     }
 
-    private static Track Prepare()
+    private static Track[] Prepare()
     {
-        // Lagu panjang di luar folder scan. LRC lokal menghindari pencarian lirik online.
-        string file = Path.Combine(Folder.FullName, "silence.wav");
-        WriteSilence(file, 48000, (RepeatScans ? 180 : 60) * 48000);
-        File.WriteAllText(Path.ChangeExtension(file, ".lrc"), "[00:00.00]Playback test\n[00:30.00]Playback test");
-        var track = TagReader.Read(file, FileStamp.From(new FileInfo(file)), out string? error);
-        if (error is not null)
-            throw new InvalidDataException(error);
+        // Lagu di luar folder scan. LRC lokal menghindari pencarian lirik online.
+        Track[] tracks = GaplessScan
+            ? [PrepareTrack("first.wav", 4), PrepareTrack("second.wav", 60)]
+            : [PrepareTrack("silence.wav", RepeatScans ? 180 : 60)];
         string music = Folder.CreateSubdirectory("Library").FullName;
         for (int i = 0; i < Files; i++)
             WriteSilence(Path.Combine(music, $"{i:D5}.wav"), 8000, 800);
         App.Database.AddFolder(music);
+        return tracks;
+    }
+
+    private static Track PrepareTrack(string name, int seconds)
+    {
+        string file = Path.Combine(Folder.FullName, name);
+        WriteSilence(file, 48000, seconds * 48000);
+        File.WriteAllText(Path.ChangeExtension(file, ".lrc"), "[00:00.00]Playback test\n[00:30.00]Playback test");
+        var track = TagReader.Read(file, FileStamp.From(new FileInfo(file)), out string? error);
+        if (error is not null)
+            throw new InvalidDataException(error);
         return track;
     }
 
