@@ -25,9 +25,15 @@ if (args is ["--profile-rescan", ..])
 }
 
 // Gunakan database sementara sebelum membuka library interaktif.
-if (args is ["--profile-scan"])
+if (args is ["--profile-scan", ..])
 {
-    Environment.ExitCode = ScanProfile.Run();
+    if (args is not ([_] or [_, "--sidecars"]))
+    {
+        Console.Error.WriteLine("Gunakan --profile-scan [--sidecars].");
+        Environment.ExitCode = 2;
+        return;
+    }
+    Environment.ExitCode = ScanProfile.Run(includeSidecars: args.Length == 2);
     return;
 }
 

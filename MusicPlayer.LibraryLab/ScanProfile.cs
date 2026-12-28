@@ -10,7 +10,7 @@ internal static class ScanProfile
     private const int Batch = 10;
     private const int Rounds = 6;
 
-    public static int Run()
+    public static int Run(bool includeSidecars = false)
     {
         var root = Directory.CreateTempSubdirectory("AppMus-Scan-");
         try
@@ -22,9 +22,17 @@ internal static class ScanProfile
             byte[] second = File.ReadAllBytes(Path.Combine(fixtures, "second.flac"));
             for (int i = 0; i < Files; i++)
             {
+                string song = Song(i);
                 if (i % Batch == 0)
-                    Directory.CreateDirectory(Path.GetDirectoryName(Song(i))!);
-                File.WriteAllBytes(Song(i), first);
+                {
+                    string album = Path.GetDirectoryName(song)!;
+                    Directory.CreateDirectory(album);
+                    if (includeSidecars)
+                        File.WriteAllBytes(Path.Combine(album, "cover.jpg"), []);
+                }
+                File.WriteAllBytes(song, first);
+                if (includeSidecars)
+                    File.WriteAllBytes(Path.ChangeExtension(song, ".lrc"), []);
             }
 
             Console.WriteLine(Header);

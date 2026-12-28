@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace MusicPlayer.Library;
 
 /// <summary>
@@ -6,14 +8,17 @@ namespace MusicPlayer.Library;
 /// </summary>
 public static class AudioFiles
 {
-    /// <summary>Ekstensi yang didukung; sama dengan yang didaftarkan untuk "Open with" di Package.appxmanifest.</summary>
-    public static readonly IReadOnlySet<string> Extensions =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".mp3", ".flac", ".wav", ".aac", ".m4a" };
+    private static readonly HashSet<string> SupportedExtensions =
+        new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".flac", ".wav", ".aac", ".m4a" };
 
-    public static bool IsAudioFile(string path) =>
-        Extensions.Contains(Path.GetExtension(path))
-        // "._lagu.flac" adalah file sampah buatan macOS, bukan audio
-        && !Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal);
+    /// <summary>Ekstensi yang didukung; sama dengan yang didaftarkan untuk "Open with" di Package.appxmanifest.</summary>
+    public static readonly IReadOnlySet<string> Extensions = SupportedExtensions;
+
+    public static bool IsAudioFile(string path) => IsAudioName(Path.GetFileName(path.AsSpan()));
+
+    private static bool IsAudioName(ReadOnlySpan<char> name) =>
+        !name.StartsWith("._", StringComparison.Ordinal) // abaikan berkas pendamping macOS
+        && SupportedExtensions.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(name));
 
     /// <summary>
     /// Apakah perubahan di folder library ini bisa mengubah isi library, untuk scan otomatis (LibraryWatcher): file audio
@@ -41,9 +46,25 @@ public static class AudioFiles
     public static IEnumerable<string> InFolder(string folder) =>
         Directory.EnumerateFiles(folder, "*", FolderOptions).Where(IsAudioFile);
 
-    // Di Windows, FileInfo dari enumerasi sudah berisi ukuran dan waktu ubah.
-    internal static IEnumerable<FileInfo> ForScan(string folder) =>
-        new DirectoryInfo(folder).EnumerateFiles("*", FolderOptions).Where(file => IsAudioFile(file.Name));
+    // Saring nama dari buffer enumerasi sebelum membuat path. Di Windows ukuran dan
+    // waktu ubah sudah tersedia di entri folder, tanpa perlu membuat FileInfo.
+    internal static IEnumerable<(string Path, FileStamp Stamp)?> ForScan(string folder) =>
+        new FileSystemEnumerable<(string, FileStamp)?>(folder, ReadEntry, FolderOptions)
+        {
+            ShouldIncludePredicate = static (ref FileSystemEntry entry) => !entry.IsDirectory && IsAudioName(entry.FileName),
+        };
+
+    private static (string, FileStamp)? ReadEntry(ref FileSystemEntry entry)
+    {
+        try
+        {
+            return (entry.ToFullPath(), new FileStamp(entry.Length, entry.LastWriteTimeUtc.UtcTicks));
+        }
+        catch (IOException)
+        {
+            return null; // File terhapus atau dipindah saat scan berjalan.
+        }
+    }
 
     /// <summary>
     /// File audio dari file dan folder yang dibuka atau di-drop sekaligus, diurutkan menurut path supaya lagu satu album
