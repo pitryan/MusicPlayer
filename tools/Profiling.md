@@ -399,6 +399,37 @@ pada pergantian lagu, konversi bit depth, pause, seek, akhir file dan permintaan
 dotnet test MusicPlayer.Audio.Tests -c ScanPlayback -p:Optimize=true --filter FullyQualifiedName~ScanPlaybackTests
 ```
 
+#### Scan otomatis berulang dalam satu sesi
+
+Setelah build di atas, gunakan `--repeat-scans` untuk meneruskan pengujian yang sama sekitar
+dua menit. Aplikasi memutar satu WAV hening sepanjang tiga menit dan menutup sendiri setelah
+pengujian. Mode singkat tetap tersedia tanpa argumen.
+
+```powershell
+$dir = (Resolve-Path 'MusicPlayer/bin/x64/ScanPlayback/net10.0-windows10.0.19041.0/win-x64').Path
+$run = Start-Process -FilePath "$dir/MusicPlayer.exe" -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Wait -ArgumentList '--repeat-scans'
+$log = Get-Content "$dir/scan-playback.log" -ErrorAction Stop
+$log | Select-Object -Last 5
+if ($run.ExitCode -ne 0 -or $log[0] -notlike "Process $($run.Id),*" -or
+    $log[-1] -ne 'PASS' -or ($log -like 'Automatic scan:*').Count -ne 30) {
+    throw 'Periksa hasil pengujian scan otomatis'
+}
+```
+
+Scan manual pertama mengaktifkan pengawasan folder. Dalam setiap siklus, alat menambah
+128 WAV, menulis ulang file yang sama dengan panjang dua kali lipat, lalu menghapusnya.
+Setelah setiap perubahan, alat menunggu LibraryWatcher menjalankan scan dan memeriksa hasil
+di Settings serta jumlah, path dan ukuran file di database. Sepuluh siklus menghasilkan
+30 pengamatan scan otomatis. Semua file berada di folder sementara profil.
+
+- `Automatic scan` mencakup permintaan PCM selama scan otomatis berlangsung.
+- `Including wait` mencakup seluruh rentang sejak akhir pengamatan sebelumnya, termasuk
+  penulisan file, jeda timer dan scan. Jumlahkan baris ini saja untuk mengukur kesinambungan
+  pemutaran selama rangkaian perubahan. Menambahkan angka dari kedua jenis baris akan
+  menghitung sebagian permintaan dua kali.
+- Pencatat menyimpan 8.192 bacaan terbaru. Setiap rentang diringkas sebelum slot lama
+  terpakai lagi. Pengukuran yang sudah tertimpa menghasilkan kesalahan eksplisit.
+
 ## Retensi artwork
 
 ```powershell

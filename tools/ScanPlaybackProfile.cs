@@ -29,6 +29,7 @@ public sealed partial class MainWindow
 internal static class ScanPlaybackProfile
 {
     private const int Files = 4000;
+    private static readonly bool RepeatScans = Array.IndexOf(Environment.GetCommandLineArgs(), "--repeat-scans") >= 0;
     internal static readonly DirectoryInfo Folder = Directory.CreateTempSubdirectory("AppMus-ScanPlayback-");
     private static readonly string Log = Path.Combine(AppContext.BaseDirectory, "scan-playback.log");
 
@@ -73,6 +74,23 @@ internal static class ScanPlaybackProfile
         int baselineEnd = output.ReadCount;
         idle.Stop();
 
+        var scan = await MeasureScanAsync(output, async () =>
+        {
+            var button = (Button)settings.FindName("ScanButton");
+            ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
+            await WaitAsync(() => LibraryScanState.IsRunning, "Scan did not start");
+            VerifyControls(settings, true);
+            settings = await ObserveAsync(window, settings);
+        });
+        VerifyAudio("Settings idle", idle.Elapsed, output.MeasureReads(baselineStart, baselineEnd));
+        VerifyAudio("Scanning", scan.Elapsed, output.MeasureReads(scan.Start, scan.End));
+        if (RepeatScans)
+            await ObserveWatcherAsync(output, settings);
+    }
+
+    private static async Task<(int Start, int End, TimeSpan Elapsed)> MeasureScanAsync(
+        PcmOutputProvider output, Func<Task> trigger)
+    {
         // Gunakan perubahan IsRunning agar batas scan tidak bergantung pada interval sampling UI.
         int start = -1, end = -1;
         var scan = new Stopwatch();
@@ -83,7 +101,7 @@ internal static class ScanPlaybackProfile
                 scan.Start();
                 start = output.ReadCount;
             }
-            else if (!LibraryScanState.IsRunning)
+            else if (!LibraryScanState.IsRunning && start >= 0 && end < 0)
             {
                 end = output.ReadCount;
                 scan.Stop();
@@ -93,11 +111,8 @@ internal static class ScanPlaybackProfile
         LibraryScanState.Changed += OnScanChanged;
         try
         {
-            var button = (Button)settings.FindName("ScanButton");
-            ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
-            await WaitAsync(() => LibraryScanState.IsRunning, "Scan did not start");
-            VerifyControls(settings, true);
-            await ObserveAsync(window, settings);
+            await trigger();
+            await WaitAsync(() => end >= 0, "No completed scan after trigger");
         }
         finally
         {
@@ -106,8 +121,70 @@ internal static class ScanPlaybackProfile
 
         Check(App.Playback.ScanOutput == output, "PCM output changed during the test");
         await WaitAsync(() => output.ReadCount > end, "No PCM read after scan");
-        VerifyAudio("Settings idle", idle.Elapsed, output.MeasureReads(baselineStart, baselineEnd));
-        VerifyAudio("Scanning", scan.Elapsed, output.MeasureReads(start, end));
+        return (start, end, scan.Elapsed);
+    }
+
+    private enum Change { Add, Update, Remove }
+
+    private static async Task ObserveWatcherAsync(PcmOutputProvider output, SettingsPage settings)
+    {
+        // Setelah scan manual pertama, LibraryWatcher sudah mengawasi folder ini. Biarkan
+        // pemberitahuan file dan timer aplikasi memulai setiap scan berikutnya.
+        var paths = new string[128];
+        for (int i = 0; i < paths.Length; i++)
+            paths[i] = Path.Combine(Folder.FullName, "Library", $"watch-{i:D3}.wav");
+
+        var status = (TextBlock)settings.FindName("StatusText");
+        var watch = Stopwatch.StartNew();
+        var previousTime = TimeSpan.Zero;
+        var previousPosition = App.Playback.Position;
+        int first = output.ReadCount, previous = first;
+        for (int cycle = 1; cycle <= 10; cycle++)
+        {
+            foreach (var change in Enum.GetValues<Change>())
+            {
+                var scan = await MeasureScanAsync(output, () => Task.Run(() => ChangeFiles(paths, change)));
+                var now = watch.Elapsed;
+                int end = output.ReadCount;
+                var position = App.Playback.Position;
+                Check(App.Playback.IsPlaying && position > previousPosition, "Playback stalled during automatic scan");
+                VerifyControls(settings, false);
+                Check(status.Text == LibraryScanState.Status && status.Text.StartsWith("Done in ", StringComparison.Ordinal)
+                    && !status.Text.Contains("unreadable"), $"Unexpected watcher status: {status.Text}");
+                VerifyFiles(paths, change);
+                Write($"Cycle {cycle}, {change}: {status.Text}");
+                VerifyAudio("Automatic scan", scan.Elapsed, output.MeasureReads(scan.Start, scan.End));
+
+                // Rentang berurutan juga memeriksa pembacaan di sela scan, termasuk waktu tunggu watcher.
+                await WaitAsync(() => output.ReadCount > end, "No PCM read between scans");
+                VerifyAudio("Including wait", now - previousTime, output.MeasureReads(previous, end));
+                previousTime = now;
+                previousPosition = position;
+                previous = end;
+            }
+        }
+        Write($"Watcher: 30 scans, {previous - first} continuous reads in {previousTime.TotalSeconds:F2} s");
+    }
+
+    private static void ChangeFiles(string[] paths, Change change)
+    {
+        foreach (string path in paths)
+        {
+            if (change == Change.Remove)
+                File.Delete(path);
+            else
+                WriteSilence(path, 8000, change == Change.Add ? 800 : 1600);
+        }
+    }
+
+    private static void VerifyFiles(string[] paths, Change change)
+    {
+        var tracks = App.Database.GetTracksByPath(paths);
+        int expected = change == Change.Remove ? 0 : paths.Length;
+        Check(tracks.Count == expected && App.Database.CountTracks() == Files + expected,
+            $"Wrong track count after {change}");
+        foreach (var (path, track) in tracks)
+            Check(track.FileSize == new FileInfo(path).Length, $"Stale file size after {change}");
     }
 
     private static void VerifyAudio(string label, TimeSpan elapsed, PcmOutputProvider.ReadSummary summary)
@@ -118,7 +195,7 @@ internal static class ScanPlaybackProfile
         Check(summary.DecodedBytes > 0 && summary.Incomplete == 0, $"{label}: missing PCM data");
     }
 
-    private static async Task ObserveAsync(MainWindow window, SettingsPage first)
+    private static async Task<SettingsPage> ObserveAsync(MainWindow window, SettingsPage first)
     {
         var playback = App.Playback;
         var initial = playback.Position;
@@ -175,6 +252,7 @@ internal static class ScanPlaybackProfile
         Write(status.Text);
         Check(status.Text == LibraryScanState.Status && status.Text.StartsWith("Done in ", StringComparison.Ordinal)
             && !status.Text.Contains("unreadable"), "Unexpected final status");
+        return settings;
     }
 
     private static void VerifyControls(Page page, bool running)
@@ -199,7 +277,7 @@ internal static class ScanPlaybackProfile
     {
         // Lagu panjang di luar folder scan. LRC lokal menghindari pencarian lirik online.
         string file = Path.Combine(Folder.FullName, "silence.wav");
-        WriteSilence(file, 48000, 60 * 48000);
+        WriteSilence(file, 48000, (RepeatScans ? 180 : 60) * 48000);
         File.WriteAllText(Path.ChangeExtension(file, ".lrc"), "[00:00.00]Playback test\n[00:30.00]Playback test");
         var track = TagReader.Read(file, FileStamp.From(new FileInfo(file)), out string? error);
         if (error is not null)

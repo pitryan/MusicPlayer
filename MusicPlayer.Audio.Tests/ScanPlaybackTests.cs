@@ -83,6 +83,45 @@ public sealed class ScanPlaybackTests
     }
 
     [Fact]
+    public void WindowAcrossSecondWrapCountsPaddingAndDecodedDataOnce()
+    {
+        int offset = 2 * PcmOutputProvider.ReadCapacity - 2;
+        using var source = Silence(offset + 10);
+        var output = new PcmOutputProvider(source, source.WaveFormat);
+        var frame = new byte[2];
+        for (int i = 0; i < offset; i++)
+            output.Read(frame);
+
+        output.Read(frame);
+        output.IsPaused = true;
+        output.Read(frame);
+        output.IsPaused = false;
+        output.Read(new byte[4]);
+        output.Read(frame);
+
+        Assert.Equal(offset + 4, output.ReadCount);
+        var window = output.MeasureReads(offset, offset + 3);
+        Assert.Equal(3, window.Reads);
+        Assert.Equal(8, window.RequestedBytes);
+        Assert.Equal(6, window.DecodedBytes);
+        Assert.Equal(1, window.Incomplete);
+    }
+
+    [Fact]
+    public void OverwrittenWindowIsRejectedInsteadOfReportingNewerData()
+    {
+        using var source = Silence(PcmOutputProvider.ReadCapacity + 10);
+        var output = new PcmOutputProvider(source, source.WaveFormat);
+        var frame = new byte[2];
+        for (int i = 0; i < PcmOutputProvider.ReadCapacity + 4; i++)
+            output.Read(frame);
+
+        Assert.Throws<InvalidOperationException>(() => output.MeasureReads(1, 3));
+        int end = output.ReadCount - 1;
+        Assert.Equal(2, output.MeasureReads(end - 2, end).Reads);
+    }
+
+    [Fact]
     public void MeasurementRequiresReadsBeforeDuringAndAfter()
     {
         using var source = Silence(10);
