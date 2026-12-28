@@ -1,5 +1,7 @@
 # Profiling AppMus di Windows
 
+Lihat [audit performa 3E.1](PerformanceAudit.md) untuk hasil 3A–3D, perbandingan scanner dan skenario yang perlu diulang pada Release x64.
+
 Jalankan dari root repo dengan PowerShell 7. Gunakan MusicPlayer (Package) Release x64 tanpa debugger. Tutup proses build sebelum mengambil sampel. Untuk mengukur proses yang sudah berjalan, `Measure-AppMus.ps1` hanya membaca proses yang dipilih dan penghitung GPU Windows.
 
 ```powershell
