@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Remove="ScanPlaybackTests.cs" Condition="'$(Configuration)' != 'ScanPlayback'" />
   </ItemGroup>
 
   <!-- File audio untuk tes seek (lihat SeekTests); disalin ke folder output supaya tes bisa membacanya -->
