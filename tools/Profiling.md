@@ -298,6 +298,42 @@ Keduanya harus mendukung `Scan(out ScanTimings)`. Jalankan urutan A B B A A B B 
 di atas. Pisahkan putaran 0 di tiap proses dan pastikan `Unchanged` sama di semua laporan.
 Bandingkan hash database dan file sesi sebelum dan sesudah rangkaian uji.
 
+### Retensi memori setelah scan berulang
+
+Gunakan prasyarat dan variabel `$db` pada bagian sebelumnya. Jalankan di proses LibraryLab
+tersendiri. Mode ini sengaja memaksa GC dan tidak dipakai untuk mengukur kecepatan scan.
+
+```powershell
+$dll = 'MusicPlayer.LibraryLab/bin/Release/net10.0/MusicPlayer.LibraryLab.dll'
+$csv = dotnet $dll --profile-rescan $db --retention
+if ($LASTEXITCODE -or $csv.Count -ne 27) { throw 'Profil retensi tidak lengkap.' }
+$dir = 'MusicPlayer/obj/profiles'
+$null = New-Item -ItemType Directory -Force -Path $dir
+$csv | Set-Content -Encoding utf8 -LiteralPath "$dir/retention-$(Get-Date -Format yyyyMMdd-HHmmss-fff).csv"
+$csv | ConvertFrom-Csv | Format-Table
+```
+
+Setiap proses mengerjakan 10 scan pemanasan. Baris 0 merekam acuan sesudah pemanasan.
+Berikutnya ada 25 kelompok berisi 20 scan tanpa perubahan. Setiap titik ukur memaksa
+GC penuh, menunggu finalizer, lalu memaksa GC penuh lagi. Semua hasil disimpan dalam
+array berukuran tetap sampai pengukuran selesai. Pemeriksaan koleksi dan perlindungan
+database sama dengan `--profile-rescan` biasa.
+
+- `Scans` menghitung scan kumulatif setelah pemanasan. `Unchanged` adalah jumlah lagu per scan.
+- `BatchAllocatedBytes` dan `Gen0`, `Gen1`, `Gen2` hanya mencakup kelompok terakhir.
+  Jumlah GC tidak memasukkan GC paksa di titik ukur. Bagi jumlah alokasi seluruh kelompok
+  dengan 500 untuk memperoleh rata-rata per scan.
+- `LiveHeapBytes` memperkirakan ukuran objek managed yang bertahan dari ukuran heap
+  dikurangi fragmentasi pada GC penuh terakhir. `CommittedBytes` adalah memori yang
+  dialokasikan sistem untuk heap GC, termasuk kapasitas yang sedang tidak terisi.
+- `PrivateBytes`, `WorkingSetBytes` dan `Handles` adalah sampel memori privat, RAM fisik,
+  dan jumlah handle proses. Ketiganya juga mencakup runtime dan SQLite.
+
+Bandingkan dua versi dengan urutan A B B A A B B A dan LibraryLab yang sama.
+Periksa perubahan tiap proses dari acuan ke 500 scan serta tren beberapa kelompok terakhir.
+Lonjakan sementara pada working set saja tidak membuktikan kebocoran. Uji ini tidak
+mencakup jendela WinUI, playback, cache artwork, atau perilaku GC alami dalam sesi panjang.
+
 ## Retensi artwork
 
 ```powershell

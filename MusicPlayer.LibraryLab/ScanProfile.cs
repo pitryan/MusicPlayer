@@ -72,7 +72,7 @@ internal static class ScanProfile
         }
     }
 
-    public static void Rescan(string sourcePath, TextWriter output)
+    public static void Rescan(string sourcePath, TextWriter output, bool retention = false)
     {
         var root = Directory.CreateTempSubdirectory("AppMus-Rescan-");
         string copy = Path.Combine(root.FullName, "snapshot.db");
@@ -99,9 +99,16 @@ internal static class ScanProfile
             CheckFiles(folders, expected);
             var scanner = new LibraryScanner(database);
             using var csv = new StringWriter(CultureInfo.InvariantCulture);
-            csv.WriteLine(Header);
-            for (int round = 0; round < Rounds; round++)
-                Measure(scanner, round, "unchanged", 0, 0, 0, expected.Count, csv);
+            if (retention)
+            {
+                ScanRetention.Measure(scanner, expected.Count, csv);
+            }
+            else
+            {
+                csv.WriteLine(Header);
+                for (int round = 0; round < Rounds; round++)
+                    Measure(scanner, round, "unchanged", 0, 0, 0, expected.Count, csv);
+            }
             CheckFiles(folders, expected);
             output.Write(csv.ToString());
         }
