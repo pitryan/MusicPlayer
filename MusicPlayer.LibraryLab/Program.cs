@@ -1,6 +1,29 @@
 using System.Text;
 using MusicPlayer.Library;
 
+if (args is ["--profile-rescan", ..])
+{
+    if (args.Length != 2)
+    {
+        Console.Error.WriteLine("Gunakan --profile-rescan <library.db> setelah menutup AppMus.");
+        Environment.ExitCode = 2;
+        return;
+    }
+    try
+    {
+        ScanProfile.Rescan(args[1], Console.Out);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException
+        or InvalidOperationException or ArgumentException)
+    {
+        // Jangan sertakan path atau judul lagu dalam laporan.
+        Console.Error.WriteLine(ex is InvalidOperationException ? ex.Message :
+            "Database atau folder tidak bisa dibaca. Periksa lokasi dan tutup AppMus lewat Exit.");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 // Gunakan database sementara sebelum membuka library interaktif.
 if (args is ["--profile-scan"])
 {

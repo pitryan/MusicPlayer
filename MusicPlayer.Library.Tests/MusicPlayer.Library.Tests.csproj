@@ -20,6 +20,7 @@
     <!-- Uji penghubung kontrol media tanpa jendela WinUI atau perangkat audio. -->
     <Compile Include="..\MusicPlayer\Services\MediaControlsSync.cs" Link="Services\MediaControlsSync.cs" />
     <Compile Include="..\MusicPlayer\Services\RepeatMode.cs" Link="Services\RepeatMode.cs" />
+    <Compile Include="..\MusicPlayer.LibraryLab\ScanProfile.cs" Link="LibraryLab\ScanProfile.cs" />
   </ItemGroup>
 
   <ItemGroup>
