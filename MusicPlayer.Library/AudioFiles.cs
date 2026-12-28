@@ -30,18 +30,20 @@ public static class AudioFiles
         _ => IsAudioFile(path) || Directory.Exists(path),
     };
 
-    /// <summary>File audio di dalam folder, termasuk semua subfolder-nya. File tersembunyi dan file sistem dilewati.</summary>
-    public static IEnumerable<string> InFolder(string folder)
+    private static readonly EnumerationOptions FolderOptions = new()
     {
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
-        };
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
+    };
 
-        return Directory.EnumerateFiles(folder, "*", options).Where(IsAudioFile);
-    }
+    /// <summary>File audio di dalam folder, termasuk semua subfolder-nya. File tersembunyi dan file sistem dilewati.</summary>
+    public static IEnumerable<string> InFolder(string folder) =>
+        Directory.EnumerateFiles(folder, "*", FolderOptions).Where(IsAudioFile);
+
+    // Di Windows, FileInfo dari enumerasi sudah berisi ukuran dan waktu ubah.
+    internal static IEnumerable<FileInfo> ForScan(string folder) =>
+        new DirectoryInfo(folder).EnumerateFiles("*", FolderOptions).Where(file => IsAudioFile(file.Name));
 
     /// <summary>
     /// File audio dari file dan folder yang dibuka atau di-drop sekaligus, diurutkan menurut path supaya lagu satu album
