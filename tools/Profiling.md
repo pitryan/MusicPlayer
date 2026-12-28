@@ -345,9 +345,35 @@ laporan pembacaan tag paralel, hanya boleh ada satu callback tertunda. Saat dija
 callback harus menampilkan 10.000/10.000. Tahap Saving yang dikirim sesudahnya tetap muncul.
 Tes lain memeriksa urutan laporan dan callback yang tersisa saat scan berakhir.
 
-Untuk mengecek aplikasi, buka Settings saat scan berjalan, pindah halaman, lalu kembali.
-Status harus mengikuti tahap terbaru, hitungan tidak mundur, dan tombol scan aktif lagi
-setelah hasil akhir tampil. Ukur durasi scan dan waktu render secara terpisah dari jumlah callback.
+### Scan sambil memutar audio di jendela AppMus
+
+Jalankan dari root repo di Windows dengan desktop aktif dan perangkat audio default tersedia.
+Konfigurasi `ScanPlayback` membuat aplikasi WinUI terpisah tanpa memasang paket. Database, sesi,
+dan 4.000 WAV pendek dibuat di folder sementara. Pengaturan hanya berlaku selama proses uji.
+Jendela akan berpindah halaman dan menutup sendiri. Biarkan jendelanya terbuka selama tes.
+
+```powershell
+dotnet build MusicPlayer/MusicPlayer.csproj -c ScanPlayback -p:Platform=x64 -p:Optimize=true -r win-x64
+if ($LASTEXITCODE) { throw 'Build gagal' }
+$dir = (Resolve-Path 'MusicPlayer/bin/x64/ScanPlayback/net10.0-windows10.0.19041.0/win-x64').Path
+$run = Start-Process -FilePath "$dir/MusicPlayer.exe" -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Wait
+$log = Get-Content "$dir/scan-playback.log" -ErrorAction Stop
+$log
+if ($run.ExitCode -ne 0 -or $log[0] -notlike "Process $($run.Id),*" -or $log[-1] -ne 'PASS') {
+    throw 'Periksa hasil uji scan dan playback'
+}
+```
+
+Alat memutar WAV hening melalui shared mode, menekan **Rescan library**, membuka Recently Added,
+lalu kembali ke Settings saat scan masih aktif. Scan otomatis saat startup dimatikan untuk pengujian ini.
+Tes memeriksa tombol, daftar folder, indikator progres, status terbaru, posisi audio dan jumlah lagu.
+Jika scan selesai sebelum Settings terbuka kembali, pengujian gagal karena perpindahan halaman
+selama scan belum teruji.
+
+Log mencatat waktu navigasi dan selang terpanjang antarpanggilan `CompositionTarget.Rendering`
+setelah kembali. Angka tersebut bergantung pada desktop, animasi dan penjadwalan Windows.
+Posisi pemutar yang maju menunjukkan jalur playback aktif. Untuk menilai suara putus-putus atau
+exclusive mode tetap diperlukan pengujian audio tersendiri.
 
 ## Retensi artwork
 

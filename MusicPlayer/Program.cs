@@ -23,8 +23,10 @@ public static class Program
     {
         StartupProfile.Mark("Main");
         WinRT.ComWrappersSupport.InitializeComWrappers();
+#if !APPMUS_PROFILE_SCAN
         if (RedirectedToRunningInstance())
             return;
+#endif
         StartupProfile.Mark("InstanceRegistered");
 
         _ = App.OpenDatabaseAsync();
@@ -35,6 +37,9 @@ public static class Program
             StartupProfile.Mark("XamlStarted");
             new App();
         });
+#if APPMUS_PROFILE_SCAN
+        ScanPlaybackProfile.Cleanup();
+#endif
     }
 
     private static bool RedirectedToRunningInstance()
