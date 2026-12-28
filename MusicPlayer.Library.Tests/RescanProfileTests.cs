@@ -2,6 +2,11 @@ using Microsoft.Data.Sqlite;
 
 namespace MusicPlayer.Library.Tests;
 
+// Pengukuran retensi memaksa GC untuk seluruh proses.
+[CollectionDefinition("Rescan profiling", DisableParallelization = true)]
+public sealed class RescanProfileCollection;
+
+[Collection("Rescan profiling")]
 public sealed class RescanProfileTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("AppMus-RescanTest-");
@@ -19,6 +24,36 @@ public sealed class RescanProfileTests : IDisposable
         new LibraryScanner(db).Scan();
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _source }.ToString());
         SqliteConnection.ClearPool(connection);
+    }
+
+    [Fact]
+    public void Retention_ReportsBaselineAndTwentyFiveBatchesWithoutChangingTheSource()
+    {
+        byte[] before = File.ReadAllBytes(_source);
+        using var output = new StringWriter();
+        using (File.OpenRead(_source))
+            ScanProfile.Rescan(_source, output, retention: true);
+
+        string csv = output.ToString();
+        Assert.DoesNotContain(_root.FullName, csv);
+        Assert.DoesNotContain(Path.GetFileName(_song), csv);
+        string[] lines = csv.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(27, lines.Length);
+        Assert.StartsWith("Scans,Unchanged,BatchAllocatedBytes,Gen0,Gen1,Gen2,LiveHeapBytes,", lines[0]);
+        for (int i = 0; i <= 25; i++)
+        {
+            long[] row = lines[i + 1].Split(',').Select(long.Parse).ToArray();
+            Assert.Equal(11, row.Length);
+            Assert.Equal(i * 20, row[0]);
+            Assert.Equal(1, row[1]);
+            if (i == 0)
+                Assert.All(row[2..6], n => Assert.Equal(0, n));
+            else
+                Assert.True(row[2] > 0);
+            Assert.True(row[6] > 0);
+            Assert.True(row[7] >= row[6]);
+        }
+        Assert.Equal(before, File.ReadAllBytes(_source));
     }
 
     public void Dispose() => _root.Delete(recursive: true);
@@ -64,6 +99,7 @@ public sealed class RescanProfileTests : IDisposable
         byte[] before = File.ReadAllBytes(_source);
         using var output = new StringWriter();
         Assert.Throws<InvalidOperationException>(() => ScanProfile.Rescan(_source, output));
+        Assert.Throws<InvalidOperationException>(() => ScanProfile.Rescan(_source, output, retention: true));
         Assert.Empty(output.ToString());
         Assert.Equal(before, File.ReadAllBytes(_source));
     }

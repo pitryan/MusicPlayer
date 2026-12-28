@@ -3,15 +3,15 @@ using MusicPlayer.Library;
 
 if (args is ["--profile-rescan", ..])
 {
-    if (args.Length != 2)
+    if (args is not ([_, _] or [_, _, "--retention"]) || args[1] == "--retention")
     {
-        Console.Error.WriteLine("Gunakan --profile-rescan <library.db> setelah menutup AppMus.");
+        Console.Error.WriteLine("Gunakan --profile-rescan <library.db> [--retention] setelah menutup AppMus.");
         Environment.ExitCode = 2;
         return;
     }
     try
     {
-        ScanProfile.Rescan(args[1], Console.Out);
+        ScanProfile.Rescan(args[1], Console.Out, retention: args.Length == 3);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException
         or InvalidOperationException or ArgumentException)
@@ -41,6 +41,14 @@ if (args is ["--profile-scan", ..])
 if (args is ["--profile-artwork"])
 {
     Environment.ExitCode = ArtworkProfile.Run();
+    return;
+}
+
+// Hanya peluncuran tanpa argumen yang boleh membuka database interaktif.
+if (args.Length != 0)
+{
+    Console.Error.WriteLine("Opsi tidak dikenali. Gunakan --profile-scan, --profile-rescan atau --profile-artwork.");
+    Environment.ExitCode = 2;
     return;
 }
 
