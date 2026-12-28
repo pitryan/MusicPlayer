@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MusicPlayer.Library\MusicPlayer.Library.csproj" />
+    <None Include="..\MusicPlayer.Library.Tests\TestData\Scanner\*.flac"
+          Link="TestData\Scanner\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

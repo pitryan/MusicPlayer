@@ -1,6 +1,13 @@
 using System.Text;
 using MusicPlayer.Library;
 
+// Gunakan database sementara sebelum membuka library interaktif.
+if (args is ["--profile-scan"])
+{
+    Environment.ExitCode = ScanProfile.Run();
+    return;
+}
+
 // Jangan membuka database atau memulai scanner saat mengukur retensi cache.
 if (args is ["--profile-artwork"])
 {

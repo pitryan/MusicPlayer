@@ -184,6 +184,49 @@ Tidak boleh ada laporan antara yang masih membawa durasi 275 detik. Interval lim
 berlaku saat posisi maju normal. Coba juga seek pendek saat jeda, Next dan Previous pada lagu
 berdurasi sama, serta pergantian A → B → A sebelum sampul pertama selesai dibaca.
 
+## Waktu scan library
+
+Jalankan dari root repo dengan PowerShell 7. Gunakan hasil build Release yang sama untuk ketiga proses.
+
+```powershell
+dotnet build MusicPlayer.LibraryLab -c Release
+if ($LASTEXITCODE) { throw 'Build LibraryLab gagal.' }
+$dir = 'MusicPlayer/obj/profiles'
+$null = New-Item -ItemType Directory -Force -Path $dir
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+foreach ($i in 1..3) {
+    $csv = dotnet MusicPlayer.LibraryLab/bin/Release/net10.0/MusicPlayer.LibraryLab.dll --profile-scan
+    if ($LASTEXITCODE -or $csv.Count -ne 25) { throw "Profil scan $i tidak lengkap." }
+    $csv | Set-Content -Encoding utf8 -LiteralPath "$dir/scan-$stamp-$i.csv"
+}
+```
+
+LibraryLab membuat 1.000 salinan FLAC kecil dari data tes di 100 subfolder sementara.
+Setiap proses menjalankan enam putaran dengan database baru tiap putaran. Keluarkan putaran
+0 sebagai pemanasan, lalu ambil median 15 sampel untuk setiap fase. File yang sama dipakai
+kembali antarputaran. Cache Windows tidak dikosongkan. Database AppMus dan LibraryLab
+interaktif tidak dibuka. Folder uji dibersihkan saat proses selesai.
+
+| Fase | Operasi | Hasil yang diperiksa |
+| --- | --- | --- |
+| initial | Impor ke database kosong | 1.000 baru |
+| unchanged | Scan ulang tanpa perubahan | 1.000 tetap |
+| mixed | Ganti 10 file dengan tag lain dan ganti nama 10 file lain | 10 baru, 10 diperbarui, 10 terhapus, 980 tetap |
+| recheck | Scan ulang setelah perubahan tersimpan | 1.000 tetap |
+
+Proses gagal bila ada kesalahan baca, folder tidak tersedia, jumlah tidak sesuai atau
+judul yang diperbarui tidak cocok. Gunakan CSV hanya setelah proses berhasil.
+
+- `PrepareMs` mencakup pembersihan lagu di luar folder library dan pembacaan data file dari SQLite.
+- `FindMs` mencakup pencarian file dan perbandingan ukuran serta waktu modifikasi.
+- `TagsMs` mengukur waktu hingga seluruh pekerja pembaca tag selesai, termasuk persiapan meski tidak ada tag baru.
+- `SaveMs` mencakup penulisan, penghapusan dan penghitungan hasil scan.
+- `TotalMs` adalah waktu scanner tanpa pembuatan data uji, pembuatan database, pemeriksaan hasil atau pembaruan UI.
+- `AllocatedBytes` menghitung alokasi managed seluruh proses selama scan. Angka ini tidak mengukur sisa RAM setelah GC.
+
+Untuk membandingkan kontribusi tiap tahap, hitung persentase per baris sebelum mengambil median.
+Hasil pada file kecil ini perlu diuji kembali sebelum diterapkan ke koleksi besar dengan artwork tertanam.
+
 ## Retensi artwork
 
 ```powershell
