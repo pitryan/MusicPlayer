@@ -355,19 +355,30 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     /// </summary>
     public bool ReplaceTracks(Func<Track, Track?> replacement)
     {
+        // TagReader tidak tahu asal file. Pertahankan penanda hanya untuk pembacaan
+        // ulang file luar yang sama, bukan bila hasilnya sudah berupa baris library.
+        Track? Updated(Track original)
+        {
+            var next = replacement(original);
+            return original.IsExternal && next is { Id: 0, IsExternal: false }
+                && string.Equals(original.FilePath, next.FilePath, StringComparison.OrdinalIgnoreCase)
+                ? next with { IsExternal = true }
+                : next;
+        }
+
         for (int i = 0; i < _previous.Count; i++)
         {
-            if (replacement(_previous[i]) is { } updated)
+            if (Updated(_previous[i]) is { } updated)
                 _previous[i] = updated;
         }
 
         foreach (var entry in UpNext.Concat(_originalOrder).Distinct<TEntry>(ReferenceEqualityComparer.Instance))
         {
-            if (replacement(entry.Track) is { } updated)
+            if (Updated(entry.Track) is { } updated)
                 entry.UpdateTrack(updated);
         }
 
-        if (Current is not { } current || replacement(current) is not { } now)
+        if (Current is not { } current || Updated(current) is not { } now)
             return false;
         ChangeCurrent(now);
         return true;

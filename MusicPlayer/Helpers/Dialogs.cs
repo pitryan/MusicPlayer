@@ -73,6 +73,21 @@ public static class Dialogs
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
+    internal static async Task<ContentDialogResult> AskOutsideLibraryAsync(int missing, int total, string folder)
+    {
+        string count = total == 1 ? "1 song isn't in your library."
+            : $"{missing} of {total} selected songs " + (missing == 1 ? "isn't" : "aren't") + " in your library.";
+        string message = $"{count} Playlists and favourites can only include library songs.\n\n" +
+            "Export the whole selection as an M3U file, or choose a folder to add to your library. " +
+            "AppMus will scan all songs in that folder and its subfolders before continuing.\n\n" +
+            $"You can start with this folder\n{folder}";
+        var dialog = Create("Songs Outside Your Library",
+            new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, "Export M3U…");
+        dialog.SecondaryButtonText = "Add Folder…";
+        dialog.DefaultButton = ContentDialogButton.Close;
+        return await dialog.ShowAsync();
+    }
+
     private static ContentDialog Create(string title, object content, string primaryButton) => new()
     {
         Title = title,

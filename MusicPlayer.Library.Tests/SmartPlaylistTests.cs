@@ -25,7 +25,7 @@ public sealed class SmartPlaylistTests : IDisposable
     public void Dispose()
     {
         // Lihat LibraryScannerTests.Dispose
-        SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(Path.Combine(_root, "library.db"));
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -221,7 +221,7 @@ public sealed class SmartPlaylistTests : IDisposable
             command.CommandText = "ALTER TABLE playlists DROP COLUMN rules; PRAGMA user_version = 3;";
             command.ExecuteNonQuery();
         }
-        SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(path);
 
         var database = new LibraryDatabase(path);
         long smart = database.CreateSmartPlaylist("New", new SmartPlaylistRules(true, []), Now);

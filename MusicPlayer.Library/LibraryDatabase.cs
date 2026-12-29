@@ -155,10 +155,29 @@ public sealed class LibraryDatabase
         MovePaths(connection, "favourites", oldFolder, newFolder, keepEarliest: "added_utc");
         MovePaths(connection, "playlist_items", oldFolder, newFolder);
         MovePaths(connection, "quality_reports", oldFolder, newFolder);
+        MoveSmartPlaylistFolders(connection, oldFolder, newFolder);
 
         DeleteOrphanTracks(connection);
         transaction.Commit();
         return new RelocateFolderResult(RelocateFolderStatus.Relocated, newFolder, songs);
+    }
+
+    private static void MoveSmartPlaylistFolders(SqliteConnection connection, string oldFolder, string newFolder)
+    {
+        var changes = new List<(long Id, string Rules)>();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id, rules FROM playlists WHERE rules IS NOT NULL";
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                if (SmartPlaylists.RelocateFolders(reader.GetString(1), oldFolder, newFolder) is { } rules)
+                    changes.Add((reader.GetInt64(0), rules));
+            }
+        }
+
+        foreach (var change in changes)
+            Execute(connection, "UPDATE playlists SET rules = $rules WHERE id = $id", ("$rules", change.Rules), ("$id", change.Id));
     }
 
     /// <summary>
@@ -946,6 +965,32 @@ public sealed class LibraryDatabase
         return found;
     }
 
+    /// <summary>Entri pilihan yang tidak dapat tampil di playlist atau favorit, termasuk duplikat.
+    /// Cek baris lagu, bukan keberadaan file di disk atau Id dari tag yang baru dibaca ulang.</summary>
+    public IReadOnlyList<string> MissingTrackPaths(IEnumerable<string> paths)
+    {
+        using var connection = Open();
+        var missing = new List<string>();
+        foreach (string[] chunk in paths.Chunk(500))
+        {
+            using var command = connection.CreateCommand();
+            var values = new string[chunk.Length];
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                values[i] = $"($p{i})";
+                command.Parameters.AddWithValue($"$p{i}", chunk[i]);
+            }
+            command.CommandText = $"""
+                WITH selected(path) AS (VALUES {string.Join(", ", values)})
+                SELECT path FROM selected WHERE NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.path = selected.path)
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                missing.Add(reader.GetString(0));
+        }
+        return missing;
+    }
+
     public int CountTracks(string? folder = null)
     {
         using var connection = Open();
@@ -1305,20 +1350,19 @@ public sealed class LibraryDatabase
 
     /// <summary>
     /// Menandai atau melepas favorit. Menandai lagu yang sudah favorit tidak mengubah waktunya, jadi urutan di
-    /// Favourite Songs tetap.
+    /// Favourite Songs tetap. True bila ada perubahan. Lagu yang belum di library tidak bisa ditandai.
     /// </summary>
-    public void SetFavourite(string path, bool favourite, DateTime nowUtc)
+    public bool SetFavourite(string path, bool favourite, DateTime nowUtc)
     {
         using var connection = Open();
         if (favourite)
         {
-            Execute(connection, "INSERT INTO favourites (path, added_utc) VALUES ($path, $time) ON CONFLICT(path) DO NOTHING",
-                ("$path", path), ("$time", nowUtc.Ticks));
+            return Execute(connection, """
+                INSERT INTO favourites (path, added_utc)
+                SELECT path, $time FROM tracks WHERE path = $path ON CONFLICT(path) DO NOTHING
+                """, ("$path", path), ("$time", nowUtc.Ticks)) > 0;
         }
-        else
-        {
-            Execute(connection, "DELETE FROM favourites WHERE path = $path", ("$path", path));
-        }
+        return Execute(connection, "DELETE FROM favourites WHERE path = $path", ("$path", path)) > 0;
     }
 
     // ── Playlist ─────────────────────────────────────────────
@@ -1469,6 +1513,23 @@ public sealed class LibraryDatabase
     public long CreatePlaylist(string name, DateTime nowUtc)
     {
         using var connection = Open();
+        return CreatePlaylist(connection, name, nowUtc);
+    }
+
+    /// <summary>Nama dan isi disimpan sekaligus. Null bila ada lagu yang sudah tidak ada di library.</summary>
+    public long? CreatePlaylistWithTracks(string name, IReadOnlyList<string> paths, DateTime nowUtc)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        long id = CreatePlaylist(connection, name, nowUtc);
+        if (!AppendTracks(connection, id, paths, nowUtc))
+            return null;
+        transaction.Commit();
+        return id;
+    }
+
+    private static long CreatePlaylist(SqliteConnection connection, string name, DateTime nowUtc)
+    {
         using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO playlists (name, created_utc, modified_utc) VALUES ($name, $time, $time) RETURNING id";
         command.Parameters.AddWithValue("$name", name);
@@ -1534,21 +1595,38 @@ public sealed class LibraryDatabase
         return paths;
     }
 
-    /// <summary>Menambahkan lagu ke akhir playlist, sesuai urutan yang diberikan.</summary>
-    public void AddToPlaylist(long id, IReadOnlyList<string> paths, DateTime nowUtc)
+    /// <summary>Menambahkan sesuai urutan pilihan. Jika ada lagu di luar library, batalkan seluruh pilihan.</summary>
+    public bool AddToPlaylist(long id, IReadOnlyList<string> paths, DateTime nowUtc)
     {
         if (paths.Count == 0)
-            return;
+            return true;
 
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
+        if (!AppendTracks(connection, id, paths, nowUtc))
+            return false;
+        Touch(connection, id, nowUtc);
+        transaction.Commit();
+        return true;
+    }
+
+    private static bool AppendTracks(SqliteConnection connection, long id, IReadOnlyList<string> paths, DateTime nowUtc)
+    {
         using var maxCommand = connection.CreateCommand();
-        maxCommand.CommandText = "SELECT coalesce(max(position), -1) FROM playlist_items WHERE playlist_id = $id";
+        maxCommand.CommandText = """
+            SELECT coalesce((SELECT max(position) FROM playlist_items WHERE playlist_id = $id), -1)
+            FROM playlists WHERE id = $id AND rules IS NULL
+            """;
         maxCommand.Parameters.AddWithValue("$id", id);
-        long position = (long)maxCommand.ExecuteScalar()!;
+        if (maxCommand.ExecuteScalar() is not long position)
+            return false; // playlist dihapus saat menunggu scan, atau bukan playlist biasa
 
         using var insert = connection.CreateCommand();
-        insert.CommandText = "INSERT INTO playlist_items (playlist_id, position, path, added_utc) VALUES ($id, $position, $path, $time)";
+        // Scan bisa menghapus lagu sewaktu pengguna menjawab dialog. Periksa lagi di transaksi penulisan.
+        insert.CommandText = """
+            INSERT INTO playlist_items (playlist_id, position, path, added_utc)
+            SELECT $id, $position, path, $time FROM tracks WHERE path = $path
+            """;
         insert.Parameters.AddWithValue("$id", id);
         insert.Parameters.Add("$position", SqliteType.Integer);
         insert.Parameters.Add("$path", SqliteType.Text);
@@ -1557,11 +1635,10 @@ public sealed class LibraryDatabase
         {
             Set(insert, "$position", ++position);
             Set(insert, "$path", path);
-            insert.ExecuteNonQuery();
+            if (insert.ExecuteNonQuery() == 0)
+                return false;
         }
-
-        Touch(connection, id, nowUtc);
-        transaction.Commit();
+        return true;
     }
 
     public void RemoveFromPlaylist(long id, IReadOnlyCollection<long> itemIds, DateTime nowUtc)

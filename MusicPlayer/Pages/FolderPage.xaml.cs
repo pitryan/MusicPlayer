@@ -164,8 +164,8 @@ public sealed partial class FolderPage : Page
     private async System.Threading.Tasks.Task CopyToPlaylistAsync(string name)
     {
         var tracks = App.Database.GetFolderTracks(_folder, includeSubfolders: true);
-        if (await Dialogs.AskNameAsync("New Playlist from Folder", "Create", name) is { } chosen)
-            App.MainWindow.ShowPlaylist(App.Playlists.CreateWith(chosen, tracks));
+        if (await TrackMenu.CreatePlaylistAsync(tracks, name, "New Playlist from Folder") is { } id)
+            App.MainWindow.ShowPlaylist(id);
     }
 
     private void TrackList_RightTapped(object sender, RightTappedRoutedEventArgs e)

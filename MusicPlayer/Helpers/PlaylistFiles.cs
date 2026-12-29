@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.UI.Xaml.Controls;
 using MusicPlayer.Library;
+using MusicPlayer.Services;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
@@ -20,6 +22,96 @@ public static class PlaylistFiles
     private const int MissingShown = 5;
 
     private sealed record Result(string File, M3uImport? Import, string? Error, long? PlaylistId);
+
+    // Satu pilihan bisa mencampur lagu library dengan file dari Explorer. Jangan
+    // menulis sebagian, termasuk bila pengguna membatalkan picker atau scan gagal.
+    internal static async Task<bool> EnsureInLibraryAsync(IReadOnlyList<Track> tracks)
+    {
+        string[] paths = tracks.Select(t => t.FilePath).ToArray();
+        var missing = await Task.Run(() => App.Database.MissingTrackPaths(paths));
+        while (missing.Count > 0)
+        {
+            App.MainWindow.ShowForDialog();
+            if (Dialogs.IsAnyOpen)
+                return false;
+            var choice = await Dialogs.AskOutsideLibraryAsync(missing.Count, paths.Length,
+                Path.GetDirectoryName(missing[0]) ?? missing[0]);
+            if (choice == ContentDialogResult.Primary)
+            {
+                await ExportAsync(tracks.Count == 1 ? tracks[0].DisplayTitle : "Selected Songs", tracks);
+                return false;
+            }
+            if (choice != ContentDialogResult.Secondary)
+                return false;
+
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindow));
+            if (await picker.PickSingleFolderAsync() is not { } folder)
+                return false;
+
+            if (!await ImportSelectionFolderAsync(folder.Path, missing))
+                return false;
+            int before = missing.Count;
+            missing = await Task.Run(() => App.Database.MissingTrackPaths(paths));
+            if (missing.Count >= before)
+            {
+                await ShowNotSavedAsync();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    internal static async Task<bool> ImportSelectionFolderAsync(string folder, IReadOnlyList<string> missing)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder))
+        {
+            await Dialogs.ShowMessageAsync("Folder Not Added", "Choose a folder with a file system path.");
+            return false;
+        }
+        string root = LibraryPaths.NormalizeFolder(folder);
+        if (!missing.Any(path => LibraryPaths.IsUnder(path, root)))
+        {
+            await Dialogs.ShowMessageAsync("Folder Not Added", "Choose a folder containing one of the selected songs.");
+            return false;
+        }
+        if (LibraryScanState.IsPaused || LibraryScanState.IsRunning)
+        {
+            await Dialogs.ShowMessageAsync("Library Busy", "Wait for the scan or Organize Files to finish, then try again.");
+            return false;
+        }
+
+        var result = App.Database.AddFolder(root);
+        if (result.Status == AddFolderStatus.NotFound)
+        {
+            await Dialogs.ShowMessageAsync("Folder Not Found", root);
+            return false;
+        }
+        if (result.Status == AddFolderStatus.Added)
+        {
+            App.MainWindow.RefreshFolderItems();
+            App.LibraryWatcher.SyncFolders();
+        }
+
+        // Folder yang sudah terdaftar juga perlu dipindai bila file baru saja ditambahkan.
+        await LibraryScanState.ScanAsync(App.Database);
+        if (App.Playback.CurrentTrack is not null)
+        {
+            var imported = await Task.Run(() => App.Database.GetTracksByPath(missing));
+            if (imported.Count > 0)
+                App.Playback.UpdateTrackInfo(imported.Values.ToList());
+        }
+        return true;
+    }
+
+    internal static async Task ShowNotSavedAsync()
+    {
+        App.MainWindow.ShowForDialog();
+        if (!Dialogs.IsAnyOpen)
+            await Dialogs.ShowMessageAsync("Selection Not Saved",
+                "The playlist or some selected songs are unavailable. Check your library and try again.");
+    }
 
     /// <summary>
     /// Memilih satu atau beberapa file M3U/M3U8 lalu menjadikan masing-masing playlist. Kalau satu playlist diimpor dan semua
@@ -40,9 +132,14 @@ public static class PlaylistFiles
         var paths = files.Select(f => f.Path).ToList();
         var imports = await Task.Run(() => paths.Select(path => ReadPlaylist(path, library)).ToList());
 
-        var results = imports.Select(r => r.Import is { Tracks.Count: > 0 } import
-            ? r with { PlaylistId = App.Playlists.CreateWith(import.Name, import.Tracks) }
-            : r).ToList();
+        var results = imports.Select(r =>
+        {
+            if (r.Import is not { Tracks.Count: > 0 } import)
+                return r;
+            return App.Playlists.CreateWith(import.Name, import.Tracks) is { } id
+                ? r with { PlaylistId = id }
+                : r with { Import = null, Error = "The library changed. Scan and try importing again." };
+        }).ToList();
 
         var created = results.Where(r => r.PlaylistId is not null).ToList();
         bool complete = results.Count == 1 && created.Count == 1 && created[0].Import!.Missing.Count == 0;

@@ -41,29 +41,73 @@ public static class PlaybackSessionFile
             if (root.GetProperty("version").GetInt32() != Version)
                 return null;
 
-            var previous = root.GetProperty("previous").EnumerateArray().Select(e => e.GetString()!).ToList();
-            var upNext = root.GetProperty("upNext").EnumerateArray()
-                .Select(e => new SessionEntry(
-                    e.GetProperty("path").GetString()!,
-                    e.GetProperty("autoplay").GetBoolean(),
-                    e.GetProperty("original").GetInt32()))
-                .ToList();
+            string? current = root.TryGetProperty("current", out var file) ? ReadPath(file) : null;
+            var position = TimeSpan.Zero;
+            if (current is not null && root.TryGetProperty("positionMs", out var time)
+                && time.ValueKind == JsonValueKind.Number && time.TryGetInt64(out long ms)
+                && ms >= 0 && ms <= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond)
+                position = TimeSpan.FromTicks(ms * TimeSpan.TicksPerMillisecond);
 
-            return new PlaybackSession(
-                root.GetProperty("current").GetString()!,
-                TimeSpan.FromMilliseconds(root.GetProperty("positionMs").GetInt64()),
-                previous,
-                upNext)
+            var upNext = new List<SessionEntry>();
+            if (root.TryGetProperty("upNext", out var next) && next.ValueKind == JsonValueKind.Array)
             {
-                ExternalPaths = root.TryGetProperty("external", out var external) && external.ValueKind == JsonValueKind.Array
-                    ? external.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToArray()
-                    : []
+                foreach (var item in next.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object
+                        || !item.TryGetProperty("path", out var entry) || ReadPath(entry) is not { } song
+                        || !item.TryGetProperty("autoplay", out var autoplay) || autoplay.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                        || !item.TryGetProperty("original", out var index) || index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int original))
+                        continue;
+
+                    // Sama seperti TrackQueue.Restore bila lagu sekarang hilang. Posisi
+                    // lama tidak berlaku untuk lagu berikutnya, termasuk duplikatnya.
+                    if (current is null)
+                        current = song;
+                    else
+                        upNext.Add(new SessionEntry(song, autoplay.GetBoolean(), original));
+                }
+            }
+            if (current is null)
+                return null;
+
+            return new PlaybackSession(current, position, ReadPaths(root, "previous"), upNext)
+            {
+                ExternalPaths = ReadPaths(root, "external")
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
                                        or KeyNotFoundException or InvalidOperationException or FormatException)
         {
             return null; // file rusak atau tidak terbaca: aplikasi mulai tanpa sesi
+        }
+    }
+
+    private static IReadOnlyList<string> ReadPaths(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var items) || items.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var paths = new List<string>(items.GetArrayLength());
+        foreach (var item in items.EnumerateArray())
+        {
+            if (ReadPath(item) is { } path)
+                paths.Add(path);
+        }
+        return paths;
+    }
+
+    private static string? ReadPath(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            string? path = item.GetString();
+            return string.IsNullOrWhiteSpace(path) || path.AsSpan().ContainsAnyInRange('\0', '\u001f') ? null : path;
+        }
+        catch (InvalidOperationException)
+        {
+            return null; // misalnya satu escape UTF-16 rusak di tengah antrean
         }
     }
 
@@ -88,7 +132,7 @@ public static class PlaybackSessionFile
                 writer.WriteStartObject();
                 writer.WriteNumber("version", Version);
                 writer.WriteString("current", session.Current);
-                writer.WriteNumber("positionMs", (long)session.Position.TotalMilliseconds);
+                writer.WriteNumber("positionMs", session.Position.Ticks / TimeSpan.TicksPerMillisecond);
                 if (session.ExternalPaths.Count > 0)
                 {
                     writer.WriteStartArray("external");
@@ -115,7 +159,8 @@ public static class PlaybackSessionFile
 
             // Ditulis ke file sementara dulu, supaya tidak ada file setengah jadi kalau aplikasi ditutup di tengah jalan
             string temporary = path + ".tmp";
-            File.WriteAllBytes(temporary, buffer.ToArray());
+            using (var file = File.Create(temporary))
+                buffer.WriteTo(file);
             File.Move(temporary, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

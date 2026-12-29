@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace MusicPlayer.Library;
 
@@ -197,7 +198,8 @@ public static class SmartPlaylists
             }
             case SmartFieldKind.Folder:
             {
-                string folder = LibraryPaths.NormalizeFolder(rule.Value);
+                if (FolderPath(rule.Value) is not { } folder)
+                    return _ => false;
                 return track => LibraryPaths.IsUnder(track.FilePath, folder) != not;
             }
             default:
@@ -336,6 +338,50 @@ public static class SmartPlaylists
 
     private static string NameOf<T>((T Value, string Name)[] names, T value) where T : struct, Enum =>
         names.First(entry => EqualityComparer<T>.Default.Equals(entry.Value, value)).Name;
+
+    private static string? FolderPath(string value)
+    {
+        try
+        {
+            return LibraryPaths.NormalizeFolder(value);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // Edit hanya nilai folder yang ikut pindah. FromJson melewati aturan versi baru,
+    // jadi menulis ulang modelnya bisa menghilangkan data yang belum kita kenal.
+    internal static string? RelocateFolders(string json, string oldFolder, string newFolder)
+    {
+        static string? Text(JsonObject item, string key) =>
+            item[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject root || root["rules"] is not JsonArray rules)
+                return null;
+
+            bool changed = false;
+            foreach (var item in rules.OfType<JsonObject>())
+            {
+                if (!TryName(FieldNames, Text(item, "field"), out var field) || field != SmartField.Folder
+                    || !TryName(OperatorNames, Text(item, "operator"), out var op) || op is not (SmartOperator.Is or SmartOperator.IsNot)
+                    || Text(item, "value") is not { } value || !Path.IsPathFullyQualified(value.Trim().Trim('"'))
+                    || FolderPath(value) is not { } folder || !LibraryPaths.IsUnder(folder, oldFolder))
+                    continue;
+
+                item["value"] = LibraryPaths.Relocate(Path.TrimEndingDirectorySeparator(folder), oldFolder, newFolder);
+                changed = true;
+            }
+            return changed ? root.ToJsonString() : null;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return null; // JSON rusak tidak boleh menghalangi relokasi atau ditimpa.
+        }
+    }
 
     public static string ToJson(SmartPlaylistRules rules)
     {

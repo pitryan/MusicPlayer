@@ -19,6 +19,8 @@
     <ProjectReference Include="..\MusicPlayer.Library\MusicPlayer.Library.csproj" />
     <!-- Uji layanan aplikasi tanpa jendela WinUI atau perangkat audio. -->
     <Compile Include="..\MusicPlayer\Services\FileActivation.cs" Link="Services\FileActivation.cs" />
+    <Compile Include="..\MusicPlayer\Services\FavouritesService.cs" Link="Services\FavouritesService.cs" />
+    <Compile Include="..\MusicPlayer\Services\PlaylistsService.cs" Link="Services\PlaylistsService.cs" />
     <Compile Include="..\MusicPlayer\Services\MediaControlsSync.cs" Link="Services\MediaControlsSync.cs" />
     <Compile Include="..\MusicPlayer\Services\ScanProgressReporter.cs" Link="Services\ScanProgressReporter.cs" />
     <Compile Include="..\MusicPlayer\Services\RepeatMode.cs" Link="Services\RepeatMode.cs" />

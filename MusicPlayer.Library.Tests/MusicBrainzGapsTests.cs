@@ -18,7 +18,7 @@ public sealed class MusicBrainzGapsTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(Path.Combine(_folder, "library.db"));
         try
         {
             // Atribut read-only dibuang dulu, karena file read-only tidak bisa dihapus

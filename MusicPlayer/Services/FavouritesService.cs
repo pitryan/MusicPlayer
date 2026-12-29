@@ -30,19 +30,19 @@ public sealed class FavouritesService
     /// <summary>Path semua lagu favorit (salinan), misalnya untuk bobot Autoplay.</summary>
     public HashSet<string> Paths => new(_paths, StringComparer.OrdinalIgnoreCase);
 
-    public void Toggle(Track track) => Set(track, !IsFavourite(track));
-
-    public void Set(Track track, bool favourite)
+    public bool Set(Track track, bool favourite)
     {
         if (favourite == IsFavourite(track))
-            return;
+            return true;
 
-        _database.SetFavourite(track.FilePath, favourite, DateTime.UtcNow);
+        if (!_database.SetFavourite(track.FilePath, favourite, DateTime.UtcNow))
+            return false;
         if (favourite)
             _paths.Add(track.FilePath);
         else
             _paths.Remove(track.FilePath);
         Changed?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     /// <summary>Membaca ulang favorit setelah path-nya diubah langsung di database (folder library dipindah).</summary>

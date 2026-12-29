@@ -25,7 +25,7 @@ public sealed class LibraryScannerTests : IDisposable
     public void Dispose()
     {
         // Koneksi SQLite disimpan di pool dan tetap membuka file database; dilepas dulu supaya foldernya bisa dihapus
-        SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(_database.DatabasePath);
         try
         {
             Directory.Delete(_root, recursive: true);

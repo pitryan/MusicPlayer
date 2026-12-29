@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -11,6 +12,7 @@ using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using MusicPlayer.Audio;
+using MusicPlayer.Helpers;
 using MusicPlayer.Library;
 using MusicPlayer.Pages;
 using MusicPlayer.Services;
@@ -327,11 +329,46 @@ internal static class ScanPlaybackProfile
             await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Wrong external position");
             Check(!player.IsPlaying && player.UpNext.Count == 2 && player.UpNext[0].Track.FilePath == inLibrary
                 && player.UpNext[1].Track.FilePath == external, "Mixed queue changed");
+            await VerifyOutsideLibraryDialogAsync(player.CurrentTrack!, player.UpNext[0].Track);
+            var edits = new TagEditService(App.Database, player, _ => { }, () => { }, CoverFitter.FitAsync);
+            var edit = await edits.SaveAsync(new[] { external }, new Dictionary<string, string> { ["title"] = "Edited" }, null);
+            Check(edit.Saved.Count == 1 && player.CurrentTrack?.Title == "Edited" && player.UpNext[1].Track.Title == "Edited",
+                "External tag edit did not reach both entries");
+            await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Edit lost external position");
             sessions.SaveNow();
             Write($"External: {player.Position}, paused, queue {player.UpNext.Count}");
         }
 
-        File.Move(external, Path.Combine(Folder.FullName, "renamed.wav"));
+        for (int i = 1; i <= 2; i++)
+        {
+            using var player = new PlaybackService(dispatcher, App.Database);
+            var sessions = new SessionService(player, path, dispatcher);
+            await sessions.StartAsync(App.Database);
+            Check(player.CurrentTrack?.Title == "Edited" && player.UpNext.Count == 2 && player.UpNext[1].Track.Title == "Edited",
+                "External marker lost after editing");
+            await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Wrong position after editing");
+            Check(!player.IsPlaying, "Restored external track started playing");
+            sessions.SaveNow();
+            Write($"Edited external, restore {i}: {player.Position}, paused, queue {player.UpNext.Count}");
+        }
+
+        string damaged = Path.Combine(Folder.FullName, "damaged.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json["current"] = null;
+        json["positionMs"] = long.MaxValue;
+        json["upNext"]!.AsArray().Insert(0, null);
+        File.WriteAllText(damaged, json.ToJsonString());
+        using (var player = new PlaybackService(dispatcher, App.Database))
+        {
+            await new SessionService(player, damaged, dispatcher).StartAsync(App.Database);
+            Check(player.CurrentTrack?.FilePath == inLibrary && player.Position == TimeSpan.Zero
+                && !player.IsPlaying && player.UpNext.Count == 1, "Invalid session blocked valid queue entries");
+            Write("Damaged session: restored next track at zero, paused, queue 1");
+        }
+
+        string importFolder = Folder.CreateSubdirectory("Selected").FullName;
+        string renamed = Path.Combine(importFolder, "renamed.wav");
+        File.Move(external, renamed);
         using (var player = new PlaybackService(dispatcher, App.Database))
         {
             var sessions = new SessionService(player, path, dispatcher);
@@ -343,6 +380,44 @@ internal static class ScanPlaybackProfile
             Write("External missing: restored library track at zero");
         }
         Check(App.Database.CountTracks() == 1, "External track was added to library");
+
+        // Masukkan hasil pemilihan folder langsung agar profil tidak membuka picker Windows.
+        var selection = AudioFiles.ToTracks(App.Database, new[] { renamed, inLibrary, renamed });
+        var missing = App.Database.MissingTrackPaths(selection.Select(t => t.FilePath));
+        Check(missing.Count == 2 && await PlaylistFiles.ImportSelectionFolderAsync(importFolder, missing),
+            "Selected folder was not imported");
+        Check(App.Database.CountTracks() == 2, "Scan missed the selected song");
+        long id = App.Playlists.Create("Imported");
+        await TrackMenu.AddToPlaylistAsync(App.Playlists.Find(id)!, selection);
+        Check(App.Playlists.GetEntries(id).Select(e => e.Track.FilePath).SequenceEqual(selection.Select(t => t.FilePath)),
+            "Imported selection lost its order or duplicate");
+        Check(await TrackMenu.SetFavouriteAsync(selection[0], true)
+            && App.Database.GetFavouriteTracks().Single().FilePath == renamed, "Imported favourite was not visible");
+        Write("Selected folder: visible favourite and 3 playlist entries in order");
+    }
+
+    private static async Task VerifyOutsideLibraryDialogAsync(Track outside, Track inside)
+    {
+        static async Task CancelAsync(Task pending, string count)
+        {
+            ContentDialog? Dialog() => VisualTreeHelper.GetOpenPopupsForXamlRoot(App.MainWindow.Content.XamlRoot)
+                .Select(p => p.Child).OfType<ContentDialog>().FirstOrDefault();
+            await WaitAsync(() => pending.IsCompleted || Dialog() is { IsLoaded: true }, "No outside-library dialog");
+            var dialog = Dialog() ?? throw new InvalidOperationException("Selection was not checked");
+            bool correct = dialog.Content is TextBlock text && text.Text.StartsWith(count, StringComparison.Ordinal)
+                && dialog.PrimaryButtonText.Contains("M3U") && dialog.SecondaryButtonText.Contains("Folder");
+            dialog.Hide();
+            await pending;
+            Check(correct, "Wrong outside-library choices");
+        }
+
+        var playlist = TrackMenu.CreatePlaylistAsync(new[] { outside, inside, outside }, "Mix");
+        await CancelAsync(playlist, "2 of 3");
+        var favourite = TrackMenu.SetFavouriteAsync(outside, true);
+        await CancelAsync(favourite, "1 song");
+        Check(await playlist is null && !await favourite && App.Playlists.GetAll().Count == 0
+            && !App.Favourites.IsFavourite(outside), "Cancel changed playlists or favourites");
+        Write("Outside library: cancelled mixed playlist and favourite, no changes");
     }
 
     private static async Task ScanDuringPlaybackAsync(MainWindow window, SettingsPage settings)

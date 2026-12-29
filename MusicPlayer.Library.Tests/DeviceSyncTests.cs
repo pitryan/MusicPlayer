@@ -1013,7 +1013,7 @@ public sealed class DeviceSyncTests : IDisposable
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            TestDatabase.ClearPool(db.DatabasePath);
         }
     }
 

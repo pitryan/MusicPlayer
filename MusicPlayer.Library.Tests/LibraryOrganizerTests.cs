@@ -1,5 +1,3 @@
-using Microsoft.Data.Sqlite;
-
 namespace MusicPlayer.Library.Tests;
 
 /// <summary>Nama baru dari tag (LibraryOrganizer.Plan), tanpa menyentuh disk.</summary>
@@ -474,7 +472,7 @@ public sealed class LibraryOrganizerApplyTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(_database.DatabasePath);
         try
         {
             Directory.Delete(_root, recursive: true);
