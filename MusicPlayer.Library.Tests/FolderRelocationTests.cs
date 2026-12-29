@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace MusicPlayer.Library.Tests;
 
@@ -24,7 +25,7 @@ public sealed class FolderRelocationTests : IDisposable
     public void Dispose()
     {
         // Lihat LibraryScannerTests.Dispose
-        SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(_database.DatabasePath);
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -70,6 +71,128 @@ public sealed class FolderRelocationTests : IDisposable
         // File-nya tidak berubah, jadi scan berikutnya tidak perlu membacanya lagi
         var scan = _scanner.Scan();
         Assert.Equal((0, 0, 0, 1), (scan.Added, scan.Updated, scan.Removed, scan.Unchanged));
+    }
+
+    [Fact]
+    public void MovedFolder_SmartPlaylistsKeepTheirMembersAfterRescan()
+    {
+        string old = Path.Combine(_root, "Old");
+        string album = Path.Combine(old, "Album");
+        string other = CopyFixture("second.flac", "Oldies", SecondModified);
+        string song = CopyFixture("first.flac", Path.Combine("Old", "Album"), FirstModified);
+        _database.AddFolder(old);
+        _database.AddFolder(Path.GetDirectoryName(other)!);
+        _scanner.Scan();
+
+        long Smart(string path, SmartOperator op = SmartOperator.Is) =>
+            _database.CreateSmartPlaylist(path, new(true, [new(SmartField.Folder, op, path)]), FirstModified);
+        long root = Smart(old.ToUpperInvariant());
+        long child = Smart(LibraryPaths.NormalizeFolder(album));
+        long excluded = Smart(album, SmartOperator.IsNot);
+        var rules = new SmartPlaylistRules(false, [
+            new(SmartField.Folder, SmartOperator.Is, old),
+            new(SmartField.Folder, SmartOperator.IsNot, album),
+            new(SmartField.Folder, SmartOperator.Is, old + "ies"),
+            new(SmartField.Title, SmartOperator.Contains, old)
+        ], SmartOrder.Artist, 3);
+        long mix = _database.CreateSmartPlaylist("Mix", rules, FirstModified);
+
+        void CheckMembers(string file)
+        {
+            Assert.Equal(file, Assert.Single(_database.GetPlaylistEntries(root)).Track.FilePath);
+            Assert.Equal(file, Assert.Single(_database.GetPlaylistEntries(child)).Track.FilePath);
+            Assert.Equal(other, Assert.Single(_database.GetPlaylistEntries(excluded)).Track.FilePath);
+        }
+
+        CheckMembers(song);
+        string next = Path.Combine(_root, "New");
+        Directory.Move(old, next);
+        _database.RelocateFolder(old, next);
+        string moved = Path.Combine(next, "Album", "song.flac");
+        CheckMembers(moved);
+        _scanner.Scan();
+        CheckMembers(moved);
+
+        var saved = _database.GetSmartPlaylistRules(mix)!;
+        Assert.False(saved.MatchAll);
+        Assert.Equal((SmartOrder.Artist, 3), (saved.Order, saved.Limit));
+        Assert.Equal([rules.Rules[0] with { Value = next }, rules.Rules[1] with { Value = Path.Combine(next, "Album") },
+            rules.Rules[2], rules.Rules[3]], saved.Rules);
+    }
+
+    [Fact]
+    public void MovedFolder_PreservesUnknownRulesAndLeavesDamagedJsonAlone()
+    {
+        string old = Directory.CreateDirectory(Path.Combine(_root, "Old")).FullName;
+        string next = Directory.CreateDirectory(Path.Combine(_root, "New")).FullName;
+        _database.AddFolder(old);
+        long valid = _database.CreatePlaylist("Future", FirstModified);
+        long broken = _database.CreatePlaylist("Broken", FirstModified);
+        string json = JsonSerializer.Serialize(new
+        {
+            version = 1, extra = 17, rules = new[] {
+                new { field = "Folder", @operator = "is", value = old, key = 1 },
+                new { field = "future", @operator = "is", value = old, key = 2 },
+                new { field = "folder", @operator = "future", value = old, key = 3 },
+                new { field = "folder", @operator = "is", value = old + "\0", key = 4 }
+            }
+        });
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE playlists SET rules = CASE WHEN id = $valid THEN $json ELSE '{bad' END";
+        command.Parameters.AddWithValue("$valid", valid);
+        command.Parameters.AddWithValue("$json", json);
+        command.ExecuteNonQuery();
+
+        _database.RelocateFolder(old, next);
+
+        command.CommandText = $"SELECT rules FROM playlists WHERE id = {broken}";
+        Assert.Equal("{bad", command.ExecuteScalar());
+        command.CommandText = $"SELECT rules FROM playlists WHERE id = {valid}";
+        using var document = JsonDocument.Parse((string)command.ExecuteScalar()!);
+        Assert.Equal(17, document.RootElement.GetProperty("extra").GetInt32());
+        var rules = document.RootElement.GetProperty("rules");
+        Assert.Equal(1, rules[0].GetProperty("key").GetInt32());
+        Assert.Equal([next, old, old, old + "\0"], rules.EnumerateArray().Select(item => item.GetProperty("value").GetString()));
+        Assert.Empty(_database.GetPlaylistEntries(valid));
+    }
+
+    [Fact]
+    public void SmartPlaylistWriteFailure_RollsBackTheWholeRelocation()
+    {
+        string song = CopyFixture("first.flac", "Old", FirstModified);
+        string old = Path.GetDirectoryName(song)!;
+        string next = Directory.CreateDirectory(Path.Combine(_root, "New")).FullName;
+        _database.AddFolder(old);
+        _scanner.Scan();
+        _database.SetFavourite(song, true, FirstModified);
+        _database.RecordPlay(song, FirstModified);
+        long regular = _database.CreatePlaylist("Regular", FirstModified);
+        _database.AddToPlaylist(regular, [song], FirstModified);
+        long smart = _database.CreateSmartPlaylist("Smart", new(true, [new(SmartField.Folder, SmartOperator.Is, old)]), FirstModified);
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER fail_rules BEFORE UPDATE OF rules ON playlists
+            BEGIN SELECT RAISE(ABORT, 'failed to write rules'); END
+            """;
+        command.ExecuteNonQuery();
+
+        Assert.Throws<SqliteException>(() => _database.RelocateFolder(old, next));
+
+        Assert.Equal([LibraryPaths.NormalizeFolder(old)], _database.GetFolders());
+        Assert.Equal(song, Assert.Single(_database.GetTracks()).FilePath);
+        Assert.Equal(song, Assert.Single(_database.GetMostPlayed()).Track.FilePath);
+        Assert.Equal([song], _database.GetFavouritePaths());
+        Assert.Equal([song], _database.GetPlaylistPaths(regular));
+        Assert.Equal(old, Assert.Single(_database.GetSmartPlaylistRules(smart)!.Rules).Value);
+    }
+
+    private SqliteConnection OpenDatabase()
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _database.DatabasePath }.ToString());
+        connection.Open();
+        return connection;
     }
 
     [Fact]
@@ -131,6 +254,7 @@ public sealed class FolderRelocationTests : IDisposable
         _database.AddFolder(oldFolder);
         _scanner.Scan();
         _database.RecordPlay(song, SecondModified);
+        long smart = _database.CreateSmartPlaylist("Smart", new(true, [new(SmartField.Folder, SmartOperator.Is, oldFolder)]), FirstModified);
 
         string newFolder = Path.Combine(_root, "Élan");
         Directory.Move(oldFolder, newFolder);
@@ -139,6 +263,7 @@ public sealed class FolderRelocationTests : IDisposable
         Assert.Equal(RelocateFolderStatus.Relocated, result.Status);
         Assert.Equal(Path.Combine(newFolder, "song.flac"), Assert.Single(_database.GetTracks()).FilePath);
         Assert.Single(_database.GetMostPlayed());
+        Assert.Equal(newFolder, Assert.Single(_database.GetSmartPlaylistRules(smart)!.Rules).Value);
     }
 
     [Fact]

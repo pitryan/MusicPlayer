@@ -328,6 +328,9 @@ public sealed partial class MainWindow : Window
     /// <summary>Membuka layar penuh di layar tempat MiniPlayer (atau jendela ini) sedang berada.</summary>
     public void ShowFullScreen() => ShowInstead(new NowPlayingWindow((_replacement ?? this).AppWindow.Id));
 
+    // Dialog dan picker memakai XamlRoot serta HWND jendela utama, termasuk dari menu antrean MiniPlayer.
+    internal void ShowForDialog() => _replacement?.Close();
+
     /// <summary>
     /// Membuka pengaturan audio di Settings (tombol "Audio Quality Settings" di popup kualitas). Kalau sedang di
     /// MiniPlayer atau layar penuh, jendela itu ditutup dulu, supaya jendela utama muncul lagi.
@@ -505,11 +508,12 @@ public sealed partial class MainWindow : Window
         menu.ShowAt(target, position);
     }
 
-    private void LcdFavourite_Click(object sender, RoutedEventArgs e)
+    private async void LcdFavourite_Click(object sender, RoutedEventArgs e)
     {
-        if (Playback.CurrentTrack is { } track)
+        if (Playback.CurrentTrack is { } track
+            && await TrackMenu.SetFavouriteAsync(track, !App.Favourites.IsFavourite(track))
+            && string.Equals(Playback.CurrentTrack?.FilePath, track.FilePath, StringComparison.OrdinalIgnoreCase))
         {
-            App.Favourites.Toggle(track);
             Animations.Pop(App.Favourites.IsFavourite(track) ? LcdStarFilled : LcdStarOutline);
         }
     }

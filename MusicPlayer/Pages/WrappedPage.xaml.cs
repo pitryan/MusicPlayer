@@ -290,10 +290,8 @@ public sealed partial class WrappedPage : Page
     {
         if (_report is not { } report || TopTracks is not { Count: > 0 } tracks)
             return;
-        string? name = await Dialogs.AskNameAsync("Save Top Songs", "Save", $"Top Songs {report.Year}");
-        if (name is null)
+        if (await TrackMenu.CreatePlaylistAsync(tracks, $"Top Songs {report.Year}", "Save Top Songs", "Save") is null)
             return;
-        App.Playlists.CreateWith(name, tracks);
         SaveText.Text = "Saved";
         SaveButton.IsEnabled = false;
     }

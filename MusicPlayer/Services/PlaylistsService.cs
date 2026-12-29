@@ -52,11 +52,11 @@ public sealed class PlaylistsService
     public IReadOnlyList<Track> Preview(SmartPlaylistRules rules) => _database.GetSmartPlaylistTracks(rules);
 
     /// <summary>Playlist biasa baru berisi lagu-lagu ini, misalnya salinan isi sebuah folder.</summary>
-    public long CreateWith(string name, IReadOnlyList<Track> tracks)
+    public long? CreateWith(string name, IReadOnlyList<Track> tracks)
     {
-        long id = _database.CreatePlaylist(name.Trim(), DateTime.UtcNow);
-        _database.AddToPlaylist(id, tracks.Select(t => t.FilePath).ToList(), DateTime.UtcNow);
-        Raise();
+        long? id = _database.CreatePlaylistWithTracks(name.Trim(), tracks.Select(t => t.FilePath).ToList(), DateTime.UtcNow);
+        if (id is not null)
+            Raise();
         return id;
     }
 
@@ -81,9 +81,10 @@ public sealed class PlaylistsService
 
     /// <summary>
     /// Menambahkan lagu ke akhir playlist. Dengan <paramref name="skipExisting"/>, lagu yang sudah ada di playlist
-    /// (atau muncul dua kali di daftar ini) tidak ditambahkan lagi. Hasilnya: jumlah lagu yang benar-benar ditambahkan.
+    /// (atau muncul dua kali di daftar ini) tidak ditambahkan lagi. Hasilnya jumlah lagu yang benar-benar ditambahkan,
+    /// atau null bila dibatalkan karena ada lagu yang tidak lagi di library.
     /// </summary>
-    public int Add(long id, IReadOnlyList<Track> tracks, bool skipExisting)
+    public int? Add(long id, IReadOnlyList<Track> tracks, bool skipExisting)
     {
         var paths = tracks.Select(t => t.FilePath).ToList();
         if (skipExisting)
@@ -92,7 +93,8 @@ public sealed class PlaylistsService
             paths = paths.Where(seen.Add).ToList();
         }
 
-        _database.AddToPlaylist(id, paths, DateTime.UtcNow);
+        if (!_database.AddToPlaylist(id, paths, DateTime.UtcNow))
+            return null;
         if (paths.Count > 0)
             Raise();
         return paths.Count;

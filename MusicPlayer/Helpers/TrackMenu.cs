@@ -92,7 +92,7 @@ public static class TrackMenu
     public static void AddPlaylistItem(MenuFlyout menu, IReadOnlyList<Track> tracks, string suggestedName = "")
     {
         var submenu = new MenuFlyoutSubItem { Text = "Add to Playlist", Icon = new FontIcon { Glyph = "\uE8D6" } };
-        submenu.Items.Add(CreateItem("New Playlist…", "\uE710", () => _ = AddToNewPlaylistAsync(tracks, suggestedName)));
+        submenu.Items.Add(CreateItem("New Playlist…", "\uE710", () => _ = CreatePlaylistAsync(tracks, suggestedName)));
 
         // Smart playlist tidak ikut: isinya ditentukan aturannya
         var playlists = App.Playlists.GetAll().Where(p => !p.IsSmart).ToList();
@@ -107,18 +107,43 @@ public static class TrackMenu
     /// <summary>Lagu yang sudah ada di playlist itu ditanyakan dulu: tetap ditambahkan, atau dilewati.</summary>
     public static async Task AddToPlaylistAsync(PlaylistSummary playlist, IReadOnlyList<Track> tracks)
     {
-        int existing = App.Playlists.CountExisting(playlist.Id, tracks);
-        bool skipExisting = existing > 0 && !await Dialogs.AskAddDuplicatesAsync(existing, tracks.Count, playlist.Name);
-        App.Playlists.Add(playlist.Id, tracks, skipExisting);
-    }
-
-    private static async Task AddToNewPlaylistAsync(IReadOnlyList<Track> tracks, string suggestedName)
-    {
-        if (await Dialogs.AskNameAsync("New Playlist", "Create", suggestedName) is not { } name)
+        if (!await PlaylistFiles.EnsureInLibraryAsync(tracks))
             return;
 
-        long id = App.Playlists.Create(name);
-        App.Playlists.Add(id, tracks, skipExisting: false);
+        int existing = App.Playlists.CountExisting(playlist.Id, tracks);
+        if (existing > 0)
+        {
+            App.MainWindow.ShowForDialog();
+            if (Dialogs.IsAnyOpen)
+                return;
+        }
+        bool skipExisting = existing > 0 && !await Dialogs.AskAddDuplicatesAsync(existing, tracks.Count, playlist.Name);
+        if (App.Playlists.Add(playlist.Id, tracks, skipExisting) is null)
+            await PlaylistFiles.ShowNotSavedAsync();
+    }
+
+    internal static async Task<long?> CreatePlaylistAsync(IReadOnlyList<Track> tracks, string suggestedName,
+        string title = "New Playlist", string action = "Create")
+    {
+        if (!await PlaylistFiles.EnsureInLibraryAsync(tracks))
+            return null;
+        App.MainWindow.ShowForDialog();
+        if (Dialogs.IsAnyOpen || await Dialogs.AskNameAsync(title, action, suggestedName) is not { } name)
+            return null;
+        var id = App.Playlists.CreateWith(name, tracks);
+        if (id is null)
+            await PlaylistFiles.ShowNotSavedAsync();
+        return id;
+    }
+
+    internal static async Task<bool> SetFavouriteAsync(Track track, bool favourite)
+    {
+        if (favourite && !await PlaylistFiles.EnsureInLibraryAsync(new[] { track }))
+            return false;
+        if (App.Favourites.Set(track, favourite))
+            return true;
+        await PlaylistFiles.ShowNotSavedAsync();
+        return false;
     }
 
     /// <summary>
@@ -131,7 +156,7 @@ public static class TrackMenu
         menu.Items.Add(CreateItem(
             favourite ? "Remove from Favourites" : "Favourite",
             favourite ? "\uE735" : "\uE734",
-            () => App.Favourites.Set(track, !favourite)));
+            () => _ = SetFavouriteAsync(track, !favourite)));
     }
 
     /// <summary>

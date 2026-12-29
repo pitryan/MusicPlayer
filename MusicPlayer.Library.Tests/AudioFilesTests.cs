@@ -1,5 +1,3 @@
-using Microsoft.Data.Sqlite;
-
 namespace MusicPlayer.Library.Tests;
 
 /// <summary>
@@ -15,7 +13,7 @@ public sealed class AudioFilesTests : IDisposable
     public void Dispose()
     {
         // Lihat LibraryScannerTests.Dispose
-        SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(Path.Combine(_root, "library.db"));
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -88,6 +86,81 @@ public sealed class AudioFilesTests : IDisposable
         Assert.Equal(saved.ExternalPaths, restored.Snapshot(saved.Position)!.ExternalPaths);
         Assert.Empty(db.GetFolders());
         Assert.Equal(0, db.CountTracks());
+    }
+
+    [Fact]
+    public void Session_ExternalEditsKeepPreviousCurrentDuplicatesAndShuffleAcrossTwoRestarts()
+    {
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        string first = Copy("first.flac", "previous.flac");
+        string current = Copy("second.flac", "current.flac");
+        string last = Copy("first.flac", "next.flac");
+        var tracks = AudioFiles.ToTracks(db, [first, current, last]);
+        var queue = NewQueue();
+        queue.Start(tracks, 1);
+        queue.MoveTo(tracks[1], keepHistory: false);
+        queue.Add(tracks[1]);
+        queue.SetShuffle(true);
+        var position = TimeSpan.FromMilliseconds(500);
+        var before = queue.Snapshot(position)!;
+        string path = Path.Combine(_root, "session.json");
+        byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=");
+
+        foreach (bool artworkOnly in new[] { false, true })
+        {
+            var edited = new Dictionary<string, Track>(StringComparer.OrdinalIgnoreCase);
+            foreach (var track in tracks)
+            {
+                string file = track.FilePath;
+                if (artworkOnly)
+                    TagEditor.Write(file, new Dictionary<string, string>(), [new(TagLib.PictureType.FrontCover, "image/png", png)], frontCoverOnly: true);
+                else
+                    TagEditor.Write(file, new Dictionary<string, string> { ["title"] = Path.GetFileNameWithoutExtension(file) });
+                edited[file] = TagReader.Read(file, FileStamp.From(new FileInfo(file)), out string? error);
+                Assert.Null(error);
+            }
+            db.UpsertTracks(edited.Values);
+            Assert.True(queue.ReplaceTracks(t => edited.GetValueOrDefault(t.FilePath)));
+            Assert.Equal("previous", Assert.Single(queue.Previous).Title);
+            Assert.Equal("current", queue.Current!.Title);
+            PlaybackSessionFile.Save(path, queue.Snapshot(position));
+
+            var saved = PlaybackSessionFile.Load(path)!;
+            Assert.Equal(position, saved.Position);
+            Assert.Equal(before.ExternalPaths, saved.ExternalPaths);
+            Assert.Equal(before.UpNext, saved.UpNext);
+            var found = AudioFiles.ResolveSession(db, saved);
+            queue = NewQueue();
+            queue.SetShuffle(true);
+            Assert.True(queue.Restore(saved, found.GetValueOrDefault));
+            Assert.Equal(before.Previous, queue.Snapshot(position)!.Previous);
+            Assert.Equal(current, queue.Current!.FilePath);
+            Assert.Same(queue.Current, Assert.Single(queue.UpNext, e => e.Track.FilePath == current).Track);
+            Assert.Empty(db.GetRecentPlays());
+            Assert.Equal(0, db.CountTracks());
+        }
+
+        queue.SetShuffle(false);
+        Assert.Equal(["next", "current"], queue.UpNext.Select(e => e.Track.Title));
+        Assert.Contains(TagEditor.Read(current).Pictures, p => p.Data.SequenceEqual(png));
+    }
+
+    [Fact]
+    public void ReplaceTracks_ARealLibraryRowClearsTheMarkerAndRawTagsDoNotCreateOne()
+    {
+        string file = Copy("first.flac", "imported.flac");
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        var queue = NewQueue();
+        queue.MoveTo(Assert.Single(AudioFiles.ToTracks(db, [file])), keepHistory: false);
+        db.AddFolder(_root);
+        new LibraryScanner(db).Scan();
+        var imported = Assert.Single(db.GetTracks());
+
+        Assert.True(queue.ReplaceTracks(_ => imported));
+        Assert.Empty(queue.Snapshot(TimeSpan.Zero)!.ExternalPaths);
+        var raw = TagReader.Read(file, FileStamp.From(new FileInfo(file)), out _);
+        Assert.True(queue.ReplaceTracks(_ => raw));
+        Assert.Empty(queue.Snapshot(TimeSpan.Zero)!.ExternalPaths);
     }
 
     [Fact]
