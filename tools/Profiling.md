@@ -370,6 +370,31 @@ laporan pembacaan tag paralel, hanya boleh ada satu callback tertunda. Saat dija
 callback harus menampilkan 10.000/10.000. Tahap Saving yang dikirim sesudahnya tetap muncul.
 Tes lain memeriksa urutan laporan dan callback yang tersisa saat scan berakhir.
 
+### Pemulihan sesi saat folder musik tidak tersedia (4A.1)
+
+Jalankan dari root repo pada desktop Windows. Profil WinUI ini membuat database, berkas sesi dan dua WAV hening
+di folder sementara. Ia mengganti nama folder untuk menyimulasikan drive yang belum tersambung. Layanan pemutar
+uji memakai ID perangkat fiktif. Pembacaan PCM dilakukan langsung dari decoder tanpa membuka DAC.
+
+```powershell
+dotnet build MusicPlayer/MusicPlayer.csproj -c ScanPlayback -p:Platform=x64 -p:Optimize=true -r win-x64
+if ($LASTEXITCODE) { throw 'Build gagal' }
+$dir = (Resolve-Path 'MusicPlayer/bin/x64/ScanPlayback/net10.0-windows10.0.19041.0/win-x64').Path
+$run = Start-Process -FilePath "$dir/MusicPlayer.exe" -ArgumentList '--offline-session' -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Wait
+$log = Get-Content "$dir/scan-playback.log" -ErrorAction Stop
+$log
+if ($run.ExitCode -ne 0 -or $log[0] -ne "Process $($run.Id), 2 files" -or $log[-1] -ne 'PASS') {
+    throw 'Periksa hasil pemulihan sesi'
+}
+```
+
+Sebelum perbaikan, penyimpanan pertama saat folder hilang mengubah 3:42 menjadi 0:00. Uji mengulang pemulihan
+dan penyimpanan dengan dua instance layanan baru dalam satu proses. Periksa posisi, Previous, urutan asli dua
+entri duplikat dan penanda Autoplay setelah scan serta percobaan Play yang gagal. Setelah folder kembali, Play
+harus menempatkan decoder di 3:42. Membaca 100 ms PCM lalu membuka ulang sesi harus menghasilkan posisi
+3:42,100 dalam keadaan dijeda. Memilih lagu lain saat file lama hilang harus memulai lagu baru dari nol.
+Uji ini tidak mencakup lagu yang sudah dihapus dari database atau keluaran fisik perangkat.
+
 ### Scan sambil memutar audio di jendela AppMus
 
 Jalankan dari root repo di Windows dengan desktop aktif dan perangkat audio default tersedia.
