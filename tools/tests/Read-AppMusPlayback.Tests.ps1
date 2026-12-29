@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 function Test-PlaybackLog {
-    param([string]$Name, [string[]]$Rows, [string]$Expected)
+    param([string]$Name, [string[]]$Rows, [string]$Expected, [string]$ExpectedTimeline)
 
     $file = New-TemporaryFile
     try {
@@ -13,6 +13,11 @@ function Test-PlaybackLog {
         $actual = $summary.Updated, $summary.Late, $summary.Unclear,
                   $summary.LongGaps, $summary.LongestTraySpanMs, $summary.TrayPlaying -join '/'
         if ($actual -ne $Expected) { throw "$Name expected $Expected, got $actual" }
+        if ($ExpectedTimeline) {
+            $runs = @($summary.UnchangedTrayRuns | ForEach-Object { "$($_.StartMs)-$($_.EndMs)" }) -join ','
+            $timeline = $summary.InvalidTrayTimelines, $summary.LongestUnchangedTrayMs, $runs -join '/'
+            if ($timeline -ne $ExpectedTimeline) { throw "$Name expected $ExpectedTimeline, got $timeline" }
+        }
     }
     catch {
         if ($Expected -ne 'invalid' -or $_.Exception.Message -notmatch 'kosong|ElapsedMs|tidak valid') { throw }
@@ -41,4 +46,26 @@ Test-PlaybackLog 'posisi kosong' @($last, '5000,Playing,False,,', $next) '0/0/0/
 Test-PlaybackLog 'waktu turun' @($first, $last) 'invalid'
 Test-PlaybackLog 'status jendela salah' @('0,Playing,abc,45000,100000') 'invalid'
 Test-PlaybackLog 'kosong' @() 'invalid'
-'13 kasus log pemutaran lulus.'
+
+# Pemeriksaan tambahan mengikuti InvalidTrayTimelines/LongestUnchangedTrayMs/StartMs-EndMs.
+Test-PlaybackLog 'tepat batas' @(
+    '0,Playing,False,100,40000', '6000,Playing,False,100,40000', '12000,Playing,False,100,40000'
+) '0/0/0/0/12000/3' '0/12000/'
+Test-PlaybackLog 'dua rentang termasuk akhir log' @(
+    '0,Playing,False,100,40000', '5000,Playing,False,100,40000', '10000,Playing,False,100,40000',
+    '15000,Playing,False,100,40000', '20000,Playing,False,100,40000', '25000,Playing,False,200,40000',
+    '35000,Playing,False,200,40000', '40000,Playing,False,200,40000'
+) '0/0/0/0/40000/8' '0/20000/0-20000,25000-40000'
+Test-PlaybackLog 'posisi sama durasi baru' @(
+    '0,Playing,False,1,40000', '8000,Playing,False,1,50000', '16000,Playing,False,1,50000'
+) '0/0/0/0/16000/3' '0/8000/'
+Test-PlaybackLog 'sampel terpisah' @(
+    '0,Playing,False,1,40000', '6000,Playing,False,1,40000', '20000,Playing,False,1,40000',
+    '25000,Paused,False,1,40000', '30000,Playing,False,1,40000', '35000,Playing,True,1,40000',
+    '40000,Playing,False,1,40000', '45000,Missing,False,,', '50000,Playing,False,1,40000'
+) '0/0/0/1/6000/6' '0/6000/'
+Test-PlaybackLog 'timeline kosong atau durasi nol' @(
+    '0,Playing,False,1,40000', '5000,Playing,False,,', '10000,Playing,False,1,40000',
+    '15000,Playing,False,1,0', '20000,Playing,False,1,40000'
+) '0/0/0/0/20000/5' '2/0/'
+'18 kasus log pemutaran lulus.'

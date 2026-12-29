@@ -22,6 +22,10 @@ $playing = 0
 $trayPlaying = 0
 $trayStart = $null
 $longestTray = 0L
+$invalidTrayTimelines = 0
+$unchangedSince = 0L
+$longestUnchanged = 0L
+$unchangedRuns = [System.Collections.Generic.List[object]]::new()
 $previous = $null
 $pending = $null
 $changes = [System.Collections.Generic.List[object]]::new()
@@ -48,6 +52,7 @@ foreach ($row in $rows) {
     $trayStart ??= $time
     $longestTray = [Math]::Max($longestTray, ($time - $trayStart))
     if ($row.PositionMs -notmatch '^\d+$' -or $row.DurationMs -notmatch '^\d+$' -or [long]$row.DurationMs -eq 0) {
+        $invalidTrayTimelines++
         $previous = $null
         $pending = $null
         continue
@@ -55,6 +60,22 @@ foreach ($row in $rows) {
 
     $position = [long]$row.PositionMs
     $duration = [long]$row.DurationMs
+    # Posisi yang sama sesekali wajar. Catat satu rentang per kejadian, termasuk di akhir log.
+    # Status Playing dengan timeline diam belum membuktikan suara ikut berhenti.
+    if (!$previous -or $position -ne $previous.Position -or $duration -ne $previous.Duration) {
+        $unchangedSince = $time
+    } else {
+        $span = $time - $unchangedSince
+        $longestUnchanged = [Math]::Max($longestUnchanged, $span)
+        if ($span -gt $limitMs) {
+            if (!$unchangedRuns.Count -or $unchangedRuns[-1].StartMs -ne $unchangedSince) {
+                $unchangedRuns.Add([pscustomobject]@{ StartMs = $unchangedSince; EndMs = $time })
+            } else {
+                $unchangedRuns[-1].EndMs = $time
+            }
+        }
+    }
+
     # Jika posisi belum bergerak, tunggu sampel berikutnya seperti pada pergantian kelima 3A.
     if ($pending -and $position -ne $pending.FirstPositionMs) {
         if ($position -gt $pending.FirstPositionMs -and $time - $pending.ElapsedMs -le $limitMs) {
@@ -88,6 +109,9 @@ foreach ($row in $rows) {
     TrayPlaying = $trayPlaying
     LastElapsedMs = $lastTime
     LongestTraySpanMs = $longestTray
+    InvalidTrayTimelines = $invalidTrayTimelines
+    LongestUnchangedTrayMs = $longestUnchanged
+    UnchangedTrayRuns = $unchangedRuns.ToArray()
     MaxSampleGapMs = $maxGap
     LongGaps = $gaps
     Updated = @($changes | Where-Object Result -eq Updated).Count

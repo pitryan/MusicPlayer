@@ -6,6 +6,8 @@ Lihat [audit performa 3E.1](PerformanceAudit.md) untuk hasil 3A–3D dan perband
 
 [Pengukuran bitmap WinUI 3E.4](BitmapMemory.md) membandingkan cara menghitung jatah gambar di cache, jumlah bitmap yang bertahan dan pemakaian memori saat scroll.
 
+[Validasi pemutaran 3E.5](PlaybackStability.md) mencakup uji dengar saat scan dan perpindahan ke tray, pemeriksaan blok PCM, MiniPlayer, lirik fullscreen dan satu jam pengamatan proses.
+
 Jalankan dari root repo dengan PowerShell 7. Gunakan MusicPlayer (Package) Release x64 tanpa debugger. Tutup proses build sebelum mengambil sampel. Untuk mengukur proses yang sudah berjalan, `Measure-AppMus.ps1` hanya membaca proses yang dipilih dan penghitung GPU Windows.
 
 ```powershell
@@ -174,19 +176,22 @@ Kedua skrip hanya mengamati. Buka kembali AppMus dan jeda setelah uji. Pemutaran
 - `Missing` berarti sesi tidak ditemukan dan `Unavailable` berarti pembacaan gagal. Status media Windows tidak mendeteksi semua gangguan suara singkat. Periksa memori privat, working set, thread dan handle per interval, termasuk setelah pergantian lagu.
 - Pisahkan interval saat jendela kembali terlihat atau musik dijeda. Jangan menganggap perubahan posisi akibat seek atau Next sebagai pergantian otomatis.
 
-### Memeriksa durasi di kontrol media Windows
+### Memeriksa posisi dan durasi di kontrol media Windows
 
 Sesudah pemantauan, ringkas CSV media dengan PowerShell 7. Skrip juga bisa membaca bagian yang sudah ditulis saat uji berlangsung.
 
 ```powershell
 $summary = ./tools/Read-AppMusPlayback.ps1 -Path $mediaFile | ConvertFrom-Json
-$summary | Select-Object * -ExcludeProperty Candidates
+$summary | Select-Object * -ExcludeProperty Candidates,UnchangedTrayRuns
+$summary.UnchangedTrayRuns | Format-Table
 $summary.Candidates | Format-Table
 ```
 
 Jalankan `./tools/tests/Read-AppMusPlayback.Tests.ps1` untuk memeriksa pembaca log menggunakan CSV sintetis tanpa menjalankan AppMus.
 
 `TrayPlaying` menghitung sampel Playing dengan jendela tersembunyi. `LongestTraySpanMs` adalah rentang antarsampel pertama dan terakhir dalam bagian terpanjang seperti itu. Jendela terlihat, status selain Playing dan jarak antarsampel lebih dari 12 detik (`LongGaps`) memutus bagian. Interval lima detik memungkinkan satu pembacaan berulang.
+
+`LongestUnchangedTrayMs` mengukur berapa lama posisi dan durasi berturut-turut tetap sama dalam bagian tersebut. `UnchangedTrayRuns` mencatat setiap rentang yang melebihi 12 detik, dengan `StartMs` dan `EndMs` sejak awal rekaman. `InvalidTrayTimelines` menghitung sampel tray Playing dengan posisi atau durasi yang hilang, negatif, bukan bilangan bulat atau durasi nol. Sampel ini memutus pemeriksaan posisi dan pergantian lagu, sementara status Playing tetap dihitung. Cocokkan waktu yang ditandai dengan uji dengar karena pembaruan Windows bisa tertunda saat audio tetap berjalan.
 
 Skrip mencari posisi yang mundur dari 12 detik terakhir ke 12 detik pertama selama bagian tersebut. Ia membandingkan durasi sebelum posisi mundur, saat itu, dan pada posisi berbeda berikutnya dalam 12 detik. `Updated` berarti durasi baru langsung terlihat dan terkonfirmasi, `Late` berarti durasi lama masih sempat terlihat. Durasi sama, data terputus atau perubahan yang belum dapat dikonfirmasi masuk `Unclear`. Cocokkan kandidat dengan tindakan pengguna. Seek atau perpindahan manual bisa tampak seperti pergantian otomatis.
 
