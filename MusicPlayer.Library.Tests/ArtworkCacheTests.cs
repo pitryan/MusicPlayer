@@ -150,6 +150,87 @@ public sealed class ArtworkCacheTests
     }
 
     [Fact]
+    public async Task BudgetUsesAspectRatioAtDecodeWidthAndKeepsRecentlyViewedImages()
+    {
+        // Dua gambar lanskap muat tepat di batas. Perkiraan dari lebar yang diminta saja terlalu besar.
+        var cache = new ArtworkCache<string>((path, _) =>
+            Task.FromResult(new ArtworkLoad<string>(path, 800, 300, 24)), maxBytes: 240);
+        object owner = new();
+        await cache.BindAsync(owner, "a", 8, _ => { });
+        await cache.BindAsync(owner, "b", 8, _ => { });
+        Assert.Equal("a", cache.TryGetAny("a"));
+        Assert.Equal("b", cache.TryGetAny("b"));
+        await cache.BindAsync(owner, "a", 8, _ => { });
+        await cache.BindAsync(owner, "c", 8, _ => { });
+        Assert.Null(cache.TryGetAny("b"));
+        Assert.Equal("a", cache.TryGetAny("a"));
+        Assert.Equal("c", cache.TryGetAny("c"));
+    }
+
+    [Fact]
+    public async Task FractionalHeightRoundsUpAndMissingArtworkUsesOnlyOneSlot()
+    {
+        // Lebar 2 dengan rasio 3:2 menghasilkan tinggi 1,33 piksel, dibulatkan menjadi 2.
+        int missingReads = 0;
+        var cache = new ArtworkCache<string>((path, _) =>
+        {
+            if (path == "missing")
+            {
+                missingReads++;
+                return Task.FromResult(new ArtworkLoad<string>(null, 30, 20, 128));
+            }
+            return Task.FromResult(new ArtworkLoad<string>(path, 30, 20, 0));
+        }, maxEntries: 2, maxBytes: 31);
+        object owner = new();
+        await cache.BindAsync(owner, "first", 2, _ => { });
+        await cache.BindAsync(owner, "second", 2, _ => { });
+        Assert.Null(cache.TryGetAny("first"));
+        await cache.BindAsync(owner, "missing", 2, _ => { });
+        await cache.BindAsync(owner, "missing", 2, _ => { });
+        Assert.Equal(1, missingReads);
+        Assert.Equal("second", cache.TryGetAny("second"));
+    }
+
+    [Fact]
+    public async Task EncodedSourceCanEvictEvenWhenAllDecodedPixelsFit()
+    {
+        var cache = new ArtworkCache<string>((path, _) =>
+            Task.FromResult(new ArtworkLoad<string>(path, 3, 5, path == "large" ? 61 : 0)), maxBytes: 180);
+        object owner = new();
+        await cache.BindAsync(owner, "a", 3, _ => { });
+        await cache.BindAsync(owner, "b", 3, _ => { });
+        await cache.BindAsync(owner, "large", 3, _ => { });
+        Assert.Null(cache.TryGetAny("a"));
+        Assert.Null(cache.TryGetAny("b"));
+        Assert.Equal("large", cache.TryGetAny("large"));
+        cache.Unbind(owner);
+        cache.Invalidate(["large"]);
+        await cache.BindAsync(owner, "a", 3, _ => { });
+        await cache.BindAsync(owner, "b", 3, _ => { });
+        await cache.BindAsync(owner, "c", 3, _ => { });
+        Assert.Equal("a", cache.TryGetAny("a"));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1L)]
+    [InlineData(4, 4, 1L)]
+    [InlineData(1, int.MaxValue, 0L)]
+    [InlineData(1, 1, long.MaxValue)]
+    public async Task OversizedResultStillDisplaysAndDoesNotDisplaceCachedImage(int width, int height, long encoded)
+    {
+        var cache = new ArtworkCache<string>((path, _) => Task.FromResult(path == "huge"
+            ? new ArtworkLoad<string>(path, width, height, encoded)
+            : new ArtworkLoad<string>(path, 4, 4, 0)), maxBytes: 64);
+        object owner = new();
+        await cache.BindAsync(owner, "small", 4, _ => { });
+        string? displayed = null;
+        await cache.BindAsync(owner, "huge", 4, image => displayed = image);
+        Assert.Equal("huge", displayed);
+        Assert.Null(cache.TryGetAny("huge"));
+        Assert.Equal("small", cache.TryGetAny("small"));
+    }
+
+    [Fact]
     public async Task PendingReadIsSharedEvenUnderPressureAndEvictedSubscribersStillRefresh()
     {
         var pending = new TaskCompletionSource<string?>();
