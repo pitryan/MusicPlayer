@@ -181,6 +181,389 @@ public sealed class DeviceSyncTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
     }
 
+    private (Track Track, string Old, string Target) RelocatedSong()
+    {
+        var track = Song(Path.Combine(_library, "New", "song.flac"), "Song", "Artist", "Album", 1);
+        string old = OldCopy(track, Path.Combine(_device, "Old", "song.flac"));
+        string target = Path.Combine(_device, "Japan", "New", "song.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(Path.Combine(_device, "Mix.m3u"), "Old/song.flac\r\n");
+        return (track, old, target);
+    }
+
+    private static string Lrc(string audio) => Path.ChangeExtension(audio, ".lrc");
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Relocating_PreservesDeviceLyricsByteForByte_AndCanBeRepeated(bool onPc, bool atTarget)
+    {
+        var (track, old, target) = RelocatedSong();
+        byte[] lyrics = [0xff, 0xfe, 0x41, 0, 13, 0, 10, 0];
+        File.WriteAllBytes(Lrc(old), lyrics);
+        if (onPc) File.WriteAllBytes(Lrc(track.FilePath), lyrics);
+        if (atTarget) File.WriteAllBytes(Lrc(target), lyrics);
+        var state = Analyze(track);
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, default, includeNewLyrics: true);
+
+        Assert.Equal((1, 1), (result.Copied, result.Removed));
+        Assert.False(File.Exists(old));
+        Assert.False(File.Exists(Lrc(old)));
+        Assert.Equal(lyrics, File.ReadAllBytes(Lrc(target)));
+        Assert.Equal(onPc, File.Exists(Lrc(track.FilePath)));
+        Assert.Contains("Japan/New/song.flac", File.ReadAllText(Path.Combine(_device, "Mix.m3u")));
+        var again = Analyze(track);
+        Assert.Equal(DeviceSongStatus.Synced, Assert.Single(again.Songs).Status);
+        Assert.Empty(again.DeviceOnly);
+        var retry = await DeviceSync.SendAsync(again, again.Songs, null, null, default, includeNewLyrics: true);
+        Assert.Equal(0, retry.Copied);
+        Assert.Equal(lyrics, File.ReadAllBytes(Lrc(target)));
+    }
+
+    [Theory]
+    [InlineData("pc", "old", "destination")]
+    [InlineData("one", "two", null)]
+    [InlineData(null, "old", "destination")]
+    [InlineData("pc", null, "destination")]
+    public async Task DifferentLyrics_BlockOnlyTheConflictingSong(string? pc, string? device, string? destination)
+    {
+        var (track, old, target) = RelocatedSong();
+        var other = Song(Path.Combine(_library, "another.flac"), "Another", "B", "Y", 1);
+        if (pc is not null) File.WriteAllText(Lrc(track.FilePath), pc);
+        if (device is not null) File.WriteAllText(Lrc(old), device);
+        if (destination is not null) File.WriteAllText(Lrc(target), destination);
+        var state = Analyze(track, other);
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, default, includeNewLyrics: true);
+
+        Assert.Equal((1, 0), (result.Copied, result.Removed));
+        Assert.True(File.Exists(old));
+        Assert.False(File.Exists(target));
+        Assert.Equal(target, Assert.Single(result.Skipped));
+        Assert.Equal(pc, File.Exists(Lrc(track.FilePath)) ? File.ReadAllText(Lrc(track.FilePath)) : null);
+        Assert.Equal(device, File.Exists(Lrc(old)) ? File.ReadAllText(Lrc(old)) : null);
+        Assert.Equal(destination, File.Exists(Lrc(target)) ? File.ReadAllText(Lrc(target)) : null);
+        Assert.Equal("Old/song.flac\r\n", File.ReadAllText(Path.Combine(_device, "Mix.m3u")));
+        Assert.Equal(DeviceSongStatus.NeedsUpdate, Assert.Single(Analyze(track).Songs).Status);
+    }
+
+    [Fact]
+    public async Task CancelDuringLyrics_LeavesOldPairAndPlaylist_IntactAndRetryable()
+    {
+        var (track, old, target) = RelocatedSong();
+        File.WriteAllText(Lrc(old), "original");
+        File.WriteAllText(Lrc(track.FilePath), "original");
+        using var cancel = new CancellationTokenSource();
+        var progress = new Sync<DeviceCopyProgress>(p => { if (p.FileName.EndsWith(".lrc")) cancel.Cancel(); });
+        var state = Analyze(track);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            DeviceSync.SendAsync(state, state.Songs, null, progress, cancel.Token, includeNewLyrics: true));
+
+        Assert.True(File.Exists(old));
+        Assert.Equal("original", File.ReadAllText(Lrc(old)));
+        Assert.False(File.Exists(target));
+        Assert.False(File.Exists(Lrc(target)));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+        Assert.Equal("Old/song.flac\r\n", File.ReadAllText(Path.Combine(_device, "Mix.m3u")));
+        var retry = Analyze(track);
+        var result = await DeviceSync.SendAsync(retry, retry.Songs, null, null, default);
+        Assert.Equal((1, 1), (result.Copied, result.Removed));
+        Assert.Equal("original", File.ReadAllText(Lrc(target)));
+    }
+
+    [Fact]
+    public async Task ManifestWriteFailure_LeavesOldPairAndPlaylistIntact()
+    {
+        var (track, old, target) = RelocatedSong();
+        File.WriteAllText(Lrc(old), "only copy");
+        var state = Analyze(track);
+        Directory.CreateDirectory(Path.Combine(_device, DeviceManifest.FileName));
+        var error = await Record.ExceptionAsync(() => DeviceSync.SendAsync(state, state.Songs, null, null, default));
+        Assert.True(error is IOException or UnauthorizedAccessException, error?.Message);
+        Assert.True(File.Exists(old));
+        Assert.Equal("only copy", File.ReadAllText(Lrc(old)));
+        Assert.Equal("Old/song.flac\r\n", File.ReadAllText(Path.Combine(_device, "Mix.m3u")));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.tmp", SearchOption.AllDirectories));
+        if (File.Exists(target))
+            Assert.Equal("only copy", File.ReadAllText(Lrc(target)));
+    }
+
+    [Fact]
+    public async Task PlaylistWriteFailure_LeavesBothPairsAndTheOriginalPlaylistIntact()
+    {
+        var (track, old, target) = RelocatedSong();
+        File.WriteAllText(Lrc(old), "words");
+        string playlist = Path.Combine(_device, "Mix.m3u");
+        File.WriteAllText(playlist + ".tmp", "unrelated");
+        var state = Analyze(track);
+        using (File.Open(playlist, FileMode.Open, FileAccess.Read, FileShare.None))
+            await Assert.ThrowsAsync<IOException>(() => DeviceSync.SendAsync(state, state.Songs, null, null, default));
+
+        Assert.True(File.Exists(old));
+        Assert.True(File.Exists(target));
+        Assert.Equal("words", File.ReadAllText(Lrc(old)));
+        Assert.Equal("words", File.ReadAllText(Lrc(target)));
+        Assert.Equal("Old/song.flac\r\n", File.ReadAllText(playlist));
+        Assert.Equal("unrelated", File.ReadAllText(playlist + ".tmp"));
+    }
+
+    [Fact]
+    public async Task DeviceLyricsEditedDuringCopy_StopTheTransferEvenAtTheSameLength()
+    {
+        var (track, old, target) = RelocatedSong();
+        File.WriteAllText(Lrc(old), "first");
+        File.WriteAllText(Lrc(track.FilePath), "first");
+        var state = Analyze(track);
+        var progress = new Sync<DeviceCopyProgress>(p =>
+        {
+            if (p.FileName.EndsWith(".lrc"))
+                File.WriteAllText(Lrc(old), "later");
+        });
+        await Assert.ThrowsAsync<IOException>(() => DeviceSync.SendAsync(state, state.Songs, null, progress, default));
+        Assert.True(File.Exists(old));
+        Assert.Equal("later", File.ReadAllText(Lrc(old)));
+        Assert.False(File.Exists(target));
+        Assert.Equal("first", File.ReadAllText(Lrc(track.FilePath)));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task AudioDestinationTakenWhileSending_DoesNotAttachLyricsToAnotherSong()
+    {
+        var (track, old, target) = RelocatedSong();
+        File.WriteAllText(Lrc(old), "still here");
+        var state = Analyze(track);
+        var progress = new Sync<DeviceCopyProgress>(p =>
+        {
+            if (p.FileName.EndsWith(".lrc") && !File.Exists(target))
+                File.WriteAllText(target, "unrelated file");
+        });
+        await Assert.ThrowsAsync<IOException>(() => DeviceSync.SendAsync(state, state.Songs, null, progress, default));
+        Assert.Equal("unrelated file", File.ReadAllText(target));
+        Assert.False(File.Exists(Lrc(target)));
+        Assert.True(File.Exists(old));
+        Assert.Equal("still here", File.ReadAllText(Lrc(old)));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task LockedAudio_RestoresPreviousManagedLyrics()
+    {
+        var track = Song(Path.Combine(_library, "song.flac"), "Song", "Artist", "Album", 1);
+        File.WriteAllText(Lrc(track.FilePath), "original");
+        var state = Analyze(track);
+        string target = Assert.Single(state.Songs).Target;
+        await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        var before = File.ReadAllBytes(target);
+        File.SetLastWriteTimeUtc(track.FilePath, DateTime.UtcNow.AddMinutes(1));
+        File.WriteAllText(Lrc(track.FilePath), "changed");
+        var updated = Analyze(track);
+        Assert.Equal(DeviceSongStatus.NeedsUpdate, Assert.Single(updated.Songs).Status);
+        using (File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var error = await Record.ExceptionAsync(() => DeviceSync.SendAsync(updated, updated.Songs, null, null, default));
+            Assert.True(error is IOException or UnauthorizedAccessException, error?.Message);
+        }
+        Assert.Equal(before, File.ReadAllBytes(target));
+        Assert.Equal("original", File.ReadAllText(Lrc(target)));
+        Assert.Equal("changed", File.ReadAllText(Lrc(track.FilePath)));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task CancelBetweenBatches_PreviousBatchStaysSynced_OnlyRemainingSongIsRetried()
+    {
+        var tracks = Enumerable.Range(1, DeviceSync.BatchSize + 1)
+            .Select(i => Song(Path.Combine(_library, $"song-{i}.flac"), $"Song {i}", "B", "C", i)).ToArray();
+        var state = Analyze(tracks);
+        using var cts = new CancellationTokenSource();
+        var progress = new Sync<DeviceCopyProgress>(p => { if (p.FileNumber > DeviceSync.BatchSize) cts.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DeviceSync.SendAsync(state, state.Songs, null, progress, cts.Token));
+        var retry = Analyze(tracks);
+        Assert.Equal(DeviceSync.BatchSize, retry.Songs.Count(s => s.Status == DeviceSongStatus.Synced));
+        Assert.Single(retry.Songs, s => s.Status == DeviceSongStatus.PcOnly);
+        var sent = await DeviceSync.SendAsync(retry, retry.Songs, null, null, default);
+        Assert.Equal(1, sent.Copied);
+        Assert.All(Analyze(tracks).Songs, song => Assert.Equal(DeviceSongStatus.Synced, song.Status));
+    }
+
+    [Fact]
+    public async Task DevicePlaylist_UsesOnlyConfirmedEntries_PreservesOrderAndDuplicates()
+    {
+        var (track, old, target) = RelocatedSong();
+        var missing = Song(Path.Combine(_library, "missing.flac"), "Gone", "A", "A", 1);
+        var good = Song(Path.Combine(_library, "good.flac"), "Here", "B", "B", 2);
+        var state = Analyze(track, missing, good);
+        var selected = state.Songs.Single(s => s.Track.FilePath == good.FilePath);
+        var rejected = state.Songs.Single(s => s.Track.FilePath == missing.FilePath);
+        var send = await DeviceSync.SendAsync(state, [selected], null, null, default);
+        var writer = new DevicePlaylistWriter(state, send with { Rejected = [target, rejected.Target] });
+        var saved = await writer.WriteAsync("Verified", [track, good, missing, good], default);
+
+        Assert.Equal((1, 1), (saved.Omitted, saved.KeptOld));
+        Assert.Equal([old, selected.Target, selected.Target], M3uPlaylist.ParsePaths(File.ReadAllText(saved.Path!), _device));
+        // Saat salinan lama hilang setelah perbandingan, jangan buat playlist kosong atau hilangkan daftar lama.
+        File.Delete(old);
+        var previous = File.ReadAllBytes(saved.Path!);
+        var none = await writer.WriteAsync("Verified", [track, missing], default);
+        Assert.Null(none.Path);
+        Assert.Equal(2, none.Omitted);
+        Assert.Equal(previous, File.ReadAllBytes(saved.Path!));
+    }
+
+    [Fact]
+    public async Task SendingOnePlaylist_SendsItsMissingLyricsWithoutTouchingOtherSongs()
+    {
+        var a = Song(Path.Combine(_library, "a.flac"), "Song A", "B", "X", 1);
+        var b = Song(Path.Combine(_library, "b.flac"), "Song B", "B", "X", 2);
+        var state = Analyze(a, b);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        File.WriteAllText(Lrc(a.FilePath), "first");
+        File.WriteAllText(Lrc(b.FilePath), "second");
+        var selection = DevicePlaylistWriter.SelectTracks(Analyze(a, b), [a, a]);
+        Assert.Single(selection.Songs);
+        var result = await DeviceSync.SendAsync(selection, selection.Songs, null, null, default, includeNewLyrics: true);
+        Assert.Equal((0, 1), (result.Copied, result.LyricsSent));
+        Assert.Equal("first", File.ReadAllText(Path.Combine(_device, "Japan", "a.lrc")));
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "b.lrc")));
+    }
+
+    [Fact]
+    public async Task PlaylistShortcut_PreservesUnownedFiles_AndAllocatesStableNamesForCollisions()
+    {
+        var (track, old, target) = RelocatedSong();
+        var manifest = new DeviceManifest();
+        DeviceCopy.RefreshIndex(_device, manifest);
+        var plan = DeviceCopy.Plan([track, track], [_library], _device, manifest);
+        var state = DeviceSync.FromPlaylistPlan(plan, manifest, [_library]);
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, default, includeNewLyrics: true);
+        Assert.Equal(0, result.Copied);
+        Assert.True(File.Exists(old));
+        Assert.False(File.Exists(target));
+        string unowned = Path.Combine(_device, "A_B.m3u");
+        string other = Path.Combine(_device, "A_B (2).m3u");
+        File.WriteAllText(unowned, "Old/song.flac");
+        File.WriteAllText(other, "#PLAYLIST:Other\r\n");
+        for (int i = 0; i < 2; i++)
+        {
+            var writer = new DevicePlaylistWriter(state, result);
+            var second = i == 1 ? await writer.WriteAsync("A_B", [track], default) : null;
+            var first = await writer.WriteAsync("A/B", [track, track], default);
+            second ??= await writer.WriteAsync("A_B", [track], default);
+            Assert.Equal("A_B (3).m3u", Path.GetFileName(first.Path));
+            Assert.Equal("A_B (4).m3u", Path.GetFileName(second.Path));
+            Assert.Equal([old, old], M3uPlaylist.ParsePaths(File.ReadAllText(first.Path!), _device));
+            Assert.Equal("A/B", M3uPlaylist.ReadTitle(File.ReadAllText(first.Path!)));
+            Assert.True(File.ReadAllBytes(second.Path!).AsSpan().StartsWith("#EXTM3U"u8));
+        }
+        Assert.Equal("Old/song.flac", File.ReadAllText(unowned));
+        Assert.Equal("#PLAYLIST:Other\r\n", File.ReadAllText(other));
+    }
+
+    [Fact]
+    public async Task CancelledPlaylist_LeavesExistingM3uAndUnrelatedTemporaryFileAlone()
+    {
+        var track = Song(Path.Combine(_library, "song.flac"), "Song", "Artist", "Album", 1);
+        var state = Analyze(track);
+        var result = await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        string path = Path.Combine(_device, "Saved.m3u");
+        File.WriteAllText(path, "#PLAYLIST:Saved\r\nold");
+        File.WriteAllText(path + ".tmp", "mine");
+        var writer = new DevicePlaylistWriter(state, result);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            writer.WriteAsync("Saved", [track], new CancellationToken(canceled: true)));
+        Assert.Equal("#PLAYLIST:Saved\r\nold", File.ReadAllText(path));
+        Assert.Equal(path, (await writer.WriteAsync("Saved", [track], default)).Path);
+        Assert.Contains("Japan/song.flac", File.ReadAllText(path));
+        Assert.Equal("mine", File.ReadAllText(path + ".tmp"));
+    }
+
+    [Fact]
+    public async Task ExistingIdenticalLyrics_AreNotClaimedByCopyingAudio()
+    {
+        var track = Song(Path.Combine(_library, "same.flac"), "Song", "Artist", "Album", 1);
+        File.WriteAllText(Lrc(track.FilePath), "same");
+        var state = Analyze(track);
+        var target = Lrc(Assert.Single(state.Songs).Target);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, "same");
+        await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        File.WriteAllText(Lrc(track.FilePath), "PC edit");
+        var second = Analyze(track);
+        var result = await DeviceSync.SendAsync(second, [], null, null, default, includeNewLyrics: true);
+        Assert.Equal(target, Assert.Single(result.LyricsConflicts));
+        Assert.Equal("same", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public async Task ManagedLyrics_CanUpdateUntilTheDeviceVersionChanges()
+    {
+        var track = Song(Path.Combine(_library, "song.flac"), "Song", "Artist", "Album", 1);
+        File.WriteAllText(Lrc(track.FilePath), "original");
+        var state = Analyze(track);
+        string there = Lrc(Assert.Single(state.Songs).Target);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        File.WriteAllText(Lrc(track.FilePath), "PC revision");
+        var update = Analyze(track);
+        var result = await DeviceSync.SendAsync(update, [], null, null, default, includeNewLyrics: true);
+        Assert.Equal(1, result.LyricsSent);
+        Assert.Equal("PC revision", File.ReadAllText(there));
+
+        File.WriteAllText(there, "device edit");
+        File.WriteAllText(Lrc(track.FilePath), "PC revision 2");
+        var retry = Analyze(track);
+        result = await DeviceSync.SendAsync(retry, [], null, null, default, includeNewLyrics: true);
+        Assert.Equal(there, Assert.Single(result.LyricsConflicts));
+        Assert.Equal(0, result.LyricsSent);
+        Assert.Equal("device edit", File.ReadAllText(there));
+    }
+
+    [Fact]
+    public async Task LockedPlaylist_BlocksFastRenameUntilItCanFollowTheNewLocation()
+    {
+        var track = Song(Path.Combine(_library, "original.flac"), "Song", "Artist", "Album", 1);
+        File.WriteAllText(Lrc(track.FilePath), "words");
+        var first = Analyze(track);
+        await DeviceSync.SendAsync(first, first.Songs, null, null, default);
+        string old = Assert.Single(first.Songs).Target;
+        string list = Path.Combine(_device, "Mix.m3u");
+        File.WriteAllText(list, "Japan/original.flac\r\n");
+        var (renamed, moves) = RenameOnPc(track, Path.Combine(_library, "renamed.flac"));
+        var state = Analyze(moves, renamed);
+        Assert.True(Assert.Single(state.Songs).Moved);
+        using (File.Open(list, FileMode.Open, FileAccess.Read, FileShare.None))
+            await Assert.ThrowsAsync<IOException>(() => DeviceSync.SendAsync(state, state.Songs, null, null, default));
+        Assert.True(File.Exists(old));
+        Assert.Equal("words", File.ReadAllText(Lrc(old)));
+        Assert.Equal("Japan/original.flac\r\n", File.ReadAllText(list));
+        var retry = Analyze(moves, renamed);
+        var result = await DeviceSync.SendAsync(retry, retry.Songs, null, null, default);
+        Assert.Equal((1, 0), (result.Moved, result.Copied));
+        Assert.Equal("Japan/renamed.flac\r\n", File.ReadAllText(list));
+        Assert.Equal("words", File.ReadAllText(Lrc(Assert.Single(retry.Songs).Target)));
+    }
+
+    [Fact]
+    public async Task MoveWithConflictingLyrics_DoesNotSplitTheOldPair()
+    {
+        var track = Song(Path.Combine(_library, "song.flac"), "Song", "Artist", "Album", 1);
+        var state = Analyze(track);
+        await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        string old = Assert.Single(state.Songs).Target;
+        File.WriteAllText(Lrc(old), "device");
+        var (renamed, moves) = RenameOnPc(track, Path.Combine(_library, "renamed.flac"));
+        var move = Analyze(moves, renamed);
+        string target = Assert.Single(move.Songs).Target;
+        File.WriteAllText(Lrc(target), "other");
+        var result = await DeviceSync.SendAsync(move, move.Songs, null, null, default);
+        Assert.Equal(0, result.Moved);
+        Assert.Equal(Lrc(target), Assert.Single(result.LyricsConflicts));
+        Assert.True(File.Exists(old));
+        Assert.False(File.Exists(target));
+        Assert.Equal("device", File.ReadAllText(Lrc(old)));
+        Assert.Equal("other", File.ReadAllText(Lrc(target)));
+    }
+
     [Fact]
     public async Task UpdatedSongWithNewLyrics_IsSentWithItsLyricsOnce()
     {
@@ -285,11 +668,14 @@ public sealed class DeviceSyncTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(other)!);
         File.Copy(mine.FilePath, other);
         Tag(other, "Something Else", "Someone", "Their Album", 1);
+        File.WriteAllText(Lrc(other), "other song");
 
         var state = Analyze(mine);
         await DeviceSync.SendAsync(state, state.Songs, null, null, CancellationToken.None);
 
         Assert.True(File.Exists(other));
+        Assert.Equal("other song", File.ReadAllText(Lrc(other)));
+        Assert.False(File.Exists(Path.Combine(_device, "Japan", "Mine", "Disc 1", "01.lrc")));
         Assert.True(File.Exists(Path.Combine(_device, "Japan", "Mine", "Disc 1", "01.flac")));
     }
 

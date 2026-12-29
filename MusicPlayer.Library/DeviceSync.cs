@@ -55,6 +55,10 @@ public sealed record DeviceSendResult(int Copied, int Removed, IReadOnlyList<str
 
     /// <summary>Lagu yang dipindah atau diganti namanya di perangkat, mengikuti PC, tanpa disalin ulang.</summary>
     public int Moved { get; init; }
+
+    public int LyricsSent { get; init; }
+    public IReadOnlyList<string> LyricsConflicts { get; init; } = [];
+    public DeviceCoverReport Covers { get; init; } = new();
 }
 
 /// <summary>Satu lagu dari perangkat yang disalin ke library.</summary>
@@ -81,6 +85,24 @@ public static class DeviceSync
     /// <summary>Banyaknya lagu per batch: catatan sync disimpan dan file lama dihapus setiap batch, jadi perangkat yang terputus
     /// hanya mengulang satu batch.</summary>
     public const int BatchSize = 25;
+
+    /// <summary>
+    /// Pintasan Send to Device hanya menambahkan lagu baru atau memperbarui salinan tercatat di tempat.
+    /// Pertahankan lokasi lagu yang sudah ditemukan, termasuk lagu yang diganti namanya di PC.
+    /// </summary>
+    public static DeviceSyncState FromPlaylistPlan(DeviceCopyPlan plan, DeviceManifest manifest, IReadOnlyList<string> folders)
+    {
+        var copies = plan.ToCopy.Where(i => i.IsSong).ToDictionary(i => i.Source, StringComparer.OrdinalIgnoreCase);
+        var songs = plan.Playlist.Select(entry =>
+        {
+            if (!copies.TryGetValue(entry.Track.FilePath, out var copy))
+                return new DeviceSongState(entry.Track, DeviceSongStatus.Synced, entry.DevicePath, entry.DevicePath);
+            return new DeviceSongState(entry.Track, copy.Overwrite ? DeviceSongStatus.NeedsUpdate : DeviceSongStatus.PcOnly,
+                copy.Overwrite ? copy.Destination : null, copy.Destination);
+        }).ToList();
+        var lyrics = plan.ToCopy.Where(i => !i.IsSong && i.SongPath is not null).ToList();
+        return new DeviceSyncState(plan.Root, manifest, songs, [], lyrics) { LibraryFolders = folders };
+    }
 
     /// <summary>
     /// Membandingkan seluruh library dengan perangkat (<paramref name="manifest"/> sudah dibaca dengan RefreshIndex). Lagu yang
@@ -198,9 +220,13 @@ public static class DeviceSync
 
         var work = new List<(DeviceSongState Song, List<DeviceCopyItem> Items)>();
         var skipped = new List<string>();
+        var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var covers = new DeviceCoverReport();
+        int lyricsSent = 0;
         var moves = songs.Where(s => s is { Status: DeviceSongStatus.NeedsUpdate, Moved: true, DevicePath: not null }).ToList();
         foreach (var song in songs.Where(s => s.Status is DeviceSongStatus.PcOnly or DeviceSongStatus.NeedsUpdate && !s.Moved))
         {
+            cancellation.ThrowIfCancellationRequested();
             string target = song.Target;
             bool inPlace = song.DevicePath is { } current && string.Equals(current, target, StringComparison.OrdinalIgnoreCase);
             bool ours = manifest.Copies.TryGetValue(target[root.Length..], out var record)
@@ -213,21 +239,41 @@ public static class DeviceSync
                 continue;
             }
 
-            var items = new List<DeviceCopyItem> { new(song.Track.FilePath, target, new FileInfo(song.Track.FilePath).Length, IsSong: true, overwrite) };
-            string lyrics = Path.ChangeExtension(song.Track.FilePath, ".lrc");
-            string lyricsTarget = Path.ChangeExtension(target, ".lrc");
-            bool lyricsOurs = overwrite || (song.DevicePath is { } old
-                && string.Equals(Path.ChangeExtension(old, ".lrc"), lyricsTarget, StringComparison.OrdinalIgnoreCase));
-            if (File.Exists(lyrics) && (!File.Exists(lyricsTarget) || lyricsOurs))
-                items.Add(new DeviceCopyItem(lyrics, lyricsTarget, new FileInfo(lyrics).Length, IsSong: false, Overwrite: true));
+            // Kecocokan nama file saja tidak cukup untuk membawa lirik dari folder lain.
+            bool paired = song.DevicePath is { } prior && !inPlace
+                && (IsCounterpart(song.Track, prior, root, manifest) || IsMovedCopy(song.Track, prior, root, manifest, state.MovedOnPc));
+            var lyrics = InspectLyrics(song, includeOld: paired);
+            if (lyrics.Conflicts(inPlace && ours ? record!.LyricsHash : null))
+            {
+                skipped.Add(target);
+                conflicts.Add(lyrics.Target);
+                continue;
+            }
+            var items = new List<DeviceCopyItem>
+            {
+                new(song.Track.FilePath, target, new FileInfo(song.Track.FilePath).Length, IsSong: true, overwrite) { Lyrics = lyrics },
+            };
+            if (lyrics.Copy is { } sidecar)
+                items.Add(sidecar);
             work.Add((song, items));
         }
 
         // File .lrc baru untuk lagu yang sudah ada dikirim lebih dulu. Lirik lagu yang ikut disalin di sini tidak termasuk.
         var sending = new HashSet<string>(work.SelectMany(w => w.Items).Select(i => i.Destination), StringComparer.OrdinalIgnoreCase);
-        var lyricsOnly = includeNewLyrics
-            ? state.NewLyrics.Where(i => !sending.Contains(i.Destination) && !InLibrary(i.Destination)).ToList()
-            : [];
+        var lyricsOnly = new List<DeviceCopyItem>();
+        if (includeNewLyrics)
+        {
+            foreach (var item in state.NewLyrics.Where(i => !sending.Contains(i.Destination) && !InLibrary(i.Destination)))
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var lyrics = DeviceLyrics.Inspect(item.Source, null, item.Destination);
+                var owner = item.SongPath is { } audio ? manifest.Copies.GetValueOrDefault(audio[root.Length..]) : null;
+                if (lyrics.Conflicts(owner?.LyricsHash))
+                    conflicts.Add(item.Destination);
+                else if (lyrics.Copy is { } copy)
+                    lyricsOnly.Add(copy with { Lyrics = lyrics, SongPath = item.SongPath });
+            }
+        }
         int totalFiles = work.Sum(w => w.Items.Count) + lyricsOnly.Count + moves.Count;
         long totalBytes = work.Sum(w => w.Items.Sum(i => i.Size)) + lyricsOnly.Sum(i => i.Size);
 
@@ -235,6 +281,13 @@ public static class DeviceSync
         int movedCount = 0;
         if (moves.Count > 0)
         {
+            // Rename tidak menyisakan audio di lokasi lama. Periksa dulu daftar putar yang perlu
+            // ikut berubah agar daftar yang sedang terkunci tidak tertinggal dengan path yang putus.
+            cancellation.ThrowIfCancellationRequested();
+            var proposed = moves.ToDictionary(s => s.DevicePath!, s => s.Target, StringComparer.OrdinalIgnoreCase);
+            UpdatePlaylists(root, proposed, checkOnly: true);
+            cancellation.ThrowIfCancellationRequested();
+            manifest.Save(root);
             var movedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
@@ -250,7 +303,8 @@ public static class DeviceSync
                     {
                         cancellation.ThrowIfCancellationRequested();
                         progress?.Report(new DeviceCopyProgress(movedCount + 1, totalFiles, 0, totalBytes, Path.GetFileName(song.Target)));
-                        if (MoveOnDevice(song, root, manifest, InLibrary, state.MovedOnPc))
+                        cancellation.ThrowIfCancellationRequested();
+                        if (MoveOnDevice(song, root, manifest, InLibrary, state.MovedOnPc, conflicts))
                         {
                             movedPaths[song.DevicePath!] = song.Target;
                             movedCount++;
@@ -269,18 +323,20 @@ public static class DeviceSync
             }
             finally
             {
-                TrySave(manifest, root);
+                var saveError = TrySave(manifest, root);
                 if (movedPaths.Count > 0)
                 {
                     try
                     {
                         UpdatePlaylists(root, movedPaths);
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    catch (Exception ex) when (cancellation.IsCancellationRequested && ex is IOException or UnauthorizedAccessException)
                     {
-                        // Perangkat terputus: playlist yang belum diperbarui menunjuk ke path lama
+                        // Utamakan pembatalan yang sedang ditangani.
                     }
                 }
+                if (saveError is not null && !cancellation.IsCancellationRequested)
+                    throw saveError;
             }
         }
 
@@ -292,11 +348,14 @@ public static class DeviceSync
                 await DeviceCopy.CopyAsync(lyricsPlan, manifest, null, progress is null ? null : new Relay<DeviceCopyProgress>(p =>
                     progress.Report(new DeviceCopyProgress(p.FileNumber, totalFiles, p.BytesDone, totalBytes, p.FileName))), cancellation)
                     .ConfigureAwait(false);
+                lyricsSent += lyricsOnly.Count;
             }
-            finally
+            catch
             {
                 TrySave(manifest, root);
+                throw;
             }
+            manifest.Save(root);
         }
 
         int filesBefore = lyricsOnly.Count + moves.Count, copied = 0, removed = 0;
@@ -311,6 +370,7 @@ public static class DeviceSync
             long bytesOffset = bytesBefore;
             var batchProgress = progress is null ? null : new Relay<DeviceCopyProgress>(p => progress.Report(
                 new DeviceCopyProgress(p.FileNumber + filesOffset, totalFiles, p.BytesDone + bytesOffset, totalBytes, p.FileName)));
+            var completed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool failed = false;
             try
             {
@@ -322,6 +382,13 @@ public static class DeviceSync
                             return true;
                         rejected.Add(item.Destination);
                         return false;
+                    },
+                    installed: (item, cover) =>
+                    {
+                        completed.Add(item.Destination);
+                        if (item.Lyrics is { } pair && pair.PcHash != pair.TargetHash && pair.PcHash is not null)
+                            lyricsSent++;
+                        covers.Count(cover, item.Destination);
                     }).ConfigureAwait(false);
             }
             catch
@@ -333,19 +400,118 @@ public static class DeviceSync
             {
                 // Juga kalau batch ini terputus: lagu yang sudah selesai tersalin dibereskan sekarang, supaya versi lamanya tidak
                 // tertinggal sebagai duplikat dan playlist tidak menunjuk ke file yang sudah dihapus
-                var (done, gone, error) = Finish(batch.Select(b => b.Song), root, manifest, state.MovedOnPc);
+                var (done, gone, error) = Finish(batch.Where(b => completed.Contains(b.Song.Target))
+                    .Select(b => (b.Song, b.Items[0].Lyrics!)), root, manifest, state.MovedOnPc);
                 copied += done;
                 removed += gone;
-                TrySave(manifest, root);
+                var saveError = TrySave(manifest, root);
                 // Error dari penyalinan sendiri (misalnya perangkat penuh) yang dilaporkan, bukan error susulan dari sini
-                if (error is not null && !failed && !cancellation.IsCancellationRequested)
-                    throw error;
+                if (!failed && !cancellation.IsCancellationRequested && (error ?? saveError) is { } failure)
+                    throw failure;
             }
             filesBefore += items.Count;
             bytesBefore += items.Sum(i => i.Size);
         }
 
-        return new DeviceSendResult(copied, removed, skipped) { Rejected = rejected, Moved = movedCount };
+        return new DeviceSendResult(copied, removed, skipped)
+        {
+            Rejected = rejected, Moved = movedCount, LyricsConflicts = conflicts.ToList(), LyricsSent = lyricsSent,
+            Covers = covers,
+        };
+    }
+
+    private static DeviceLyrics InspectLyrics(DeviceSongState song, bool includeOld = true) =>
+        DeviceLyrics.Inspect(Path.ChangeExtension(song.Track.FilePath, ".lrc"), includeOld ? Path.ChangeExtension(song.DevicePath, ".lrc") : null,
+            Path.ChangeExtension(song.Target, ".lrc"));
+
+    /// <summary>
+    /// Periksa ulang hanya salinan yang masih sama dengan catatan sync. Jika perlu, ubah tag di file
+    /// sementara di perangkat. File yang sudah cocok tidak ditulis dan audio tidak dikirim ulang dari PC.
+    /// </summary>
+    public static async Task<DeviceCoverReport> RecheckCoversAsync(DeviceSyncState state, Func<byte[], Task<byte[]?>> shrink,
+        IProgress<DeviceCopyProgress>? progress, CancellationToken cancellation)
+    {
+        var report = new DeviceCoverReport();
+        var folders = state.LibraryFolders.Select(LibraryPaths.NormalizeFolder).ToList();
+        var songs = state.Songs.Where(s => s.Status == DeviceSongStatus.Synced && s.DevicePath is not null
+            && LibraryPaths.IsUnder(s.DevicePath, state.Root) && !LibraryPaths.IsUnder(s.Track.FilePath, state.Root)
+            && !folders.Any(f => LibraryPaths.IsUnder(s.DevicePath, f))).ToList();
+        var manifest = state.Manifest;
+        int saved = 0;
+        try
+        {
+            for (int i = 0; i < songs.Count; i++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var song = songs[i];
+                string path = song.DevicePath!, key = path[state.Root.Length..];
+                progress?.Report(new DeviceCopyProgress(i + 1, songs.Count, 0, 0, Path.GetFileName(path)));
+                cancellation.ThrowIfCancellationRequested();
+                if (!manifest.Copies.TryGetValue(key, out var copy) || !manifest.Files.TryGetValue(key, out var file)
+                    || !string.Equals(copy.Source, song.Track.FilePath, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!file.Matches(path))
+                {
+                    report.Count(DeviceCoverStatus.NeedsReview, path);
+                    continue;
+                }
+                byte[]? cover;
+                try { cover = DeviceCover.ReadFront(path); }
+                catch (Exception ex) when (ex is not OperationCanceledException and not IOException and not UnauthorizedAccessException)
+                {
+                    report.Count(DeviceCoverStatus.NeedsReview, path);
+                    continue;
+                }
+                if (cover is null)
+                    continue;
+                if (!DeviceCover.NeedsShrink(cover))
+                {
+                    report.Count(DeviceCoverStatus.Compatible, path);
+                    continue;
+                }
+
+                string temp = DeviceCopy.TemporaryPath(path);
+                bool created = false;
+                try
+                {
+                    await using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
+                    await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                    {
+                        created = true;
+                        await input.CopyToAsync(output, cancellation).ConfigureAwait(false);
+                    }
+                    var result = await DeviceCover.ShrinkInFileAsync(temp, shrink).ConfigureAwait(false);
+                    cancellation.ThrowIfCancellationRequested();
+                    if (result.Status != DeviceCoverStatus.Resized || !Verify(path, temp) || !file.Matches(path))
+                    {
+                        report.Count(DeviceCoverStatus.NeedsReview, path);
+                        continue;
+                    }
+                    File.SetLastWriteTimeUtc(temp, new DateTime(file.ModifiedUtcTicks, DateTimeKind.Utc));
+                    File.Move(temp, path, overwrite: true);
+                    created = false;
+                    var installed = new FileInfo(path);
+                    manifest.Files[key] = file with { Size = installed.Length, ModifiedUtcTicks = installed.LastWriteTimeUtc.Ticks };
+                    report.Count(DeviceCoverStatus.Resized, path);
+                    if (report.Resized % BatchSize == 0)
+                    {
+                        manifest.Save(state.Root);
+                        saved = report.Resized;
+                    }
+                }
+                finally
+                {
+                    if (created)
+                        DeviceCopy.TryDelete(temp);
+                }
+            }
+        }
+        finally
+        {
+            if (saved != report.Resized)
+                manifest.Save(state.Root);
+        }
+        return report;
     }
 
     /// <summary>
@@ -354,7 +520,7 @@ public static class DeviceSync
     /// disalin, dan tempat barunya kosong. False: tidak ada yang diubah.
     /// </summary>
     private static bool MoveOnDevice(DeviceSongState song, string root, DeviceManifest manifest, Func<string, bool> inLibrary,
-        IReadOnlyDictionary<string, string> movedOnPc)
+        IReadOnlyDictionary<string, string> movedOnPc, ISet<string> conflicts)
     {
         string old = song.DevicePath!, target = song.Target;
         if (!LibraryPaths.IsUnder(old, root) || !LibraryPaths.IsUnder(target, root) || inLibrary(old) || inLibrary(target)
@@ -366,32 +532,42 @@ public static class DeviceSync
             || !IsCopyOf(record, file, song.Track, movedOnPc) || !DeviceCopy.SameStamp(record, new FileInfo(song.Track.FilePath)))
             return false;
 
-        var info = new FileInfo(old);
         bool sameFile = string.Equals(old, target, StringComparison.OrdinalIgnoreCase);
-        if (!info.Exists || info.Length != file.Size || (!sameFile && File.Exists(target)))
+        if (!file.Matches(old) || (!sameFile && File.Exists(target)))
             return false;
 
+        var lyrics = InspectLyrics(song);
+        if (lyrics.Conflicts(lastSent: null))
+        {
+            conflicts.Add(lyrics.Target);
+            return false;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.Move(old, target, overwrite: false);
+        string? temporary = null;
+        try
+        {
+            if (lyrics.Copy is { } sidecar)
+            {
+                temporary = DeviceCopy.TemporaryPath(sidecar.Destination);
+                File.Copy(sidecar.Source, temporary);
+            }
+            lyrics.InstallPair(temporary, () => File.Move(old, target, overwrite: false));
+        }
+        finally
+        {
+            if (temporary is not null)
+                DeviceCopy.TryDelete(temporary);
+        }
         manifest.Files.Remove(oldRelative);
         manifest.Copies.Remove(oldRelative);
         manifest.Files[newRelative] = file;
-        manifest.Copies[newRelative] = record with { Source = song.Track.FilePath };
-
-        // Lirik ikut pindah, kecuali tempat barunya sudah berisi .lrc lain (dibiarkan, tidak ditimpa)
-        string oldLyrics = Path.ChangeExtension(old, ".lrc"), newLyrics = Path.ChangeExtension(target, ".lrc");
-        try
-        {
-            if (File.Exists(oldLyrics) && (sameFile || !File.Exists(newLyrics)))
-                File.Move(oldLyrics, newLyrics, overwrite: false);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Liriknya tertinggal di tempat lama; lagunya sudah pindah
-        }
+        manifest.Copies[newRelative] = record with { Source = song.Track.FilePath, LyricsHash = lyrics.SentHash(sameFile ? record.LyricsHash : null) };
 
         if (!sameFile)
+        {
+            DeleteRedundantLyrics(lyrics);
             RemoveEmptyFolders(Path.GetDirectoryName(old), root);
+        }
         return true;
     }
 
@@ -419,17 +595,18 @@ public static class DeviceSync
     }
 
     /// <summary>
-    /// Untuk lagu yang salinannya sudah selesai (tercatat dari versi PC sekarang): verifikasi, hapus versi lamanya di path lain,
-    /// dan perbarui playlist. Lagu yang belum selesai dilewati. Error pertama dikembalikan, tidak dilempar, supaya pemanggil
+    /// Untuk lagu yang sudah dipasang, verifikasi pasangan, simpan catatan dan perbarui playlist sebelum membersihkan versi lama.
+    /// Error pertama dikembalikan, tidak dilempar, supaya pemanggil
     /// (sering di blok finally) tetap bisa menyimpan catatan sync.
     /// </summary>
-    private static (int Done, int Removed, Exception? Error) Finish(IEnumerable<DeviceSongState> songs, string root, DeviceManifest manifest,
+    private static (int Done, int Removed, Exception? Error) Finish(IEnumerable<(DeviceSongState Song, DeviceLyrics Lyrics)> songs, string root, DeviceManifest manifest,
         IReadOnlyDictionary<string, string> movedOnPc)
     {
-        int done = 0;
+        int done = 0, removed = 0;
         var moved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var cleanup = new List<(string Old, DeviceLyrics Lyrics)>();
         Exception? error = null;
-        foreach (var song in songs)
+        foreach (var (song, lyrics) in songs)
         {
             try
             {
@@ -437,15 +614,16 @@ public static class DeviceSync
                 if (!manifest.Copies.TryGetValue(relative, out var record)
                     || !string.Equals(record.Source, song.Track.FilePath, StringComparison.OrdinalIgnoreCase)
                     || !DeviceCopy.SameStamp(record, new FileInfo(song.Track.FilePath))
-                    || !File.Exists(song.Target))
-                    continue; // belum tersalin
+                    || !manifest.Files.TryGetValue(relative, out var installed) || !installed.Matches(song.Target))
+                    throw new IOException($"Files changed while verifying {Path.GetFileName(song.Target)}. Refresh the device and try again.");
 
                 if (!Verify(song.Track.FilePath, song.Target))
                 {
                     // Salinan yang tidak cocok tidak dianggap salinan: dikirim lagi lain kali, dan versi lamanya tetap ada. Salinan
                     // di tempat baru dibuang, supaya tidak dipakai sebagai lagu itu.
                     manifest.Copies.Remove(relative);
-                    if (song.DevicePath is not { } existing || !string.Equals(existing, song.Target, StringComparison.OrdinalIgnoreCase))
+                    if ((song.DevicePath is not { } existing || !string.Equals(existing, song.Target, StringComparison.OrdinalIgnoreCase))
+                        && installed.Matches(song.Target))
                     {
                         File.Delete(song.Target);
                         manifest.Files.Remove(relative);
@@ -453,12 +631,16 @@ public static class DeviceSync
                     error ??= new IOException($"The copy of \"{Path.GetFileName(song.Target)}\" doesn't match the song on this PC. It'll be copied again next time.");
                     continue;
                 }
+                if (!lyrics.Installed())
+                    throw new IOException($"Lyrics changed while copying {Path.GetFileName(song.Target)}.");
                 done++;
 
                 if (song.DevicePath is { } old && !string.Equals(old, song.Target, StringComparison.OrdinalIgnoreCase)
                     && File.Exists(old) && (IsCounterpart(song.Track, old, root, manifest) || IsMovedCopy(song.Track, old, root, manifest, movedOnPc)))
                 {
-                    DeleteOld(old, song.Target, root, manifest);
+                    if (!manifest.Files[old[root.Length..]].Matches(old))
+                        throw new IOException($"The old copy of {Path.GetFileName(old)} changed during sync. Both versions were kept.");
+                    cleanup.Add((old, lyrics));
                     moved[old] = song.Target;
                 }
             }
@@ -472,14 +654,25 @@ public static class DeviceSync
         {
             try
             {
+                // Pastikan catatan dan playlist sudah menunjuk ke salinan yang bisa diputar.
+                // Jika salah satunya gagal ditulis, biarkan kedua lokasi utuh.
+                manifest.Save(root);
                 UpdatePlaylists(root, moved);
+                foreach (var (old, lyrics) in cleanup)
+                {
+                    if (!manifest.Files[old[root.Length..]].Matches(old)
+                        || !manifest.Files[moved[old][root.Length..]].Matches(moved[old]) || !lyrics.Installed())
+                        throw new IOException($"Files changed during sync. Both versions of {Path.GetFileName(old)} were kept.");
+                    DeleteOld(old, lyrics, root, manifest);
+                    removed++;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 error ??= ex;
             }
         }
-        return (done, moved.Count, error);
+        return (done, removed, error);
     }
 
     /// <summary>
@@ -661,13 +854,21 @@ public static class DeviceSync
                && DeviceCopy.IsSameSong(track, file, durationTolerance: 5);
     }
 
-    private static void DeleteOld(string old, string target, string root, DeviceManifest manifest)
+    private static void DeleteRedundantLyrics(DeviceLyrics lyrics)
+    {
+        if (lyrics.Old is not { } old || lyrics.OldHash is null || !lyrics.Installed())
+            return;
+        // Dua format dengan nama yang sama dapat berbagi satu .lrc.
+        if (!Directory.EnumerateFiles(Path.GetDirectoryName(old)!, Path.GetFileNameWithoutExtension(old) + ".*").Any(p => AudioFiles.IsAudioFile(p)
+            && string.Equals(Path.ChangeExtension(p, ".lrc"), old, StringComparison.OrdinalIgnoreCase)))
+            File.Delete(old);
+    }
+
+    private static void DeleteOld(string old, DeviceLyrics lyrics, string root, DeviceManifest manifest)
     {
         if (File.Exists(old))
             File.Delete(old);
-        string oldLyrics = Path.ChangeExtension(old, ".lrc");
-        if (File.Exists(oldLyrics) && !string.Equals(oldLyrics, Path.ChangeExtension(target, ".lrc"), StringComparison.OrdinalIgnoreCase))
-            File.Delete(oldLyrics);
+        DeleteRedundantLyrics(lyrics);
         string relative = old[root.Length..];
         manifest.Files.Remove(relative);
         manifest.Copies.Remove(relative);
@@ -681,7 +882,7 @@ public static class DeviceSync
     /// portabel. Playlist yang bukan UTF-8 (misalnya Shift-JIS) tidak diubah, supaya teksnya tidak rusak. Ditulis lewat file
     /// sementara.
     /// </summary>
-    internal static void UpdatePlaylists(string root, IReadOnlyDictionary<string, string> moved)
+    internal static void UpdatePlaylists(string root, IReadOnlyDictionary<string, string> moved, bool checkOnly = false)
     {
         var strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System };
@@ -730,11 +931,18 @@ public static class DeviceSync
                 }).ToList();
                 if (changed == 0)
                     continue;
+                if (checkOnly)
+                {
+                    using var writable = File.Open(list, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                    continue;
+                }
 
-                string temporary = list + ".tmp";
+                string temporary = Path.Combine(folder, $".{Guid.NewGuid():N}.tmp");
                 try
                 {
                     File.WriteAllText(temporary, string.Join("\r\n", lines), new UTF8Encoding(bom));
+                    if (!raw.AsSpan().SequenceEqual(File.ReadAllBytes(list)))
+                        throw new IOException($"Playlist {Path.GetFileName(list)} changed during sync.");
                     File.Move(temporary, list, overwrite: true);
                 }
                 catch
@@ -745,20 +953,21 @@ public static class DeviceSync
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Playlist yang tidak bisa diperbarui dibiarkan; lagu-lagunya sendiri sudah tersalin
+                throw new IOException($"Couldn't update playlist {Path.GetFileName(list)}. {ex.Message}", ex);
             }
         }
     }
 
-    private static void TrySave(DeviceManifest manifest, string root)
+    private static Exception? TrySave(DeviceManifest manifest, string root)
     {
         try
         {
             manifest.Save(root);
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Perangkat terputus: lain kali isinya dibaca ulang
+            return ex;
         }
     }
 

@@ -24,7 +24,7 @@ namespace MusicPlayer.Helpers;
 public static class DeviceSender
 {
     internal const string ResizeCoversKey = "DeviceResizeCovers";
-    private const double JpegQuality = 0.9;
+    private const float JpegQuality = 0.9f;
 
     public static async Task SendAsync(string name, IReadOnlyList<Track> tracks)
     {
@@ -87,65 +87,61 @@ public static class DeviceSender
             return;
         }
 
-        // 3. Menyalin. Catatan perangkat disimpan juga kalau dibatalkan atau gagal, supaya lagu yang sudah tersalin dikenali.
-        if (plan.ToCopy.Count > 0)
-        {
-            var copying = new ProgressDialog("Sending to Device", "");
-            error = await copying.RunAsync(async (token, dialog) =>
-            {
-                var progress = new Progress<DeviceCopyProgress>(p => dialog.Show(
-                    $"Copying {p.FileNumber} of {p.FileCount} · {Formatters.FileSize(p.BytesDone)} of {Formatters.FileSize(p.BytesTotal)}",
-                    p.FileName, p.BytesTotal > 0 ? (double)p.BytesDone / p.BytesTotal : 0));
-                try
-                {
-                    await Task.Run(() => DeviceCopy.CopyAsync(plan, manifest, resizeCovers ? ShrinkCoverAsync : null, progress, token), token);
-                }
-                finally
-                {
-                    TrySave(manifest, root);
-                }
-            });
-
-            if (error == "")
-            {
-                await Dialogs.ShowMessageAsync("Sending Stopped",
-                    "Songs that finished copying stay on the device. Send the playlist again to copy the rest and save the playlist.");
-                return;
-            }
-            if (error is not null)
-            {
-                await Dialogs.ShowMessageAsync("Couldn't Send to Device", error);
-                return;
-            }
-        }
-        else
-        {
-            TrySave(manifest, root);
-        }
-
-        // 4. Playlist .m3u di root perangkat, UTF-8 tanpa BOM: dikenali pemutar portabel (diuji dengan FiiO/SNOWSKY Echo Mini)
-        string playlistPath = Path.Combine(root, PlaylistFiles.SafeFileName(name) + ".m3u");
-        try
-        {
-            string text = M3uPlaylist.WriteForDevice(plan.Playlist, name, root);
-            await File.WriteAllTextAsync(playlistPath, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            await Dialogs.ShowMessageAsync("Couldn't Write the Playlist", $"The songs are on the device, but the playlist wasn't saved: {ex.Message}");
-            return;
-        }
-
-        int copied = plan.SongsToCopy + plan.SongsChanged;
+        // 3. Gunakan verifikasi yang sama dengan halaman Device, tanpa memindah salinan lama.
+        var state = DeviceSync.FromPlaylistPlan(plan, manifest, libraryFolders);
+        var copying = new ProgressDialog("Sending to Device", "Checking songs and lyrics…");
         var message = new StringBuilder();
-        message.Append(copied == 0 ? "All songs were already on the device." : $"{Formatters.Count(copied, "song")} copied.");
-        if (copied > 0 && plan.SongsOnDevice > 0)
-            message.Append($" {Formatters.Count(plan.SongsOnDevice, "song")} already on the device {(plan.SongsOnDevice == 1 ? "was" : "were")} skipped.");
-        message.Append($"\n\nPlaylist saved as \"{Path.GetFileName(playlistPath)}\".");
-        if (plan.SongsMissing > 0)
-            message.Append($"\n\n{Formatters.Count(plan.SongsMissing, "song")} couldn't be found on this PC and {(plan.SongsMissing == 1 ? "was" : "were")} left out.");
-        await Dialogs.ShowMessageAsync("Sent to Device", message.ToString());
+        error = await copying.RunAsync(async (token, dialog) =>
+        {
+            var progress = new Progress<DeviceCopyProgress>(p => dialog.Show(
+                $"Copying {p.FileNumber} of {p.FileCount} · {Formatters.FileSize(p.BytesDone)} of {Formatters.FileSize(p.BytesTotal)}",
+                p.FileName, p.BytesTotal > 0 ? (double)p.BytesDone / p.BytesTotal : 0));
+            var result = await Task.Run(async () =>
+            {
+                var result = await DeviceSync.SendAsync(state, state.Songs, resizeCovers ? ShrinkCoverAsync : null,
+                    progress, token, includeNewLyrics: true);
+                if (plan.ToCopy.Count == 0)
+                    manifest.Save(root);
+                var saved = await new DevicePlaylistWriter(state, result).WriteAsync(name, tracks, token);
+                return (Send: result, Saved: saved);
+            }, token);
+
+            if (result.Send.Copied > 0)
+                message.Append($"{Formatters.Count(result.Send.Copied, "song")} copied. ");
+            message.Append(result.Saved.Path is { } path
+                ? $"Playlist saved as \"{Path.GetFileName(path)}\"."
+                : "No songs could be confirmed on the device. The playlist wasn't written.");
+            AppendDetails(message, result.Send, result.Saved.Omitted, result.Saved.KeptOld);
+        });
+
+        if (error == "")
+            await Dialogs.ShowMessageAsync("Sending Stopped",
+                "Songs that finished copying stay on the device. Send the playlist again to copy the rest and save the playlist.");
+        else if (error is not null)
+            await Dialogs.ShowMessageAsync("Couldn't Send to Device", error);
+        else
+            await Dialogs.ShowMessageAsync("Send to Device", message.ToString());
     }
+
+    internal static void AppendDetails(StringBuilder message, DeviceSendResult result, int omitted = 0, int keptOld = 0)
+    {
+        if (result.Skipped.Count > 0)
+            message.Append($" {Formatters.Count(result.Skipped.Count, "song")} skipped.");
+        if (result.LyricsConflicts.Count > 0)
+            message.Append($" Different lyrics kept unchanged for {Formatters.Count(result.LyricsConflicts.Count, "song")}. Check {Path.GetFileName(result.LyricsConflicts[0])} before retrying.");
+        if (result.Rejected.Count > 0)
+            message.Append($" {Formatters.Count(result.Rejected.Count, "song")} failed verification and will be retried next time.");
+        if (omitted > 0)
+            message.Append($" {Formatters.Count(omitted, "song")} left out of playlists.");
+        if (keptOld > 0)
+            message.Append($" Previous versions used for {Formatters.Count(keptOld, "song")}.");
+        if (result.Covers is { } covers && covers.Compatible + covers.Resized + covers.ToReview.Count > 0)
+            message.Append(' ').Append(DescribeCovers(covers));
+    }
+
+    internal static string DescribeCovers(DeviceCoverReport covers) =>
+        $"Covers: {covers.Compatible} already compatible, {covers.Resized} resized, {covers.ToReview.Count} to check."
+        + (covers.ToReview.Count > 0 ? $" Check {Path.GetFileName(covers.ToReview[0])}." : "");
 
     /// <summary>Ringkasan sebelum menyalin. Hasilnya pilihan "Resize covers", atau null kalau dibatalkan.</summary>
     private static async Task<bool?> ConfirmAsync(DeviceCopyPlan plan, string root)
@@ -248,18 +244,6 @@ public static class DeviceSender
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return null;
-        }
-    }
-
-    private static void TrySave(DeviceManifest manifest, string root)
-    {
-        try
-        {
-            manifest.Save(root);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Perangkat dicabut: lain kali isinya dibaca ulang dari tag
         }
     }
 

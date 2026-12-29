@@ -116,7 +116,7 @@ public static class PlaylistFiles
     /// </summary>
     public static async Task ExportAsync(string name, IReadOnlyList<Track> tracks)
     {
-        var picker = new FileSavePicker { SuggestedFileName = SafeFileName(name) };
+        var picker = new FileSavePicker { SuggestedFileName = M3uPlaylist.SafeFileName(name) };
         picker.FileTypeChoices.Add("M3U8 Playlist", [".m3u8"]);
         picker.FileTypeChoices.Add("M3U Playlist (portable players)", [".m3u"]);
         InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindow));
@@ -147,13 +147,5 @@ public static class PlaylistFiles
                 $" found in \"{folder}\", so the playlist uses their full path on this PC. A portable player won't be able to " +
                 "play them until they're copied there, into the same folders as on this PC.");
         }
-    }
-
-    // "AC/DC: Best?" menjadi "AC_DC_ Best_", karena nama file tidak boleh memuat karakter itu
-    internal static string SafeFileName(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        string safe = new(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-        return safe.Trim().Length > 0 ? safe.Trim() : "Playlist";
     }
 }
