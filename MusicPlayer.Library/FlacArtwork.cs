@@ -18,6 +18,29 @@ internal static class FlacArtwork
         public long DataLength { get; init; }
     }
 
+    /// <summary>
+    /// Cari gambar yang akan ditampilkan tanpa memuat isi tag atau gambar lain.
+    /// Jika berhasil, stream berada di awal data gambar dan hanya <paramref name="length"/> byte yang boleh dibaca.
+    /// </summary>
+    public static bool SeekCover(Stream stream, out int length)
+    {
+        length = 0;
+        var blocks = Inspect(stream);
+        // Awalan ID3 dapat memuat gambar sendiri. Serahkan pemilihan antar-tag dan file
+        // yang perlu pemulihan ke jalur lama, termasuk FLAC tanpa blok PICTURE asli.
+        if (blocks.Count == 0 || blocks[0].Offset != 4 || blocks.Any(b => b.Overflow))
+            return false;
+
+        var picture = blocks.FirstOrDefault(b => b.Type == 6 && b.PictureType == PictureType.FrontCover)
+            ?? blocks.FirstOrDefault(b => b.Type == 6);
+        if (picture is null || picture.DataLength == 0)
+            return false;
+
+        stream.Position = picture.DataOffset;
+        length = checked((int)picture.DataLength);
+        return true;
+    }
+
     public static void ValidatePictures(IReadOnlyList<TagPicture>? pictures)
     {
         if (pictures is null) return;

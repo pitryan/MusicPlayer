@@ -2,6 +2,8 @@
 
 Lihat [audit performa 3E.1](PerformanceAudit.md) untuk hasil 3A–3D dan perbandingan scanner. [Uji Release x64 3E.2](ReleaseValidation.md) mencakup pemutaran lokal, pergantian lagu, retensi jendela dan biaya pembacaan sampul.
 
+[Pengukuran sampul 3E.3](ArtworkReadPerformance.md) membandingkan hasil baca gambar, alokasi, jeda GC, CPU dan memori saat scroll setelah perubahan pembaca FLAC.
+
 Jalankan dari root repo dengan PowerShell 7. Gunakan MusicPlayer (Package) Release x64 tanpa debugger. Tutup proses build sebelum mengambil sampel. Untuk mengukur proses yang sudah berjalan, `Measure-AppMus.ps1` hanya membaca proses yang dipilih dan penghitung GPU Windows.
 
 ```powershell
