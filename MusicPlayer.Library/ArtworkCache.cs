@@ -2,6 +2,25 @@ using System.Runtime.CompilerServices;
 
 namespace MusicPlayer.Library;
 
+/// <summary>Hasil pemuatan beserta dimensi sumber dan jumlah byte terkompresi yang diberikan ke decoder.</summary>
+public readonly record struct ArtworkLoad<T>(T? Image, int SourceWidth, int SourceHeight, long EncodedBytes) where T : class
+{
+    internal long EstimateBytes(int decodeWidth)
+    {
+        if (Image is null)
+            return 0;
+        ArgumentOutOfRangeException.ThrowIfNegative(EncodedBytes);
+
+        // WinUI dapat melaporkan ukuran asli. Gunakan rasionya pada lebar decode, bulatkan tinggi ke atas.
+        long height = SourceWidth > 0 && SourceHeight > 0
+            ? ((long)decodeWidth * SourceHeight + SourceWidth - 1) / SourceWidth
+            : decodeWidth;
+        return height > (long.MaxValue - EncodedBytes) / 4 / decodeWidth
+            ? long.MaxValue
+            : EncodedBytes + 4L * decodeWidth * height;
+    }
+}
+
 /// <summary>Cache dan pelanggan gambar pada satu thread UI. Satu pemuatan per file dan ukuran.</summary>
 public sealed class ArtworkCache<T> where T : class
 {
@@ -19,7 +38,7 @@ public sealed class ArtworkCache<T> where T : class
         public long Bytes { get; set; }
     }
 
-    private readonly Func<string, int, Task<T?>> _load;
+    private readonly Func<string, int, Task<ArtworkLoad<T>>> _load;
     private readonly int _maxEntries;
     private readonly long _maxBytes;
     private readonly Dictionary<string, Dictionary<int, Entry>> _images = new(StringComparer.OrdinalIgnoreCase);
@@ -33,6 +52,13 @@ public sealed class ArtworkCache<T> where T : class
     /// <param name="maxEntries">Batas entri selesai, termasuk hasil tanpa gambar.</param>
     /// <param name="maxBytes">Anggaran perkiraan piksel BGRA untuk seluruh ukuran di cache.</param>
     public ArtworkCache(Func<string, int, Task<T?>> load, int maxEntries = 256, long maxBytes = 64 * 1024 * 1024)
+        : this(async (path, width) => new ArtworkLoad<T>(await load(path, width), width, width, 0), maxEntries, maxBytes)
+    {
+        ArgumentNullException.ThrowIfNull(load);
+    }
+
+    /// <summary>Cache dengan anggaran bersama untuk piksel BGRA dan data sumber terkompresi.</summary>
+    public ArtworkCache(Func<string, int, Task<ArtworkLoad<T>>> load, int maxEntries = 256, long maxBytes = 64 * 1024 * 1024)
     {
         ArgumentNullException.ThrowIfNull(load);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
@@ -117,10 +143,10 @@ public sealed class ArtworkCache<T> where T : class
         {
             if (_images.GetValueOrDefault(entry.Path) != sizes)
                 return null;
-            var image = await _load(entry.Path, entry.Width);
+            var result = await _load(entry.Path, entry.Width);
             if (_images.GetValueOrDefault(entry.Path) == sizes)
-                Remember(entry, image);
-            return image;
+                Remember(entry, result);
+            return result.Image;
         }
         catch
         {
@@ -134,17 +160,15 @@ public sealed class ArtworkCache<T> where T : class
         }
     }
 
-    // Hanya hasil yang selesai dihitung. Estimasi sampul persegi BGRA, bukan ukuran file terkompresi.
-    private void Remember(Entry entry, T? image)
+    private void Remember(Entry entry, ArtworkLoad<T> result)
     {
-        long pixels = (long)entry.Width * entry.Width;
-        if (image is not null && pixels > _maxBytes / 4)
+        entry.Bytes = result.EstimateBytes(entry.Width);
+        if (entry.Bytes > _maxBytes)
         {
             Remove(entry);
             return;
         }
 
-        entry.Bytes = image is null ? 0 : pixels * 4;
         while (_recent.Count >= _maxEntries || _bytes > _maxBytes - entry.Bytes)
             Remove(_recent.Last!.Value);
         entry.Node = _recent.AddFirst(entry);

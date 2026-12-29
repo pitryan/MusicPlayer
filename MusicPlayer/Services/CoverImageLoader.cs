@@ -15,7 +15,10 @@ public static class CoverImageLoader
     /// Membaca cover di thread latar (supaya UI tidak tersendat), lalu men-decode gambarnya
     /// hanya selebar yang dibutuhkan. Harus dipanggil dari UI thread.
     /// </summary>
-    public static async Task<BitmapImage?> LoadAsync(string trackPath, int decodePixelWidth)
+    public static async Task<BitmapImage?> LoadAsync(string trackPath, int decodePixelWidth) =>
+        (await LoadWithSizeAsync(trackPath, decodePixelWidth)).Image;
+
+    internal static async Task<(BitmapImage? Image, long EncodedBytes)> LoadWithSizeAsync(string trackPath, int decodePixelWidth)
     {
         try
         {
@@ -28,11 +31,14 @@ public static class CoverImageLoader
                 output.Flush();
                 return true;
             });
-            return found ? await DecodeAsync(stream, decodePixelWidth) : null;
+            if (!found)
+                return default;
+            long encodedBytes = checked((long)stream.Size);
+            return (await DecodeAsync(stream, decodePixelWidth), encodedBytes);
         }
         catch (Exception)
         {
-            return null; // file bisa berubah saat dibaca atau berisi gambar rusak
+            return default; // file bisa berubah saat dibaca atau berisi gambar rusak
         }
     }
 
