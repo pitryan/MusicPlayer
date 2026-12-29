@@ -1,8 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -38,9 +40,17 @@ internal static class ScanPlaybackProfile
     {
         try
         {
-            File.WriteAllText(Log, $"Process {Environment.ProcessId}, {Files} files{Environment.NewLine}");
-            window.Title = "AppMus · Scan playback test";
+            bool offlineSession = Array.IndexOf(Environment.GetCommandLineArgs(), "--offline-session") >= 0;
+            File.WriteAllText(Log, $"Process {Environment.ProcessId}, {(offlineSession ? 2 : Files)} files{Environment.NewLine}");
+            window.Title = offlineSession ? "AppMus · Offline session test" : "AppMus · Scan playback test";
             Check(!GaplessScan || !RepeatScans, "Use --gapless-scan and --repeat-scans separately");
+            if (offlineSession)
+            {
+                Check(!GaplessScan && !RepeatScans, "Use --offline-session separately");
+                await VerifyOfflineSessionAsync();
+                Write("PASS");
+                return;
+            }
             var tracks = await Task.Run(Prepare);
             Check(!App.Playback.UseExclusiveMode, "Shared mode required");
             App.Playback.PlayQueue(tracks, 0);
@@ -74,6 +84,105 @@ internal static class ScanPlaybackProfile
                 await LibraryScanState.ScanAsync(App.Database);
             window.Close();
         }
+    }
+
+    private static async Task VerifyOfflineSessionAsync()
+    {
+        var dispatcher = DispatcherQueue.GetForCurrentThread();
+        string sessionFile = Path.Combine(Folder.FullName, "offline.json");
+        string root = Folder.CreateSubdirectory("Drive").FullName;
+        string offline = Path.Combine(Folder.FullName, "Disconnected");
+        string file = Path.Combine(root, "test.wav");
+        string other = Path.Combine(root, "other.wav");
+        WriteSilence(file, 8000, 240 * 8000);
+        WriteSilence(other, 8000, 5 * 8000);
+        App.Database.AddFolder(root);
+        new LibraryScanner(App.Database).Scan();
+        Check(App.Database.CountTracks() == 2, "Missing test tracks");
+        var saved = new PlaybackSession(file, TimeSpan.FromSeconds(222), new[] { other },
+            new[] { new SessionEntry(other, false, 1), new SessionEntry(other, false, 0), new SessionEntry(file, true, -1) });
+        PlaybackSessionFile.Save(sessionFile, saved);
+        Directory.Move(root, offline);
+        var scan = new LibraryScanner(App.Database).Scan();
+        Check(scan.UnavailableFolders.Count == 1 && App.Database.CountTracks() == 2, "Offline scan lost tracks");
+
+        void VerifySaved(SessionService sessions, TimeSpan expected)
+        {
+            sessions.SaveNow();
+            var actual = PlaybackSessionFile.Load(sessionFile);
+            Check(actual?.Current == file && actual.Previous.SequenceEqual(saved.Previous)
+                && actual.UpNext.SequenceEqual(saved.UpNext), "Queue changed");
+            Check(actual!.Position == expected, $"Saved position {actual.Position}, expected {expected}");
+        }
+
+        var advanced = saved.Position + TimeSpan.FromMilliseconds(100);
+        for (int i = 1; i <= 2; i++)
+        {
+            using var player = new PlaybackService(dispatcher, App.Database);
+            // Endpoint fiktif agar uji ini juga bisa berjalan ketika DAC dipakai aplikasi lain.
+            player.SelectOutputDevice(Guid.NewGuid().ToString(), "Offline test");
+            var sessions = new SessionService(player, sessionFile, dispatcher);
+            sessions.Start(App.Database);
+            Write($"Offline {i}: {player.Position}, queue {player.UpNext.Count}");
+            Check(!player.IsPlaying && player.ScanOutput is null, "Unexpected playback during restore");
+            VerifySaved(sessions, saved.Position);
+            Check(player.PositionSeconds == 222 && player.DurationSeconds == 240, "Wrong offline timeline");
+            player.TogglePlayPause();
+            VerifySaved(sessions, saved.Position);
+            if (i == 1)
+            {
+                player.Previous();
+                Check(player.Position == TimeSpan.Zero && player.CurrentTrack?.FilePath == file, "Previous lost current track");
+                player.SeekTo(saved.Position);
+                VerifySaved(sessions, saved.Position);
+                continue;
+            }
+
+            Directory.Move(offline, root);
+            player.TogglePlayPause();
+            await WaitAsync(() => player.ScanOutput?.CurrentTime == saved.Position, "Retry did not restore decoder position");
+            Check(!player.IsPlaying, "Output device should still be unavailable");
+            VerifySaved(sessions, saved.Position);
+            Write($"Reconnected: {player.Position}, queue {player.UpNext.Count}");
+
+            // Baca 100 ms langsung dari provider tanpa mengirim audio ke perangkat.
+            var output = player.ScanOutput!;
+            var buffer = new byte[output.WaveFormat.AverageBytesPerSecond / 10];
+            output.IsPaused = false;
+            int read = output.Read(buffer);
+            output.IsPaused = true;
+            Check(read == buffer.Length && player.Position == advanced,
+                $"PCM did not advance from the saved position: {player.Position}");
+            VerifySaved(sessions, advanced);
+            Write($"PCM: {player.Position}");
+        }
+
+        // Folder sudah kembali sebelum aplikasi dibuka. Posisi terbaru dipulihkan dalam keadaan pause.
+        using (var player = new PlaybackService(dispatcher, App.Database))
+        {
+            var sessions = new SessionService(player, sessionFile, dispatcher);
+            sessions.Start(App.Database);
+            await WaitAsync(() => player.ScanOutput?.CurrentTime == advanced, "Online restore lost updated position");
+            Check(!player.IsPlaying && player.ScanOutput!.IsPaused, "Online restore started playback");
+            VerifySaved(sessions, advanced);
+            Write($"Online restart: {player.Position}, paused");
+        }
+
+        // Pilihan baru saat file lama belum tersedia tidak boleh mewarisi posisi itu.
+        File.Move(file, Path.Combine(Folder.FullName, "unavailable.wav"));
+        using (var player = new PlaybackService(dispatcher, App.Database))
+        {
+            player.SelectOutputDevice(Guid.NewGuid().ToString(), "Offline test");
+            var sessions = new SessionService(player, sessionFile, dispatcher);
+            sessions.Start(App.Database);
+            Check(player.Position == advanced && player.ScanOutput is null, "Expected an offline session");
+            player.PlayNow(player.UpNext[0].Track);
+            sessions.SaveNow();
+            var changed = PlaybackSessionFile.Load(sessionFile);
+            Check(changed?.Current == other && changed.Position == TimeSpan.Zero, "Stale position on new track");
+            Write($"New track: {player.Position}");
+        }
+        Check(App.Database.GetRecentPlays().Count == 0, "Unexpected play history");
     }
 
     private static async Task ScanDuringPlaybackAsync(MainWindow window, SettingsPage settings)

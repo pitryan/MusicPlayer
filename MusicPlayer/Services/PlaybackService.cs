@@ -120,6 +120,10 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     // Kalau pengguna lalu memilih output lain, lagu langsung dilanjutkan di sana.
     private bool _interruptedByDevice;
 
+    // Selama file sesi belum bisa dibuka, engine belum punya posisi. Pertahankan juga nilai nol
+    // agar Play mencoba lagi tanpa memilih ulang lagu atau mengisi ulang antrean.
+    private TimeSpan? _pendingSessionPosition;
+
     // Lagu sekarang, kalau file-nya sedang dilepas untuk ditulis tag-nya (lihat WithFilesReleasedAsync). Null kalau tidak ada,
     // dan dikosongkan begitu pengguna pindah ke lagu lain selama penyimpanan: lagu yang dilepas lalu tidak dimuat lagi.
     private EditRelease? _editRelease;
@@ -853,13 +857,19 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     {
         _releaseTimer.Stop();
 
-        // Tidak ada file yang terbuka: lagu ini tadi gagal dibuka (file hilang, atau gagal dimuat lagi setelah edit tag).
-        // Dicoba lagi dari awal, misalnya karena drive-nya sudah tersambung lagi. Selama file-nya sedang ditulis, tidak.
         if (!_engine.IsOpen)
         {
-            if (CurrentTrack is { } track && _editRelease is null)
+            if (CurrentTrack is not { } track || _editRelease is not null)
+                return;
+            if (_pendingSessionPosition is not { } position)
+            {
                 PlayChosen(track, keepHistory: false);
-            return;
+                return;
+            }
+
+            // Buka dan seek dulu, sebelum menghubungkan perangkat seperti saat melanjutkan pause.
+            if (!TryOpenSessionTrack(track, position))
+                return;
         }
 
         // Output sedang diganti dan perangkat lama belum sempat dilepas: lepas sekarang, supaya Play memakai
@@ -1100,7 +1110,7 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
         // 3 detik, tombol ini mengulang lagu dari awal, bukan pindah ke lagu sebelumnya
         if (Position > TimeSpan.FromSeconds(3) || !_queue.HasPrevious)
         {
-            if (_engine.IsOpen || _editRelease is not null)
+            if (_engine.IsOpen || _editRelease is not null || _pendingSessionPosition is not null)
                 SeekTo(TimeSpan.Zero);
             else
                 PlayChosen(current, keepHistory: false); // lagu ini tadi gagal dibuka: dicoba lagi
@@ -1115,10 +1125,13 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     /// Posisi lagu saat ini, dibaca langsung dari engine. PositionSeconds hanya diperbarui 4 kali per detik, terlalu
     /// jarang untuk menyorot baris lirik tepat waktu.
     /// </summary>
-    public TimeSpan Position => CurrentTrack is null ? TimeSpan.Zero : _editRelease?.Position ?? _engine.Position;
+    public TimeSpan Position => CurrentTrack is null ? TimeSpan.Zero
+        : _pendingSessionPosition ?? _editRelease?.Position ?? _engine.Position;
 
-    // Durasi lagu sekarang; selama file-nya dilepas untuk edit tag, durasi dari sebelum dilepas
-    private TimeSpan TrackDuration => _editRelease?.Duration ?? _engine.Duration;
+    // Gunakan durasi library sampai decoder bisa membaca file. Metadata bisa kosong atau dibulatkan.
+    private TimeSpan TrackDuration => _pendingSessionPosition is { } pending && CurrentTrack is { } track
+        ? (track.Duration > pending ? track.Duration : pending)
+        : _editRelease?.Duration ?? _engine.Duration;
 
     /// <summary>Lompat ke posisi tertentu, dari 0 (awal lagu) sampai 1 (akhir lagu).</summary>
     public void SeekToFraction(double fraction) =>
@@ -1132,7 +1145,9 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
 
         var duration = TrackDuration;
         var target = position < TimeSpan.Zero ? TimeSpan.Zero : position > duration ? duration : position;
-        if (_editRelease is { } release)
+        if (_pendingSessionPosition is not null)
+            _pendingSessionPosition = target;
+        else if (_editRelease is { } release)
             release.Position = target; // file-nya sedang ditulis: posisi ini dipakai saat lagu dimuat lagi
         else
             _ = _engine.SeekAsync(target); // posisi tujuan langsung tampil; suaranya menyusul (tidak pernah gagal)
@@ -1557,10 +1572,12 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
             RefreshPosition();
         else if (release.WasOpen)
             ReopenAfterEdit(track, release.Position, release.Resume);
-        else if (release.Resume)
-            PlayChosen(track, keepHistory: false); // lagu yang tadi gagal dibuka, dan Play ditekan selama penyimpanan
         else
+        {
+            if (release.Resume)
+                Resume(); // Play ditekan saat penyimpanan file yang sebelumnya gagal dibuka
             RefreshPosition();
+        }
     }
 
     /// <summary>
@@ -1745,6 +1762,7 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     /// </param>
     private void ShowTrack(Track track, bool keepHistory)
     {
+        _pendingSessionPosition = null;
         ChangeQueue(() => _queue.MoveTo(track, keepHistory));
         ShowTrackInfo(track);
         _queue.TopUpAutoplay();
@@ -1778,19 +1796,30 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
         StartupProfile.Mark("QueueRestored");
         ShowTrackInfo(track);
         StartupProfile.Mark("TrackInfoShown");
+        TryOpenSessionTrack(track, session.Position);
+        RefreshPosition();
+        return true;
+    }
+
+    private bool TryOpenSessionTrack(Track track, TimeSpan position)
+    {
         try
         {
             _engine.OpenWithoutDevice(track.FilePath);
-            if (session.Position > TimeSpan.Zero)
-                _ = _engine.SeekAsync(session.Position);
+            if (position > TimeSpan.Zero)
+                _ = _engine.SeekAsync(position);
         }
         catch (Exception ex)
         {
-            // Misalnya drive-nya belum tersambung: lagunya tetap tampil dengan pesannya, dan Play mencobanya lagi
+            _pendingSessionPosition = position > TimeSpan.Zero ? position : TimeSpan.Zero;
             _queue.Unplayable.Add(track.FilePath);
             StatusText = $"Couldn't open \"{track.DisplayTitle}\": {DescribeFileError(ex, track.FilePath)}";
+            return false;
         }
-        RefreshPosition();
+
+        _pendingSessionPosition = null;
+        _queue.Unplayable.Remove(track.FilePath);
+        StatusText = "";
         return true;
     }
 
@@ -1856,6 +1885,7 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
 
     private void StopAll()
     {
+        _pendingSessionPosition = null;
         _releaseTimer.Stop();
         _outputChangePending = false;
         _interruptedByDevice = false;
@@ -2140,7 +2170,7 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
         // Selama file lagu dilepas untuk edit tag, tampilan tetap menunjukkan posisi dari sebelum dilepas, dan tombol
         // Play/Pause menunjukkan apakah lagu lanjut berbunyi setelah penyimpanan selesai
         var release = _editRelease;
-        var position = release?.Position ?? _engine.Position;
+        var position = Position;
         var duration = TrackDuration;
         var remaining = duration > position ? duration - position : TimeSpan.Zero;
 
