@@ -1,6 +1,6 @@
 # Profiling AppMus di Windows
 
-Lihat [audit performa 3E.1](PerformanceAudit.md) untuk hasil 3A–3D, perbandingan scanner dan skenario yang perlu diulang pada Release x64.
+Lihat [audit performa 3E.1](PerformanceAudit.md) untuk hasil 3A–3D dan perbandingan scanner. [Uji Release x64 3E.2](ReleaseValidation.md) mencakup pemutaran lokal, pergantian lagu, retensi jendela dan biaya pembacaan sampul.
 
 Jalankan dari root repo dengan PowerShell 7. Gunakan MusicPlayer (Package) Release x64 tanpa debugger. Tutup proses build sebelum mengambil sampel. Untuk mengukur proses yang sudah berjalan, `Measure-AppMus.ps1` hanya membaca proses yang dipilih dan penghitung GPU Windows.
 
@@ -171,6 +171,20 @@ Kedua skrip hanya mengamati. Buka kembali AppMus dan jeda setelah uji. Pemutaran
 - Pisahkan interval saat jendela kembali terlihat atau musik dijeda. Jangan menganggap perubahan posisi akibat seek atau Next sebagai pergantian otomatis.
 
 ### Memeriksa durasi di kontrol media Windows
+
+Sesudah pemantauan, ringkas CSV media dengan PowerShell 7. Skrip juga bisa membaca bagian yang sudah ditulis saat uji berlangsung.
+
+```powershell
+$summary = ./tools/Read-AppMusPlayback.ps1 -Path $mediaFile | ConvertFrom-Json
+$summary | Select-Object * -ExcludeProperty Candidates
+$summary.Candidates | Format-Table
+```
+
+Jalankan `./tools/tests/Read-AppMusPlayback.Tests.ps1` untuk memeriksa pembaca log menggunakan CSV sintetis tanpa menjalankan AppMus.
+
+`TrayPlaying` menghitung sampel Playing dengan jendela tersembunyi. `LongestTraySpanMs` adalah rentang antarsampel pertama dan terakhir dalam bagian terpanjang seperti itu. Jendela terlihat, status selain Playing dan jarak antarsampel lebih dari 12 detik (`LongGaps`) memutus bagian. Interval lima detik memungkinkan satu pembacaan berulang.
+
+Skrip mencari posisi yang mundur dari 12 detik terakhir ke 12 detik pertama selama bagian tersebut. Ia membandingkan durasi sebelum posisi mundur, saat itu, dan pada posisi berbeda berikutnya dalam 12 detik. `Updated` berarti durasi baru langsung terlihat dan terkonfirmasi, `Late` berarti durasi lama masih sempat terlihat. Durasi sama, data terputus atau perubahan yang belum dapat dikonfirmasi masuk `Unclear`. Cocokkan kandidat dengan tindakan pengguna. Seek atau perpindahan manual bisa tampak seperti pergantian otomatis.
 
 Pilih dua lagu dengan durasi berbeda, biarkan Autoplay berganti lagu tanpa seek, lalu bandingkan `DurationMs` sebelum pergantian, saat `PositionMs` pertama kembali mendekati nol, dan saat posisi berikutnya berubah. Durasi seharusnya langsung sesuai lagu baru. Jarak antar-sampel sekitar lima detik membatasi ketelitian pengamatan.
 
