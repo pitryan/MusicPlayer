@@ -131,6 +131,55 @@ public sealed class AudioFilesTests : IDisposable
         Assert.Empty(queue.UpNext);
     }
 
+    [Fact]
+    public void Session_RestoresManyExternalTagsInQueueOrderAndReusesDuplicates()
+    {
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        string[] files = Enumerable.Range(0, 32)
+            .Select(i => Copy(i % 2 == 0 ? "first.flac" : "second.flac", $"{i}.flac")).ToArray();
+        var next = files.Reverse().Append(files[1]).Select(p => new SessionEntry(p, false, -1)).ToArray();
+        var saved = new PlaybackSession(files[1], TimeSpan.Zero, [files[0]], next) { ExternalPaths = files };
+
+        var found = AudioFiles.ResolveSession(db, saved);
+        Assert.Equal(files.Length, found.Count);
+        var queue = NewQueue();
+        Assert.True(queue.Restore(saved, p => found.GetValueOrDefault(p)));
+        Assert.Same(queue.Current, queue.UpNext[^1].Track);
+        Assert.Same(queue.Previous[0], queue.UpNext[^2].Track);
+        Assert.Equal(next, queue.Snapshot(TimeSpan.Zero)!.UpNext);
+        for (int i = 0; i < files.Length; i++)
+            Assert.Equal(i % 2 == 0 ? "First Title" : "Second Title", found[files[i]].Title);
+        Assert.Equal(0, db.CountTracks());
+    }
+
+    [Fact]
+    public void ExternalOpen_StopsExpandingAndReadingTagsAfterAnotherSelection()
+    {
+        string file = Copy("first.flac", "track.flac");
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        using var selection = new CancellationTokenSource();
+        IEnumerable<string> Paths()
+        {
+            yield return file;
+            selection.Cancel();
+            yield return _root;
+        }
+
+        Assert.Throws<OperationCanceledException>(() => AudioFiles.Expand(Paths(), selection.Token));
+        Assert.Throws<OperationCanceledException>(() => AudioFiles.ToTracks(db, [file], selection.Token));
+        Assert.Equal(0, db.CountTracks());
+    }
+
+    [Fact]
+    public void Session_AbortsWhenReplacedByNewFileActivation()
+    {
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        string file = Copy("first.flac", "song.flac");
+        var saved = new PlaybackSession(file, TimeSpan.Zero, [], []) { ExternalPaths = [file] };
+        var token = new CancellationToken(canceled: true);
+        Assert.Throws<OperationCanceledException>(() => AudioFiles.ResolveSession(db, saved, token));
+    }
+
     private static TrackQueue<Entry> NewQueue() => new([], (track, autoplay) => new Entry(track, autoplay));
 
     private sealed class Entry(Track track, bool autoplay) : IQueueEntry

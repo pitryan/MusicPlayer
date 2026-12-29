@@ -41,9 +41,17 @@ internal static class ScanPlaybackProfile
         try
         {
             bool offlineSession = Array.IndexOf(Environment.GetCommandLineArgs(), "--offline-session") >= 0;
+            bool largeSession = Array.IndexOf(Environment.GetCommandLineArgs(), "--large-session") >= 0;
             File.WriteAllText(Log, $"Process {Environment.ProcessId}, {(offlineSession ? 2 : Files)} files{Environment.NewLine}");
             window.Title = offlineSession ? "AppMus · Offline session test" : "AppMus · Scan playback test";
             Check(!GaplessScan || !RepeatScans, "Use --gapless-scan and --repeat-scans separately");
+            if (largeSession)
+            {
+                Check(!offlineSession && !GaplessScan && !RepeatScans, "Use --large-session separately");
+                await VerifyLargeSessionAsync();
+                Write("PASS");
+                return;
+            }
             if (offlineSession)
             {
                 Check(!GaplessScan && !RepeatScans, "Use --offline-session separately");
@@ -84,6 +92,85 @@ internal static class ScanPlaybackProfile
                 await LibraryScanState.ScanAsync(App.Database);
             window.Close();
         }
+    }
+
+    private static async Task VerifyLargeSessionAsync()
+    {
+        var dispatcher = DispatcherQueue.GetForCurrentThread();
+        string path = Path.Combine(Folder.FullName, "large.json");
+        string library = Folder.CreateSubdirectory("Library").FullName;
+        string song = Path.Combine(library, "library.wav");
+        string outside = Folder.CreateSubdirectory("External").FullName;
+        var files = Enumerable.Range(1, Files - 1).Select(i => Path.Combine(outside, $"{i:D5}.wav")).ToArray();
+        var position = TimeSpan.FromSeconds(2);
+        var expected = files.Skip(2).Append(files[1]).Append(song)
+            .Select((file, i) => new SessionEntry(file, file == song, Files - 3 - i)).ToArray();
+        await Task.Run(() =>
+        {
+            WriteSilence(song, 8000, 800);
+            App.Database.AddFolder(library);
+            new LibraryScanner(App.Database).Scan();
+            foreach (string file in files)
+                WriteSilence(file, 8000, file == files[1] ? 40000 : 800);
+            string missing = Path.Combine(outside, "missing.wav");
+            var saved = new PlaybackSession(files[1], position, new[] { song, files[0] },
+                expected.Prepend(new SessionEntry(missing, false, -1)).ToArray())
+            {
+                ExternalPaths = files.Append(missing).Append(song).ToArray()
+            };
+            PlaybackSessionFile.Save(path, saved);
+        });
+
+        for (int i = 1; i <= 3; i++)
+        {
+            using var player = new PlaybackService(dispatcher, App.Database);
+            var sessions = new SessionService(player, path, dispatcher);
+            var watch = Stopwatch.StartNew();
+            await sessions.StartAsync(App.Database);
+            watch.Stop();
+            await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Wrong large session position");
+            Check(!player.IsPlaying && player.ScanOutput!.IsPaused, "Large restore started playback");
+            Check(player.UpNext.All(e => e.Track.SampleRate == 8000) && player.UpNext[^1].Track.Id > 0,
+                "Missing metadata or lost library track");
+            sessions.SaveNow();
+            var actual = PlaybackSessionFile.Load(path)!;
+            Check(actual.Current == files[1] && actual.Position == position && actual.Previous.SequenceEqual(new[] { song, files[0] })
+                && actual.ExternalPaths.SequenceEqual(files) && actual.UpNext.SequenceEqual(expected), "Large queue changed");
+            Write($"Large {i}: {watch.Elapsed.TotalMilliseconds:F1} ms, paused, queue {actual.UpNext.Count}");
+        }
+
+        // Aktivasi kedua tiba di thread lain sebelum jendela menerima permintaan dari Explorer.
+        using (var player = new PlaybackService(dispatcher, App.Database))
+        {
+            player.SelectOutputDevice(Guid.NewGuid().ToString(), "Offline test");
+            var activation = new FileActivation();
+            var sessions = new SessionService(player, path, dispatcher);
+            var restoring = sessions.StartAsync(App.Database, restoreToken: activation.RestoreToken);
+            Check(!restoring.IsCompleted, "Expected an in-flight external restore");
+            await Task.Run(() => activation.Redirect(new[] { files[0] }));
+            await restoring;
+            Check(player.CurrentTrack is null && player.UpNext.Count == 0, "Superseded session was applied");
+            var selected = activation.Attach(Array.Empty<string>(), _ => throw new InvalidOperationException());
+            var opener = new FileOpener(App.Database, player);
+            await opener.OpenAsync(selected);
+            sessions.SaveNow();
+            var saved = PlaybackSessionFile.Load(path);
+            Check(saved?.Current == files[0] && saved.Position == TimeSpan.Zero && saved.UpNext.Count == 0,
+                "Redirected file did not replace the old session");
+            Write("Redirect during restore: new file at zero, no old queue");
+
+            // Begitu jendela siap, pembacaan folder yang lambat tidak boleh menimpa pilihan berikutnya.
+            var openingFolder = opener.OpenAsync(new[] { outside });
+            var obsoleteAdd = opener.OpenAsync(new[] { files[4] }, addToQueue: true);
+            var openingSingle = opener.OpenAsync(new[] { song });
+            var firstAdd = opener.OpenAsync(new[] { files[1] }, addToQueue: true);
+            var secondAdd = opener.OpenAsync(new[] { files[0] }, addToQueue: true);
+            await Task.WhenAll(openingFolder, obsoleteAdd, openingSingle, firstAdd, secondAdd);
+            Check(player.CurrentTrack?.FilePath == song && player.UpNext.Select(e => e.Track.FilePath)
+                .SequenceEqual(new[] { files[1], files[0] }), "Wrong selection or queue after overlapping opens");
+            Write("Overlapping opens: latest selection retained, two additions in order");
+        }
+        Check(App.Database.CountTracks() == 1 && App.Database.GetRecentPlays().Count == 0, "Library or history changed");
     }
 
     private static async Task VerifyOfflineSessionAsync()
@@ -221,10 +308,11 @@ internal static class ScanPlaybackProfile
             // Aktivasi Explorer mengutamakan file baru. Drop berikutnya menambah Playing Next.
             await sessions.StartAsync(App.Database, restore: false);
             Check(player.CurrentTrack is null, "Explicit open restored the previous session");
-            await FileOpener.OpenAsync(App.Database, player, new[] { external });
+            var opener = new FileOpener(App.Database, player);
+            await opener.OpenAsync(new[] { external });
             player.SeekTo(position);
-            await FileOpener.OpenAsync(App.Database, player, new[] { inLibrary }, addToQueue: true);
-            await FileOpener.OpenAsync(App.Database, player, new[] { external }, addToQueue: true);
+            await opener.OpenAsync(new[] { inLibrary }, addToQueue: true);
+            await opener.OpenAsync(new[] { external }, addToQueue: true);
             sessions.SaveNow();
             var saved = PlaybackSessionFile.Load(path);
             Check(saved?.ExternalPaths.Count == 1 && saved.ExternalPaths[0] == external,

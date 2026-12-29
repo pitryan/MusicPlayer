@@ -412,7 +412,36 @@ tanpa penanda tetap memakai pencarian database. Uji memakai pemanggilan layanan 
 Aktivasi Explorer dan gerakan drag-and-drop pada desktop tidak disimulasikan.
 
 Untuk memeriksa pembacaan file, sesi dan aturan antrean tanpa membuka WinUI, jalankan
-`dotnet test MusicPlayer.Library.Tests -c Release --filter "FullyQualifiedName~AudioFilesTests|FullyQualifiedName~PlaybackSessionTests|FullyQualifiedName~TrackQueueTests"`.
+`dotnet test MusicPlayer.Library.Tests -c Release --filter "FullyQualifiedName~AudioFilesTests|FullyQualifiedName~PlaybackSessionTests|FullyQualifiedName~TrackQueueTests|FullyQualifiedName~FileActivationTests"`.
+
+### Pemulihan antrean besar dan pilihan dari Explorer (4A.4)
+
+Gunakan hasil build ScanPlayback di atas. Jalankan profil satu per satu karena keduanya menulis log yang sama.
+
+```powershell
+$dir = (Resolve-Path 'MusicPlayer/bin/x64/ScanPlayback/net10.0-windows10.0.19041.0/win-x64').Path
+$run = Start-Process -FilePath "$dir/MusicPlayer.exe" -ArgumentList '--large-session' -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Wait
+$log = Get-Content "$dir/scan-playback.log" -ErrorAction Stop
+$log
+if ($run.ExitCode -ne 0 -or $log[0] -ne "Process $($run.Id), 4000 files" -or $log[-1] -ne 'PASS') {
+    throw 'Periksa pemulihan antrean besar dan pilihan file'
+}
+```
+
+Profil membuat 3.999 WAV hening di luar library dan satu WAV di library. Tiga pengukuran mencakup
+`SessionService.StartAsync` dari pembacaan JSON hingga penerapan antrean. Pembuatan file, peluncuran
+aplikasi, waktu tunggu akhir seek dan penyimpanan ulang berada di luar pengukuran. Bandingkan median
+tiga baris `Large` dengan konfigurasi dan mesin yang sama. Hasil bisa berubah sesuai beban disk dan cache.
+
+Setiap putaran harus kembali dijeda di detik kedua. Profil memeriksa tag, Previous, duplikat,
+urutan shuffle, Autoplay dan prioritas data library. Pada putaran pertama satu path tambahan yang
+hilang harus dilewati. Setelah disimpan, antrean tetap sama pada dua putaran berikutnya.
+
+Selanjutnya profil mengirim pilihan file saat layanan memulihkan sesi. Pilihan itu harus mengganti
+sesi lama di posisi nol. Uji terakhir membuka folder besar, menambahkan lagu, lalu segera mengganti
+pilihan dan menambahkan dua lagu lain. Hanya lagu pilihan terakhir dan dua tambahan baru yang boleh
+tersisa, sesuai urutan permintaan. Riwayat tetap kosong dan database tetap berisi satu lagu. Uji ini
+memanggil layanan aktivasi dan pembuka file langsung dengan perangkat fiktif, tanpa interaksi desktop.
 
 ### Scan sambil memutar audio di jendela AppMus
 

@@ -26,6 +26,7 @@ public partial class App : Application
     // Dipanggil dari thread utama setelah registrasi instance. Hanya proses utama
     // yang boleh memeriksa skema, sambil WinUI menyiapkan XAML.
     private static Task<LibraryDatabase>? _openingDatabase;
+    private static readonly FileActivation Activations = new();
 
 #if APPMUS_PROFILE_SCAN
     private static string LocalFolder => ScanPlaybackProfile.Folder.FullName;
@@ -42,6 +43,8 @@ public partial class App : Application
 
     /// <summary>Pemutar dan antrean lagu yang dipakai bersama oleh semua halaman.</summary>
     public static PlaybackService Playback { get; private set; } = null!;
+
+    internal static FileOpener Opener { get; private set; } = null!;
 
     /// <summary>Lirik lagu yang sedang diputar, dipakai bersama panel lirik dan layar penuh.</summary>
     public static LyricsController Lyrics { get; private set; } = null!;
@@ -140,6 +143,7 @@ public partial class App : Application
         Favourites = new FavouritesService(Database);
         Playlists = new PlaylistsService(Database);
         Playback = new PlaybackService(DispatcherQueue.GetForCurrentThread(), Database);
+        Opener = new FileOpener(Database, Playback);
         RestorePlaybackSettings();
         StartupProfile.Mark("PlaybackConfigured");
         Lyrics = CreateLyrics();
@@ -158,15 +162,21 @@ public partial class App : Application
 #endif
         string sessionPath = Path.Combine(LocalFolder, "session.json");
         Session = new SessionService(Playback, sessionPath, DispatcherQueue.GetForCurrentThread());
-        await Session.StartAsync(Database, restore: openedFiles.Count == 0);
+        await Session.StartAsync(Database, restore: openedFiles.Count == 0, restoreToken: Activations.RestoreToken);
         StartupProfile.Mark("SessionStarted");
 
         MainWindow = new MainWindow();
         StartupProfile.Mark("WindowCreated");
+        openedFiles = Activations.Attach(openedFiles, files => MainWindow.DispatcherQueue.TryEnqueue(() =>
+        {
+            MainWindow.BringToFront();
+            if (files.Count > 0)
+                _ = Opener.OpenAsync(files);
+        }));
         MainWindow.Activate();
         StartupProfile.Mark("WindowActivated");
         if (openedFiles.Count > 0)
-            _ = FileOpener.OpenAsync(openedFiles);
+            _ = Opener.OpenAsync(openedFiles);
 
         LibraryWatcher = new LibraryWatcher(Database, DispatcherQueue.GetForCurrentThread());
 #if APPMUS_PROFILE_SCAN
@@ -182,21 +192,7 @@ public partial class App : Application
     /// Aplikasi dibuka lagi selagi sudah berjalan (lihat Program): jendelanya dimunculkan, dan file yang dibuka dengan
     /// "Open with" atau klik dua kali di Explorer langsung diputar. Dipanggil dari thread lain.
     /// </summary>
-    public static void OnActivatedAgain(AppActivationArguments args)
-    {
-        var files = FilesOf(args);
-
-        // Bisa terjadi sebelum jendela utama selesai dibuat; jendela itu tetap akan muncul sendiri
-        if (MainWindow is { } window)
-        {
-            window.DispatcherQueue.TryEnqueue(() =>
-            {
-                window.BringToFront();
-                if (files.Count > 0)
-                    _ = FileOpener.OpenAsync(files);
-            });
-        }
-    }
+    public static void OnActivatedAgain(AppActivationArguments args) => Activations.Redirect(FilesOf(args));
 
     /// <summary>Path file yang dibuka lewat aktivasi ini; kosong untuk peluncuran biasa.</summary>
     private static IReadOnlyList<string> FilesOf(AppActivationArguments args) =>

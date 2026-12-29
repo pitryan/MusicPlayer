@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using MusicPlayer.Library;
@@ -46,17 +47,25 @@ public sealed class SessionService
     /// Memulihkan sesi yang tersimpan (kecuali <paramref name="restore"/> false, misalnya aplikasi dibuka dengan file), lalu
     /// mulai menyimpan setiap perubahan. Dipanggil sekali saat aplikasi dibuka.
     /// </summary>
-    public async Task StartAsync(LibraryDatabase database, bool restore = true)
+    public async Task StartAsync(LibraryDatabase database, bool restore = true, CancellationToken restoreToken = default)
     {
-        if (restore && PlaybackSessionFile.Load(_path) is { } session)
+        if (restore && !restoreToken.IsCancellationRequested && PlaybackSessionFile.Load(_path) is { } session)
         {
             StartupProfile.Mark("SessionRead");
-            // Sesi library tetap memakai jalur langsung. Pembacaan tag file luar berjalan di luar UI thread.
-            var tracks = session.ExternalPaths.Count == 0
-                ? AudioFiles.ResolveSession(database, session)
-                : await Task.Run(() => AudioFiles.ResolveSession(database, session));
-            StartupProfile.Mark("SessionTracksFound");
-            _playback.RestoreSession(session, path => tracks.GetValueOrDefault(path));
+            try
+            {
+                // Sesi library tetap memakai jalur langsung. Pembacaan tag file luar berjalan di luar UI thread.
+                var tracks = session.ExternalPaths.Count == 0
+                    ? AudioFiles.ResolveSession(database, session, restoreToken)
+                    : await Task.Run(() => AudioFiles.ResolveSession(database, session, restoreToken), restoreToken);
+                StartupProfile.Mark("SessionTracksFound");
+                if (!restoreToken.IsCancellationRequested)
+                    _playback.RestoreSession(session, path => tracks.GetValueOrDefault(path));
+            }
+            catch (OperationCanceledException) when (restoreToken.IsCancellationRequested)
+            {
+                // Explorer membuka file lain saat startup. Perubahan sesi baru tetap harus disimpan.
+            }
         }
 
         _playback.PropertyChanged += (_, e) =>

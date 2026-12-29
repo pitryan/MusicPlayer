@@ -71,13 +71,20 @@ public static class AudioFiles
     /// berurutan sesuai nomor track di nama file-nya. Folder ikut diambil isinya, termasuk subfolder; file lain dan path
     /// yang sudah tidak ada dilewati, dan file yang sama hanya sekali.
     /// </summary>
-    public static List<string> Expand(IEnumerable<string> paths)
+    public static List<string> Expand(IEnumerable<string> paths, CancellationToken cancellationToken = default)
     {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string path in paths)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (Directory.Exists(path))
-                files.UnionWith(InFolder(path));
+            {
+                foreach (string file in InFolder(path))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    files.Add(file);
+                }
+            }
             else if (File.Exists(path) && IsAudioFile(path))
                 files.Add(Path.GetFullPath(path));
         }
@@ -89,12 +96,15 @@ public static class AudioFiles
     /// favorit, riwayat putar, dan playlist-nya tetap tersambung. Yang tidak ada dibaca langsung dari tag-nya, tanpa
     /// ditambahkan ke library. Membaca tag bisa lama untuk banyak file, jadi panggil di luar UI thread.
     /// </summary>
-    public static List<Track> ToTracks(LibraryDatabase database, IReadOnlyList<string> files)
+    public static List<Track> ToTracks(LibraryDatabase database, IReadOnlyList<string> files,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var inLibrary = database.GetTracksByPath(files);
         var tracks = new List<Track>(files.Count);
         foreach (string file in files)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (inLibrary.TryGetValue(file, out var track))
             {
                 tracks.Add(track);
@@ -111,14 +121,17 @@ public static class AudioFiles
     /// Utamakan data library, termasuk untuk file luar yang sekarang sudah diimpor. Baca tag hanya untuk
     /// file luar yang benar-benar ada di sesi. Jangan membuka folder atau mengurutkan ulang Playing Next.
     /// </summary>
-    public static Dictionary<string, Track> ResolveSession(LibraryDatabase database, PlaybackSession session)
+    public static Dictionary<string, Track> ResolveSession(LibraryDatabase database, PlaybackSession session,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var paths = session.Previous.Concat(session.UpNext.Select(e => e.Path)).Append(session.Current);
         var tracks = database.GetTracksByPath(paths);
         if (session.ExternalPaths.Count == 0)
             return tracks;
 
         var external = session.ExternalPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pending = new List<string>();
         foreach (string path in paths)
         {
             // Hanya satu pembacaan per path, termasuk jika file tidak ditemukan.
@@ -128,8 +141,28 @@ public static class AudioFiles
             if (!Path.IsPathFullyQualified(path) || (OperatingSystem.IsWindows() && path[1] != ':'))
                 continue;
 
-            if (ReadExternal(path) is { } track)
-                tracks.Add(path, track);
+            pending.Add(path);
+        }
+
+        // Batasi file terbuka seperti LibraryScanner. Setiap pembaca mengisi slot sendiri.
+        // Urutan dan duplikat tetap ditentukan TrackQueue dari sesi, terlepas dari waktu baca tag.
+        if (pending.Count == 1)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ReadExternal(pending[0]) is { } track)
+                tracks.Add(track.FilePath, track);
+        }
+        else if (pending.Count > 1)
+        {
+            var results = new Track?[pending.Count];
+            Parallel.For(0, pending.Count,
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken },
+                i => results[i] = ReadExternal(pending[i]));
+            foreach (var track in results)
+            {
+                if (track is not null)
+                    tracks.Add(track.FilePath, track);
+            }
         }
         return tracks;
     }
