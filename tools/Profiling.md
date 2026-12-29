@@ -370,7 +370,7 @@ laporan pembacaan tag paralel, hanya boleh ada satu callback tertunda. Saat dija
 callback harus menampilkan 10.000/10.000. Tahap Saving yang dikirim sesudahnya tetap muncul.
 Tes lain memeriksa urutan laporan dan callback yang tersisa saat scan berakhir.
 
-### Pemulihan sesi saat folder musik tidak tersedia (4A.1)
+### Pemulihan sesi saat folder tidak tersedia atau lagu keluar dari library (4A.1–4A.2)
 
 Jalankan dari root repo pada desktop Windows. Profil WinUI ini membuat database, berkas sesi dan dua WAV hening
 di folder sementara. Ia mengganti nama folder untuk menyimulasikan drive yang belum tersambung. Layanan pemutar
@@ -393,7 +393,15 @@ dan penyimpanan dengan dua instance layanan baru dalam satu proses. Periksa posi
 entri duplikat dan penanda Autoplay setelah scan serta percobaan Play yang gagal. Setelah folder kembali, Play
 harus menempatkan decoder di 3:42. Membaca 100 ms PCM lalu membuka ulang sesi harus menghasilkan posisi
 3:42,100 dalam keadaan dijeda. Memilih lagu lain saat file lama hilang harus memulai lagu baru dari nol.
-Uji ini tidak mencakup lagu yang sudah dihapus dari database atau keluaran fisik perangkat.
+
+Pada bagian 4A.2, folder kembali tersedia. Scan mengeluarkan satu lagu yang sudah tidak ada dari database.
+Uji memulihkan sesi lama, menyimpan hasilnya, lalu membuka sesi itu lagi. Kedua pemulihan harus menampilkan
+lagu pengganti dalam keadaan dijeda di 0:00. Dari dua entri duplikat, satu menjadi lagu sekarang dan satu
+tetap di Playing Next. Previous harus tetap sama dan riwayat dengar tetap kosong. Tes ini tidak mengukur
+keluaran fisik perangkat.
+
+Untuk memeriksa juga urutan shuffle, antrean manual dan Autoplay tanpa membuka WinUI, jalankan
+`dotnet test MusicPlayer.Library.Tests -c Release --filter FullyQualifiedName~TrackQueueTests`.
 
 ### Scan sambil memutar audio di jendela AppMus
 

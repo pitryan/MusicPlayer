@@ -391,13 +391,25 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     }
 
     /// <summary>
-    /// Antrean dari sesi yang disimpan (lihat <see cref="Snapshot"/>), dengan lagu dari library. <paramref name="find"/>
-    /// mengembalikan null untuk lagu yang sudah tidak ada di library; lagu itu dilewati. False kalau lagu sekarangnya
-    /// sendiri sudah tidak ada: antrean tidak diubah. Shuffle, repeat, dan Autoplay tidak diubah.
+    /// Pulihkan sesi dari library. Jika lagu sekarang sudah tidak terdaftar, ambil entri Playing Next pertama
+    /// yang masih terdaftar. Bila keduanya tidak ada, kembalikan false tanpa mengubah antrean.
     /// </summary>
     public bool Restore(PlaybackSession session, Func<string, Track?> find)
     {
-        if (find(session.Current) is not { } current)
+        var current = find(session.Current);
+        var entries = new List<(TEntry Entry, int OriginalIndex)>();
+        foreach (var item in session.UpNext)
+        {
+            if (find(item.Path) is not { } track)
+                continue;
+
+            // Ambil hanya satu baris, meskipun lagu yang sama muncul lagi di antrean.
+            if (current is null)
+                current = track;
+            else
+                entries.Add((_createEntry(track, item.IsAutoplay), item.OriginalIndex));
+        }
+        if (current is null)
             return false;
 
         _previous.Clear();
@@ -407,12 +419,6 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
                 _previous.Add(track);
         }
 
-        var entries = new List<(TEntry Entry, int OriginalIndex)>();
-        foreach (var item in session.UpNext)
-        {
-            if (find(item.Path) is { } track)
-                entries.Add((_createEntry(track, item.IsAutoplay), item.OriginalIndex));
-        }
         ReplaceUpNext(entries.Select(e => e.Entry).ToList());
         _originalOrder = entries.Where(e => e.OriginalIndex >= 0).OrderBy(e => e.OriginalIndex).Select(e => e.Entry).ToList();
 

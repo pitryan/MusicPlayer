@@ -324,16 +324,69 @@ public sealed class TrackQueueTests
     }
 
     [Fact]
-    public void Restore_CurrentSongNoLongerInTheLibrary_ChangesNothing()
+    public void Restore_OnlyOneSongLeft_MakesItCurrentWithoutQueuingItAgain()
     {
         PlayQueue([A, B], 0);
-        var session = _queue.Snapshot(TimeSpan.Zero)!;
+        var session = _queue.Snapshot(TimeSpan.FromSeconds(42))!;
 
         var (restored, upNext) = NewQueue();
-        Assert.False(restored.Restore(session, Library(B)));
-
-        Assert.Null(restored.Current);
+        Assert.True(restored.Restore(session, Library(B)));
+        Assert.Equal(B, restored.Current);
+        Assert.Empty(restored.Previous);
         Assert.Empty(upNext);
+    }
+
+    [Fact]
+    public void Restore_MissingCurrent_UsesFirstRemainingSongOnlyOnce()
+    {
+        PlayQueue([A, B, C, D, D, E], 1);
+        var session = _queue.Snapshot(TimeSpan.FromSeconds(42))!;
+
+        var (restored, upNext) = NewQueue();
+        Assert.True(restored.Restore(session, Library(A, D, E)));
+
+        Assert.Equal(D, restored.Current);
+        Assert.Equal([A], restored.Previous);
+        Assert.Equal([D, E], upNext.Select(e => e.Track));
+    }
+
+    [Fact]
+    public void Restore_MissingCurrent_RespectsManualAndShuffledOrder()
+    {
+        var session = new PlaybackSession(A.FilePath, TimeSpan.FromSeconds(42), [],
+            [new(B.FilePath, false, 1), new(D.FilePath, false, 3),
+             new(E.FilePath, false, -1), new(C.FilePath, false, 2), new(B.FilePath, false, 0)]);
+        var (restored, upNext) = NewQueue(shuffle: true);
+        Assert.True(restored.Restore(session, Library(B, C, D, E)));
+        Assert.Equal(B, restored.Current);
+        Assert.Equal([D, E, C, B], upNext.Select(e => e.Track));
+        restored.SetShuffle(false);
+        Assert.Equal([B, E, C, D], upNext.Select(e => e.Track));
+    }
+
+    [Fact]
+    public void Restore_MissingCurrent_KeepsRemainingAutoplayFlagsWithoutRefilling()
+    {
+        var session = new PlaybackSession(A.FilePath, TimeSpan.FromSeconds(42), [],
+            [new(B.FilePath, false, -1), new(C.FilePath, true, -1), new(D.FilePath, true, -1)]);
+        _queue.SetAutoplay(true);
+        _queue.AutoplaySource = (_, _, _) => throw new InvalidOperationException("Unexpected refill");
+        Assert.True(_queue.Restore(session, Library(C, D)));
+        Assert.Equal(C, _queue.Current);
+        Assert.True(Assert.Single(_upNext).IsAutoplay);
+        Assert.Equal(D, _queue.PeekNext());
+    }
+
+    [Fact]
+    public void Restore_NoCurrentOrNextSong_DoesNotReplayPreviousOrChangeExistingQueue()
+    {
+        PlayQueue([A, B, C], 1);
+        var session = new PlaybackSession(D.FilePath, TimeSpan.FromSeconds(42), [C.FilePath],
+            [new(E.FilePath, false, -1)]);
+        Assert.False(_queue.Restore(session, Library(C)));
+        Assert.Equal(B, _queue.Current);
+        Assert.Equal([A], _queue.Previous);
+        Assert.Equal([C], UpNextTracks);
     }
 
     [Fact]
