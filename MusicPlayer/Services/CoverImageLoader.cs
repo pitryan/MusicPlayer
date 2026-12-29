@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -16,8 +17,23 @@ public static class CoverImageLoader
     /// </summary>
     public static async Task<BitmapImage?> LoadAsync(string trackPath, int decodePixelWidth)
     {
-        byte[]? data = await Task.Run(() => CoverArt.TryRead(trackPath));
-        return data is null ? null : await FromBytesAsync(data, decodePixelWidth);
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using var output = stream.AsStreamForWrite();
+            bool found = await Task.Run(() =>
+            {
+                if (!CoverArt.TryCopyTo(trackPath, output))
+                    return false;
+                output.Flush();
+                return true;
+            });
+            return found ? await DecodeAsync(stream, decodePixelWidth) : null;
+        }
+        catch (Exception)
+        {
+            return null; // file bisa berubah saat dibaca atau berisi gambar rusak
+        }
     }
 
     /// <summary>Gambar dari isi file gambar (JPEG/PNG), misalnya cover di editor tag. Harus dipanggil dari UI thread.</summary>
@@ -27,15 +43,19 @@ public static class CoverImageLoader
         {
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(data.AsBuffer());
-            stream.Seek(0);
-
-            var image = new BitmapImage { DecodePixelWidth = decodePixelWidth };
-            await image.SetSourceAsync(stream);
-            return image;
+            return await DecodeAsync(stream, decodePixelWidth);
         }
         catch (Exception)
         {
             return null; // gambar rusak atau formatnya tidak didukung
         }
+    }
+
+    private static async Task<BitmapImage> DecodeAsync(IRandomAccessStream stream, int decodePixelWidth)
+    {
+        stream.Seek(0);
+        var image = new BitmapImage { DecodePixelWidth = decodePixelWidth };
+        await image.SetSourceAsync(stream);
+        return image;
     }
 }
