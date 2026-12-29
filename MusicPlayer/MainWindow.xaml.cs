@@ -297,7 +297,7 @@ public sealed partial class MainWindow : Window
             deferral.Complete();
         }
 
-        await FileOpener.OpenAsync(items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList(), addToQueue);
+        await App.Opener.OpenAsync(items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList(), addToQueue);
     }
 
     // ── MiniPlayer dan layar penuh ───────────────────────────

@@ -22,7 +22,9 @@ terjemahannya.
   AppMus menyiapkan lagu pertama dari Playing Next yang masih tersedia, dijeda di 0:00.
 - **File di luar library.** Lagu lokal yang dibuka dari Explorer atau diseret ke AppMus ikut dipulihkan
   beserta posisi dan antreannya tanpa ditambahkan ke library. Jika file sudah dipindah, AppMus melewatinya.
-  Membuka file baru langsung dari Explorer tetap mendahului pemulihan sesi.
+  Kalau kamu membuka lagu dari Explorer saat AppMus masih memulihkan sesi, pilihan baru didahulukan.
+  Membuka lagu lain saat folder besar masih dibaca membatalkan pilihan sebelumnya. File yang kemudian
+  diseret ke Playing Next tetap ditambahkan sesuai urutan permintaan.
 - **Wrapped**: ringkasan setahun mendengarkan dari riwayat putar: waktu dengar, lagu, artis, album, dan genre teratas,
   bulan dan waktu mendengarkan, porsi Hi-Res/lossless/lossy, serta beberapa fakta kecil. Lagu teratasnya bisa langsung
   diputar atau disimpan sebagai playlist.
