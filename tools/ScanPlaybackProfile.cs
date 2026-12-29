@@ -182,6 +182,27 @@ internal static class ScanPlaybackProfile
             Check(changed?.Current == other && changed.Position == TimeSpan.Zero, "Stale position on new track");
             Write($"New track: {player.Position}");
         }
+
+        // Folder tersedia dan scan memastikan lagu pertama sudah keluar dari database.
+        // Satu dari dua baris duplikat menjadi lagu sekarang. Buka ulang agar tidak maju dua kali.
+        var rescan = new LibraryScanner(App.Database).Scan();
+        Check(rescan.Removed == 1 && App.Database.CountTracks() == 1, "Expected one removed track");
+        PlaybackSessionFile.Save(sessionFile, saved);
+        for (int i = 1; i <= 2; i++)
+        {
+            using var player = new PlaybackService(dispatcher, App.Database);
+            var sessions = new SessionService(player, sessionFile, dispatcher);
+            sessions.Start(App.Database);
+            Check(player.CurrentTrack?.FilePath == other, "Missing current track discarded Playing Next");
+            Check(!player.IsPlaying && player.ScanOutput is { IsPaused: true } && player.Position == TimeSpan.Zero,
+                "Replacement track must start paused at zero");
+            sessions.SaveNow();
+            var actual = PlaybackSessionFile.Load(sessionFile);
+            Check(actual?.Current == other && actual.Position == TimeSpan.Zero
+                && actual.Previous.SequenceEqual(saved.Previous) && actual.UpNext.Count == 1
+                && actual.UpNext[0] == saved.UpNext[1], "Wrong queue after replacing missing track");
+            Write($"Removed track, restore {i}: {player.Position}, paused, queue {player.UpNext.Count}");
+        }
         Check(App.Database.GetRecentPlays().Count == 0, "Unexpected play history");
     }
 

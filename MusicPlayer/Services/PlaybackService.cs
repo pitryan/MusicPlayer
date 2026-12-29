@@ -1784,7 +1784,8 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     /// <summary>
     /// Sesi terakhir kembali saat aplikasi dibuka: antrean dan lagu terakhir, di-pause di posisinya. Perangkat audio tidak
     /// dibuka, jadi DAC tetap bebas sampai Play ditekan (Resume membukanya seperti setelah pause). <paramref name="find"/>
-    /// mencari lagu di library; lagu yang sudah tidak ada dilewati. False kalau lagu terakhirnya sendiri sudah tidak ada.
+    /// mencari lagu di library. Jika lagu terakhir sudah tidak terdaftar, lagu berikutnya dijeda di awal.
+    /// False bila lagu terakhir dan seluruh Playing Next sudah tidak terdaftar.
     /// </summary>
     public bool RestoreSession(PlaybackSession session, Func<string, Track?> find)
     {
@@ -1796,7 +1797,8 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
         StartupProfile.Mark("QueueRestored");
         ShowTrackInfo(track);
         StartupProfile.Mark("TrackInfoShown");
-        TryOpenSessionTrack(track, session.Position);
+        var position = IsSameFile(track.FilePath, session.Current) ? session.Position : TimeSpan.Zero;
+        TryOpenSessionTrack(track, position);
         RefreshPosition();
         return true;
     }
