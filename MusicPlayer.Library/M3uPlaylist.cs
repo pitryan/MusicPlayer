@@ -20,7 +20,15 @@ public sealed record M3uExport(string Text, int Relative, int Absolute);
 public static partial class M3uPlaylist
 {
     // File M3U yang lebih besar dari ini hampir pasti bukan playlist (16 MB cukup untuk ratusan ribu lagu)
-    private const long MaxBytes = 16 * 1024 * 1024;
+    internal const long MaxBytes = 16 * 1024 * 1024;
+
+    // "AC/DC: Best?" menjadi "AC_DC_ Best_", karena nama file tidak boleh memuat karakter itu.
+    public static string SafeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        string safe = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        return safe.Length > 0 ? safe : "Playlist";
+    }
 
     // Alamat dengan skema seperti http:// atau https:// (radio internet), bukan file di komputer ini
     [GeneratedRegex(@"^[a-zA-Z][a-zA-Z0-9+.\-]+://")]

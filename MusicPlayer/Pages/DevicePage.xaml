@@ -71,6 +71,7 @@
             </Grid.RowDefinitions>
             <StackPanel Spacing="4">
                 <TextBlock x:Name="TabDescription" TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" />
+                <Button x:Name="RecheckCoversButton" Content="Check Existing Covers…" Visibility="Collapsed" Click="RecheckCovers_Click" />
                 <CheckBox
                     x:Name="HideExtrasBox"
                     Content="Hide instrumental, off vocal, and TV size versions"

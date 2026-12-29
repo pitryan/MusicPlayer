@@ -143,7 +143,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
         ReadingRing.IsActive = true;
         ReadingRing.Visibility = Visibility.Visible;
         SummaryText.Text = $"Reading {drive.ShortName}…";
-        ResizeText.Text = $"Resize covers for {drive.ShortName}: a {DeviceCover.MaxSide} px JPEG that portable players can show. Your library stays as it is.";
+        ResizeText.Text = $"Resize covers on new copies for {drive.ShortName} (JPEG, up to {DeviceCover.MaxSide} px). Your library stays as it is.";
         ShowStorage();
         UpdateActions();
 
@@ -258,6 +258,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
     {
         HideExtrasBox.Visibility = _tab == Tab.PcOnly ? Visibility.Visible : Visibility.Collapsed;
         ResizeBox.Visibility = _tab == Tab.DeviceOnly ? Visibility.Collapsed : Visibility.Visible;
+        RecheckCoversButton.Visibility = _tab == Tab.Update ? Visibility.Visible : Visibility.Collapsed;
         if (_state is not { } state || _drive is not { } drive)
         {
             TabDescription.Text = "";
@@ -375,6 +376,8 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
         SelectAllButton.IsEnabled = !_busy && RowList.Items.Count > 0;
         SelectAllButton.Content = RowList.Items.Count > 0 && selected.Count == RowList.Items.Count ? "Select None" : "Select All";
         DriveCombo.IsEnabled = RefreshButton.IsEnabled = Tabs.IsEnabled = !_busy;
+        RecheckCoversButton.IsEnabled = !_busy && _state is not null;
+        ResizeBox.IsEnabled = !_busy;
 
         SelectionText.Text = _tab switch
         {
@@ -395,6 +398,29 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
         catch (Exception ex)
         {
             ShowResult($"Something went wrong: {ex.Message}");
+        }
+    }
+
+    private async void RecheckCovers_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _state is not { } state || _drive is not { } drive)
+            return;
+        try
+        {
+            if (!await Dialogs.ConfirmAsync("Check Existing Covers?",
+                $"Check synced copies on {drive.ShortName} and resize incompatible artwork to JPEG up to {DeviceCover.MaxSide} px. "
+                + "Songs on this PC, lyrics and playlists stay unchanged. This can take a while.", "Check and Resize")
+                || _busy || !ReferenceEquals(_state, state))
+                return;
+            await RunAsync(async (token, progress) =>
+            {
+                var report = await DeviceSync.RecheckCoversAsync(state, DeviceSender.ShrinkCoverAsync, progress, token);
+                return DeviceSender.DescribeCovers(report);
+            }, checkingCovers: true);
+        }
+        catch (Exception ex)
+        {
+            ShowResult($"Couldn't check covers: {ex.Message}");
         }
     }
 
@@ -447,7 +473,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
         var text = new StringBuilder(result.Copied switch
         {
             0 when result.Moved > 0 => "",
-            0 when update => "Lyrics sent.",
+            0 when result.LyricsSent > 0 => $"{Formatters.Count(result.LyricsSent, "lyrics file")} sent.",
             0 => "Nothing was copied.",
             _ => $"{Formatters.Count(result.Copied, "song")} {(update ? "updated on" : "copied to")} {drive.ShortName}.",
         });
@@ -455,10 +481,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             text.Append($"{(text.Length > 0 ? " " : "")}{Formatters.Count(result.Moved, "song")} moved to {(result.Moved == 1 ? "its" : "their")} new folder on {drive.ShortName}.");
         if (result.Removed > 0)
             text.Append($" {Formatters.Count(result.Removed, "old version")} in other folders {(result.Removed == 1 ? "was" : "were")} removed.");
-        if (result.Skipped.Count > 0)
-            text.Append($" {Formatters.Count(result.Skipped.Count, "song")} skipped: another file is already in its place.");
-        if (result.Rejected.Count > 0)
-            text.Append($" {Formatters.Count(result.Rejected.Count, "song")} couldn't be verified after copying, so {(result.Rejected.Count == 1 ? "it was" : "they were")} left as before. {(result.Rejected.Count == 1 ? "It's" : "They're")} tried again next time.");
+        DeviceSender.AppendDetails(text, result);
         return text.ToString();
     }
 
@@ -500,7 +523,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
                     ShowResult("That folder can't be used. Choose a folder on this PC.");
                     return;
                 }
-                if (DeviceCopy.IsInsideLibrary(drive.Root, [other]) || LibraryPaths.IsUnder(other, LibraryPaths.NormalizeFolder(drive.Root)))
+                if (DeviceCopy.IsInsideLibrary(drive.Root, new[] { other }) || LibraryPaths.IsUnder(other, LibraryPaths.NormalizeFolder(drive.Root)))
                 {
                     ShowResult($"Choose a folder on this PC, not on {drive.ShortName}.");
                     return;
@@ -550,83 +573,36 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
         var shrink = ResizeBox.IsChecked == true ? DeviceSender.ShrinkCoverAsync : (Func<byte[], Task<byte[]?>>?)null;
         await RunAsync(async (token, progress) =>
         {
-            var byPath = state.Songs.ToDictionary(s => s.Track.FilePath, StringComparer.OrdinalIgnoreCase);
-            var needed = lists.SelectMany(l => l.Tracks)
-                .Select(t => byPath.GetValueOrDefault(t.FilePath))
-                .OfType<DeviceSongState>()
-                .Where(s => s.Status is DeviceSongStatus.PcOnly or DeviceSongStatus.NeedsUpdate)
-                .DistinctBy(s => s.Track.FilePath, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var result = await DeviceSync.SendAsync(state, needed, shrink, progress, token);
-            var skipped = new HashSet<string>(result.Skipped, StringComparer.OrdinalIgnoreCase);
-
-            int written = 0;
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var selection = DevicePlaylistWriter.SelectTracks(state, lists.SelectMany(l => l.Tracks));
+            var result = await DeviceSync.SendAsync(selection, selection.Songs, shrink, progress, token, includeNewLyrics: true);
+            var writer = new DevicePlaylistWriter(selection, result);
+            int written = 0, omitted = 0, keptOld = 0;
             foreach (var (playlist, tracks) in lists)
             {
-                // Nama file yang sama untuk dua playlist ("AC/DC" dan "AC_DC"), di kiriman ini atau yang sudah ada di perangkat
-                // dari playlist lain (dilihat dari baris #PLAYLIST-nya): yang ini diberi nomor
-                string fileName = PlaylistFiles.SafeFileName(playlist.Name);
-                for (int n = 2; !names.Add(fileName) || BelongsToAnother(Path.Combine(drive.Root, fileName + ".m3u"), playlist.Name); n++)
-                    fileName = $"{PlaylistFiles.SafeFileName(playlist.Name)} ({n})";
-
-                var entries = tracks
-                    .Select(t => byPath.GetValueOrDefault(t.FilePath) is { } song
-                        ? song.Status switch
-                        {
-                            DeviceSongStatus.Synced => new DevicePlaylistEntry(t, song.DevicePath!),
-                            DeviceSongStatus.PcOnly or DeviceSongStatus.NeedsUpdate when !skipped.Contains(song.Target) => new DevicePlaylistEntry(t, song.Target),
-                            DeviceSongStatus.NeedsUpdate when song.DevicePath is { } stillThere => new DevicePlaylistEntry(t, stillThere),
-                            _ => null,
-                        }
-                        : null)
-                    .OfType<DevicePlaylistEntry>()
-                    .ToList();
-                string text = M3uPlaylist.WriteForDevice(entries, playlist.Name, drive.Root);
-                string path = Path.Combine(drive.Root, fileName + ".m3u");
-                try
-                {
-                    await File.WriteAllTextAsync(path + ".tmp", text, new UTF8Encoding(false), token);
-                    File.Move(path + ".tmp", path, overwrite: true);
-                }
-                catch
-                {
-                    try { File.Delete(path + ".tmp"); } catch (Exception) { } // misalnya playlist yang read-only
-                    throw;
-                }
-                written++;
+                var saved = await writer.WriteAsync(playlist.Name, tracks, token);
+                if (saved.Path is not null)
+                    written++;
+                omitted += saved.Omitted;
+                keptOld += saved.KeptOld;
             }
-            return $"{Formatters.Count(written, "playlist")} saved on {drive.ShortName}"
-                   + (result.Copied > 0 ? $", with {Formatters.Count(result.Copied, "song")} copied." : ".");
+
+            var message = new StringBuilder($"{Formatters.Count(written, "playlist")} saved on {drive.ShortName}.");
+            if (result.Copied > 0)
+                message.Append($" {Formatters.Count(result.Copied, "song")} copied.");
+            DeviceSender.AppendDetails(message, result, omitted, keptOld);
+            return message.ToString();
         });
     }
 
-    /// <summary>File .m3u ini milik playlist dengan nama lain (baris #PLAYLIST berbeda), jadi tidak boleh ditimpa.</summary>
-    private static bool BelongsToAnother(string path, string name)
-    {
-        try
-        {
-            if (!File.Exists(path))
-                return false;
-
-            // Tanpa baris #PLAYLIST (dibuat pemutarnya atau aplikasi lain): pemiliknya tidak diketahui, jadi tidak ditimpa
-            string? title = M3uPlaylist.ReadTitle(File.ReadAllText(path));
-            return title is null || !string.Equals(title, name, StringComparison.Ordinal);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
     private static string PlaylistPath(RemovableDrive drive, string name) =>
-        Path.Combine(drive.Root, PlaylistFiles.SafeFileName(name) + ".m3u");
+        Path.Combine(drive.Root, M3uPlaylist.SafeFileName(name) + ".m3u");
 
     /// <summary>
     /// Menjalankan penyalinan dengan kemajuan di halaman ini dan tombol Cancel, lalu membaca ulang perangkatnya. Hasilnya (atau
     /// error-nya) tampil di bawah.
     /// </summary>
-    private async Task RunAsync(Func<CancellationToken, IProgress<DeviceCopyProgress>, Task<string>> work)
+    private async Task RunAsync(Func<CancellationToken, IProgress<DeviceCopyProgress>, Task<string>> work,
+        bool checkingCovers = false)
     {
         var cts = _workCts = new CancellationTokenSource();
         _busy = true;
@@ -644,7 +620,7 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
             // Lagu yang hanya dipindah (lihat DeviceSync.SendAsync) tidak punya byte untuk disalin
             ProgressText.Text = p.BytesTotal > 0
                 ? $"Copying {p.FileNumber} of {p.FileCount} · {Formatters.FileSize(p.BytesDone)} of {Formatters.FileSize(p.BytesTotal)} · {p.FileName}"
-                : $"Moving {p.FileNumber} of {p.FileCount} · {p.FileName}";
+                : $"{(checkingCovers ? "Checking cover" : "Moving")} {p.FileNumber} of {p.FileCount} · {p.FileName}";
             ProgressBar.Value = p.BytesTotal > 0 ? (double)p.BytesDone / p.BytesTotal : p.FileCount > 0 ? (double)p.FileNumber / p.FileCount : 0;
         });
 
@@ -655,7 +631,8 @@ public sealed partial class DevicePage : Page, IUnsavedChanges
         }
         catch (OperationCanceledException)
         {
-            message = "Stopped. What finished copying stays, and the rest is copied next time.";
+            message = checkingCovers ? "Stopped. Finished covers are saved. Run the check again to continue."
+                : "Stopped. What finished copying stays, and the rest is copied next time.";
         }
         catch (Exception ex)
         {

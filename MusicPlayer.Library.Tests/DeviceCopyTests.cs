@@ -495,6 +495,132 @@ public sealed class DeviceCopyTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_ReportsVerifiedCovers_AndDoesNotTouchTheOriginalOrAudio()
+    {
+        var track = SongWithCover("big", Jpeg(1200, 900, true));
+        var small = SongWithCover("small", Jpeg(400, 300, false));
+        var plain = Song(Path.Combine(_library, "plain.flac"), "Plain", "B", "C");
+        var original = File.ReadAllBytes(track.FilePath);
+        var state = DeviceSync.Analyze([track, small, plain], [_library], _device, Scan());
+        int calls = 0;
+        var result = await DeviceSync.SendAsync(state, state.Songs, _ =>
+        {
+            calls++;
+            return Task.FromResult<byte[]?>(Jpeg(500, 375, false));
+        }, null, default);
+        Assert.Equal(3, result.Copied);
+        Assert.Equal((1, 1, 1), (calls, result.Covers.Resized, result.Covers.Compatible));
+        Assert.Empty(result.Covers.ToReview);
+        Assert.Equal(original, File.ReadAllBytes(track.FilePath));
+        using var copy = TagLib.File.Create(state.Songs[0].Target);
+        Assert.Equal(Jpeg(500, 375, false), Assert.Single(copy.Tag.Pictures).Data.Data);
+        Assert.Equal(FlacAudio(original), FlacAudio(File.ReadAllBytes(state.Songs[0].Target)));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("exception")]
+    [InlineData("progressive")]
+    [InlineData("large")]
+    [InlineData("invalid")]
+    public async Task FailedResize_ReportsOriginalAndKeepsExactCopy(string failure)
+    {
+        var track = SongWithCover("big", Jpeg(1400, 1400, true));
+        var state = DeviceSync.Analyze([track], [_library], _device, Scan());
+        var result = await DeviceSync.SendAsync(state, state.Songs, _ => Task.FromResult<byte[]?>(failure switch
+        {
+            "null" => null,
+            "exception" => throw new InvalidDataException(),
+            "progressive" => Jpeg(500, 500, true),
+            "large" => Jpeg(501, 500, false),
+            _ => [0xff, 0xd8, 0xff, 0xd9],
+        }), null, default);
+        Assert.Equal(1, result.Copied);
+        Assert.Equal(0, result.Covers.Resized);
+        var path = Assert.Single(result.Covers.ToReview);
+        Assert.Equal(File.ReadAllBytes(track.FilePath), File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Recheck_OnlyChangesManagedCovers_AndSecondPassDoesNoWork()
+    {
+        var track = SongWithCover("big", Jpeg(1200, 900, false));
+        var original = File.ReadAllBytes(track.FilePath);
+        File.WriteAllText(Path.ChangeExtension(track.FilePath, ".lrc"), "words");
+        var state = DeviceSync.Analyze([track], [_library], _device, Scan());
+        await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        string copy = Assert.Single(state.Songs).Target;
+        string foreign = Path.Combine(_device, "other.flac");
+        File.Copy(copy, foreign);
+        int calls = 0;
+        Task<byte[]?> Resize(byte[] data)
+        {
+            calls++;
+            return Task.FromResult<byte[]?>(Jpeg(500, 375, false));
+        }
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var current = DeviceSync.Analyze([track], [_library], _device, Scan());
+            Assert.Equal(DeviceSongStatus.Synced, Assert.Single(current.Songs).Status);
+            var report = await DeviceSync.RecheckCoversAsync(current, Resize, null, default);
+            Assert.Equal((1 - pass, pass), (report.Resized, report.Compatible));
+            Assert.Empty(report.ToReview);
+        }
+        Assert.Equal(1, calls);
+        Assert.Equal(original, File.ReadAllBytes(foreign));
+        Assert.Equal(original, File.ReadAllBytes(track.FilePath));
+        Assert.Equal("words", File.ReadAllText(Path.ChangeExtension(copy, ".lrc")));
+        Assert.Equal(FlacAudio(original), FlacAudio(File.ReadAllBytes(copy)));
+        using var installed = TagLib.File.Create(copy);
+        Assert.Equal(Jpeg(500, 375, false), Assert.Single(installed.Tag.Pictures).Data.Data);
+    }
+
+    [Fact]
+    public async Task CancellingCoverRecheck_PreservesTheOriginalAndCleansUp()
+    {
+        var track = SongWithCover("cancel", Jpeg(900, 900, false));
+        var state = DeviceSync.Analyze([track], [_library], _device, Scan());
+        await DeviceSync.SendAsync(state, state.Songs, null, null, default);
+        var current = DeviceSync.Analyze([track], [_library], _device, Scan());
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            DeviceSync.RecheckCoversAsync(current, _ =>
+            {
+                cts.Cancel();
+                return Task.FromResult<byte[]?>(Jpeg(500, 500, false));
+            }, null, cts.Token));
+        Assert.Equal(File.ReadAllBytes(track.FilePath), File.ReadAllBytes(current.Songs[0].Target));
+        Assert.Empty(Directory.EnumerateFiles(_device, "*.copying.*", SearchOption.AllDirectories));
+    }
+
+    private Track SongWithCover(string name, byte[] image)
+    {
+        var track = Song(Path.Combine(_library, name + ".flac"), name, "B", "C");
+        using (var file = TagLib.File.Create(track.FilePath))
+        {
+            file.Tag.Pictures = [new TagLib.Picture(new TagLib.ByteVector(image)) { Type = TagLib.PictureType.FrontCover, MimeType = "image/jpeg" }];
+            file.Save();
+        }
+        return TagReader.Read(track.FilePath, FileStamp.From(new FileInfo(track.FilePath)), out _);
+    }
+
+    private static byte[] FlacAudio(byte[] data)
+    {
+        Assert.True(data.AsSpan().StartsWith("fLaC"u8));
+        int offset = 4;
+        while (true)
+        {
+            bool last = (data[offset] & 0x80) != 0;
+            offset += 4 + (data[offset + 1] << 16) + (data[offset + 2] << 8) + data[offset + 3];
+            if (last)
+            {
+                Assert.True(offset < data.Length);
+                return data[offset..];
+            }
+        }
+    }
+
+    [Fact]
     public void FitSize_KeepsTheShape()
     {
         Assert.Equal((500, 500), DeviceCover.FitSize(1400, 1400));
