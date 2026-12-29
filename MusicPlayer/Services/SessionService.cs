@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using MusicPlayer.Library;
 
@@ -46,13 +46,15 @@ public sealed class SessionService
     /// Memulihkan sesi yang tersimpan (kecuali <paramref name="restore"/> false, misalnya aplikasi dibuka dengan file), lalu
     /// mulai menyimpan setiap perubahan. Dipanggil sekali saat aplikasi dibuka.
     /// </summary>
-    public void Start(LibraryDatabase database, bool restore = true)
+    public async Task StartAsync(LibraryDatabase database, bool restore = true)
     {
         if (restore && PlaybackSessionFile.Load(_path) is { } session)
         {
             StartupProfile.Mark("SessionRead");
-            var paths = session.Previous.Concat(session.UpNext.Select(e => e.Path)).Append(session.Current);
-            var tracks = database.GetTracksByPath(paths);
+            // Sesi library tetap memakai jalur langsung. Pembacaan tag file luar berjalan di luar UI thread.
+            var tracks = session.ExternalPaths.Count == 0
+                ? AudioFiles.ResolveSession(database, session)
+                : await Task.Run(() => AudioFiles.ResolveSession(database, session));
             StartupProfile.Mark("SessionTracksFound");
             _playback.RestoreSession(session, path => tracks.GetValueOrDefault(path));
         }

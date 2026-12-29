@@ -18,8 +18,11 @@ terjemahannya.
   berikutnya sempat berbunyi.
 - **Lanjutkan sesi terakhir.** AppMus memulihkan lagu dan antrean dalam keadaan dijeda. Kalau drive musik belum
   tersambung dan lagu masih tercatat di library, posisi terakhir tetap tersimpan meski AppMus ditutup lagi.
-  Sambungkan drive di lokasi yang sama lalu tekan Play untuk melanjutkan. Kalau lagu terakhir sudah tidak ada
-  di library, AppMus menyiapkan lagu pertama dari Playing Next yang masih terdaftar, dijeda di 0:00.
+  Sambungkan drive di lokasi yang sama lalu tekan Play untuk melanjutkan. Kalau lagu terakhir tidak ditemukan,
+  AppMus menyiapkan lagu pertama dari Playing Next yang masih tersedia, dijeda di 0:00.
+- **File di luar library.** Lagu lokal yang dibuka dari Explorer atau diseret ke AppMus ikut dipulihkan
+  beserta posisi dan antreannya tanpa ditambahkan ke library. Jika file sudah dipindah, AppMus melewatinya.
+  Membuka file baru langsung dari Explorer tetap mendahului pemulihan sesi.
 - **Wrapped**: ringkasan setahun mendengarkan dari riwayat putar: waktu dengar, lagu, artis, album, dan genre teratas,
   bulan dan waktu mendengarkan, porsi Hi-Res/lossless/lossy, serta beberapa fakta kecil. Lagu teratasnya bisa langsung
   diputar atau disimpan sebagai playlist.

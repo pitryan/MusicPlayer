@@ -158,7 +158,7 @@ public partial class App : Application
 #endif
         string sessionPath = Path.Combine(LocalFolder, "session.json");
         Session = new SessionService(Playback, sessionPath, DispatcherQueue.GetForCurrentThread());
-        Session.Start(Database, restore: openedFiles.Count == 0);
+        await Session.StartAsync(Database, restore: openedFiles.Count == 0);
         StartupProfile.Mark("SessionStarted");
 
         MainWindow = new MainWindow();

@@ -7,6 +7,9 @@ namespace MusicPlayer.Library;
 public sealed record Track
 {
     public long Id { get; init; }
+    // FileOpener membaca file ini langsung, tanpa baris library. Id nol saja belum cukup
+    // untuk membedakannya dari lagu library yang baru dibaca ulang setelah edit tag.
+    internal bool IsExternal { get; init; }
     public required string FilePath { get; init; }
     public required string FolderPath { get; init; }
     public long FileSize { get; init; }

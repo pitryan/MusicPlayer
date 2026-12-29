@@ -17,9 +17,12 @@ public static class FileOpener
     /// Memutar file dan folder ini sebagai antrean baru, atau menambahkannya ke bawah Playing Next. File yang bukan audio
     /// dilewati; kalau tidak ada lagu sama sekali, tidak ada yang berubah.
     /// </summary>
-    public static async Task OpenAsync(IReadOnlyList<string> paths, bool addToQueue = false)
+    public static Task OpenAsync(IReadOnlyList<string> paths, bool addToQueue = false) =>
+        OpenAsync(App.Database, App.Playback, paths, addToQueue);
+
+    internal static async Task OpenAsync(LibraryDatabase database, PlaybackService playback,
+        IReadOnlyList<string> paths, bool addToQueue = false)
     {
-        var database = App.Database;
         List<Track> tracks;
         try
         {
@@ -34,12 +37,12 @@ public static class FileOpener
 
         if (!addToQueue)
         {
-            App.Playback.PlayQueue(tracks, 0);
+            playback.PlayQueue(tracks, 0);
             return;
         }
 
         // Kalau belum ada yang diputar, lagu pertama langsung diputar dan sisanya masuk antrean
         foreach (var track in tracks)
-            App.Playback.AddToQueue(track);
+            playback.AddToQueue(track);
     }
 }

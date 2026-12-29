@@ -370,7 +370,7 @@ laporan pembacaan tag paralel, hanya boleh ada satu callback tertunda. Saat dija
 callback harus menampilkan 10.000/10.000. Tahap Saving yang dikirim sesudahnya tetap muncul.
 Tes lain memeriksa urutan laporan dan callback yang tersisa saat scan berakhir.
 
-### Pemulihan sesi saat folder tidak tersedia atau lagu keluar dari library (4A.1–4A.2)
+### Pemulihan sesi dan antrean lokal (4A.1–4A.3)
 
 Jalankan dari root repo pada desktop Windows. Profil WinUI ini membuat database, berkas sesi dan dua WAV hening
 di folder sementara. Ia mengganti nama folder untuk menyimulasikan drive yang belum tersambung. Layanan pemutar
@@ -400,8 +400,19 @@ lagu pengganti dalam keadaan dijeda di 0:00. Dari dua entri duplikat, satu menja
 tetap di Playing Next. Previous harus tetap sama dan riwayat dengar tetap kosong. Tes ini tidak mengukur
 keluaran fisik perangkat.
 
-Untuk memeriksa juga urutan shuffle, antrean manual dan Autoplay tanpa membuka WinUI, jalankan
-`dotnet test MusicPlayer.Library.Tests -c Release --filter FullyQualifiedName~TrackQueueTests`.
+Bagian 4A.3 memakai `FileOpener` dengan file di luar folder library. Aktivasi file baru melewati sesi lama.
+Tambahkan satu lagu library dan satu duplikat file luar ke Playing Next. Ketika sesi dipulihkan, posisi
+harus 0:42 dalam keadaan dijeda dengan kedua entri tetap berurutan. Setelah file luar dipindah, hanya lagu
+library yang tersisa dan siap dari 0:00. Jumlah lagu dalam database harus tetap satu.
+
+Daftar opsional `external` di JSON versi 1 menandai file luar untuk Previous, lagu sekarang dan Playing Next.
+AppMus tetap memakai data library bila file sudah diimpor. Hanya file audio dengan path absolut yang muncul
+di sesi dan memiliki penanda yang dibaca ulang dari disk. Path UNC dan perangkat Windows dilewati. Sesi lama
+tanpa penanda tetap memakai pencarian database. Uji memakai pemanggilan layanan di dalam proses WinUI.
+Aktivasi Explorer dan gerakan drag-and-drop pada desktop tidak disimulasikan.
+
+Untuk memeriksa pembacaan file, sesi dan aturan antrean tanpa membuka WinUI, jalankan
+`dotnet test MusicPlayer.Library.Tests -c Release --filter "FullyQualifiedName~AudioFilesTests|FullyQualifiedName~PlaybackSessionTests|FullyQualifiedName~TrackQueueTests"`.
 
 ### Scan sambil memutar audio di jendela AppMus
 

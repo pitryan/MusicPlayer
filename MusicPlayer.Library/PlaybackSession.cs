@@ -4,10 +4,14 @@ namespace MusicPlayer.Library;
 
 /// <summary>
 /// Antrean pemutar yang disimpan saat aplikasi ditutup, supaya bisa dilanjutkan saat dibuka lagi (lihat
-/// TrackQueue.Snapshot dan Restore). Lagu disimpan sebagai path; lagu yang sudah tidak ada di library dilewati saat
-/// dipulihkan. Shuffle, repeat, dan Autoplay tidak ikut: pengaturannya disimpan terpisah.
+/// TrackQueue.Snapshot dan Restore). Shuffle, repeat, dan Autoplay disimpan terpisah.
 /// </summary>
-public sealed record PlaybackSession(string Current, TimeSpan Position, IReadOnlyList<string> Previous, IReadOnlyList<SessionEntry> UpNext);
+public sealed record PlaybackSession(string Current, TimeSpan Position, IReadOnlyList<string> Previous, IReadOnlyList<SessionEntry> UpNext)
+{
+    // Sesi versi 1 yang lama hanya memulihkan lagu dari database. Jangan menebak dari path
+    // yang hilang karena pengguna bisa saja telah mengeluarkan folder itu dari library.
+    public IReadOnlyList<string> ExternalPaths { get; init; } = [];
+}
 
 /// <summary>Satu baris Playing Next di <see cref="PlaybackSession"/>.</summary>
 /// <param name="OriginalIndex">
@@ -49,7 +53,12 @@ public static class PlaybackSessionFile
                 root.GetProperty("current").GetString()!,
                 TimeSpan.FromMilliseconds(root.GetProperty("positionMs").GetInt64()),
                 previous,
-                upNext);
+                upNext)
+            {
+                ExternalPaths = root.TryGetProperty("external", out var external) && external.ValueKind == JsonValueKind.Array
+                    ? external.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToArray()
+                    : []
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
                                        or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -80,6 +89,13 @@ public static class PlaybackSessionFile
                 writer.WriteNumber("version", Version);
                 writer.WriteString("current", session.Current);
                 writer.WriteNumber("positionMs", (long)session.Position.TotalMilliseconds);
+                if (session.ExternalPaths.Count > 0)
+                {
+                    writer.WriteStartArray("external");
+                    foreach (string file in session.ExternalPaths)
+                        writer.WriteStringValue(file);
+                    writer.WriteEndArray();
+                }
                 writer.WriteStartArray("previous");
                 foreach (string previous in session.Previous)
                     writer.WriteStringValue(previous);
