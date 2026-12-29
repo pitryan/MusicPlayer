@@ -101,15 +101,50 @@ public static class AudioFiles
                 continue;
             }
 
-            try
-            {
-                tracks.Add(TagReader.Read(file, FileStamp.From(new FileInfo(file)), out _));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // File-nya baru saja dipindah atau dihapus, atau tidak boleh dibaca
-            }
+            if (ReadExternal(file) is { } external)
+                tracks.Add(external);
         }
         return tracks;
+    }
+
+    /// <summary>
+    /// Utamakan data library, termasuk untuk file luar yang sekarang sudah diimpor. Baca tag hanya untuk
+    /// file luar yang benar-benar ada di sesi. Jangan membuka folder atau mengurutkan ulang Playing Next.
+    /// </summary>
+    public static Dictionary<string, Track> ResolveSession(LibraryDatabase database, PlaybackSession session)
+    {
+        var paths = session.Previous.Concat(session.UpNext.Select(e => e.Path)).Append(session.Current);
+        var tracks = database.GetTracksByPath(paths);
+        if (session.ExternalPaths.Count == 0)
+            return tracks;
+
+        var external = session.ExternalPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in paths)
+        {
+            // Hanya satu pembacaan per path, termasuk jika file tidak ditemukan.
+            if (!external.Remove(path) || tracks.ContainsKey(path) || !IsAudioFile(path))
+                continue;
+            // Jangan mengikuti path relatif, UNC atau namespace perangkat dari JSON saat startup.
+            if (!Path.IsPathFullyQualified(path) || (OperatingSystem.IsWindows() && path[1] != ':'))
+                continue;
+
+            if (ReadExternal(path) is { } track)
+                tracks.Add(path, track);
+        }
+        return tracks;
+    }
+
+    private static Track? ReadExternal(string path)
+    {
+        try
+        {
+            var stamp = FileStamp.From(new FileInfo(path));
+            return TagReader.Read(path, stamp, out _) with { IsExternal = true };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // File dipindah, path tidak valid, atau akses ditolak. Lanjutkan ke lagu lain.
+            return null;
+        }
     }
 }

@@ -39,7 +39,33 @@ public sealed class PlaybackSessionTests : IDisposable
         Assert.Equal(session.Position, loaded.Position);
         Assert.Equal(session.Previous, loaded.Previous);
         Assert.Equal(session.UpNext, loaded.UpNext);
+        Assert.Empty(loaded.ExternalPaths);
+        Assert.DoesNotContain("\"external\"", File.ReadAllText(SessionPath));
         Assert.False(File.Exists(SessionPath + ".tmp"));
+    }
+
+    [Fact]
+    public void Load_ReadsLegacySessionWithoutAssumingMissingFilesAreExternal()
+    {
+        File.WriteAllText(SessionPath, """
+            {"version":1,"current":"old.flac","positionMs":42000,"previous":[],"upNext":[]}
+            """);
+        var session = PlaybackSessionFile.Load(SessionPath)!;
+        Assert.Equal(TimeSpan.FromSeconds(42), session.Position);
+        Assert.Empty(session.ExternalPaths);
+    }
+
+    [Fact]
+    public void Load_IgnoresInvalidExternalMarkersWithoutLosingTheQueue()
+    {
+        File.WriteAllText(SessionPath, """
+            {"version":1,"current":"old.flac","positionMs":0,"previous":[],
+             "upNext":[{"path":"next.wav","autoplay":false,"original":-1}],
+             "external":[null,123,"next.wav"]}
+            """);
+        var session = PlaybackSessionFile.Load(SessionPath)!;
+        Assert.Equal("next.wav", Assert.Single(session.ExternalPaths));
+        Assert.Equal("next.wav", Assert.Single(session.UpNext).Path);
     }
 
     [Fact]

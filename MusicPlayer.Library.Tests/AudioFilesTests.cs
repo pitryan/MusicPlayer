@@ -61,6 +61,85 @@ public sealed class AudioFilesTests : IDisposable
         Assert.Single(database.GetTracks()); // file di luar library tidak ditambahkan
     }
 
+    [Fact]
+    public void Session_RoundTripsExternalTracksInPreviousCurrentAndPlayingNext()
+    {
+        string folder = Path.Combine(_root, "Downloads");
+        string first = Copy("first.flac", Path.Combine("Downloads", "01.flac"));
+        string current = Copy("second.flac", Path.Combine("Downloads", "02.flac"));
+        string last = Copy("first.flac", Path.Combine("Downloads", "03.flac"));
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        var tracks = AudioFiles.ToTracks(db, AudioFiles.Expand([folder]));
+        var queue = NewQueue();
+        queue.Start(tracks, 1);
+        queue.MoveTo(tracks[1], keepHistory: false);
+        queue.Add(tracks[1]);
+        string path = Path.Combine(_root, "session.json");
+        PlaybackSessionFile.Save(path, queue.Snapshot(TimeSpan.FromSeconds(12)));
+
+        var saved = PlaybackSessionFile.Load(path)!;
+        Assert.Equal([first, current, last], saved.ExternalPaths);
+        var found = AudioFiles.ResolveSession(db, saved);
+        var restored = NewQueue();
+        Assert.True(restored.Restore(saved, p => found.GetValueOrDefault(p)));
+        Assert.Equal(first, Assert.Single(restored.Previous).FilePath);
+        Assert.Equal("Second Title", restored.Current!.Title);
+        Assert.Equal([last, current], restored.UpNext.Select(e => e.Track.FilePath));
+        Assert.Equal(saved.ExternalPaths, restored.Snapshot(saved.Position)!.ExternalPaths);
+        Assert.Empty(db.GetFolders());
+        Assert.Equal(0, db.CountTracks());
+    }
+
+    [Fact]
+    public void Session_NewLibraryEntryTakesPrecedenceOverExternalMarker()
+    {
+        string file = Copy("first.flac", "imported.flac");
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        var queue = NewQueue();
+        queue.MoveTo(Assert.Single(AudioFiles.ToTracks(db, [file])), keepHistory: false);
+        var session = queue.Snapshot(TimeSpan.Zero)!;
+        Assert.Equal(file, Assert.Single(session.ExternalPaths));
+
+        db.AddFolder(_root);
+        new LibraryScanner(db).Scan();
+        var found = AudioFiles.ResolveSession(db, session);
+        Assert.True(found[file].Id > 0);
+        Assert.True(queue.Restore(session, p => found.GetValueOrDefault(p)));
+        Assert.Empty(queue.Snapshot(TimeSpan.Zero)!.ExternalPaths);
+    }
+
+    [Fact]
+    public void Session_OnlyReadsSupportedReferencedFilesWithAnExternalMarker()
+    {
+        var db = new LibraryDatabase(Path.Combine(_root, "library.db"));
+        string removed = Copy("first.flac", "removed.flac");
+        string extra = Copy("second.flac", "unrelated.flac");
+        string text = Copy("first.flac", "notes.txt");
+        string good = Copy("second.flac", "good.flac");
+        string missing = Path.Combine(_root, "missing.flac");
+        string folder = Directory.CreateDirectory(Path.Combine(_root, "folder.flac")).FullName;
+        var saved = new PlaybackSession(removed, TimeSpan.FromSeconds(29), [],
+            [new(text, false, -1), new(missing, false, -1), new(folder, false, -1), new(good, false, -1)]);
+        Assert.Empty(AudioFiles.ResolveSession(db, saved));
+
+        var marked = saved with { ExternalPaths = [extra, text, missing, folder, good.ToUpperInvariant()] };
+        var found = AudioFiles.ResolveSession(db, marked);
+        Assert.Equal(good, Assert.Single(found).Value.FilePath);
+        var queue = NewQueue();
+        Assert.True(queue.Restore(marked, p => found.GetValueOrDefault(p)));
+        Assert.Equal(good, queue.Current!.FilePath);
+        Assert.Empty(queue.UpNext);
+    }
+
+    private static TrackQueue<Entry> NewQueue() => new([], (track, autoplay) => new Entry(track, autoplay));
+
+    private sealed class Entry(Track track, bool autoplay) : IQueueEntry
+    {
+        public Track Track { get; private set; } = track;
+        public bool IsAutoplay => autoplay;
+        public void UpdateTrack(Track track) => Track = track;
+    }
+
     [Theory]
     [InlineData("song.FLAC", true)]
     [InlineData("夜.part2.Mp3", true)]

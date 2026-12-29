@@ -383,16 +383,21 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         for (int i = 0; i < _originalOrder.Count; i++)
             original.TryAdd(_originalOrder[i], i);
 
+        var external = _previous.Append(current).Concat(UpNext.Select(e => e.Track))
+            .Where(t => t.IsExternal).Select(t => t.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return new PlaybackSession(
             current.FilePath,
             position,
             _previous.Select(t => t.FilePath).ToList(),
-            UpNext.Select(e => new SessionEntry(e.Track.FilePath, e.IsAutoplay, original.TryGetValue(e, out int i) ? i : -1)).ToList());
+            UpNext.Select(e => new SessionEntry(e.Track.FilePath, e.IsAutoplay, original.TryGetValue(e, out int i) ? i : -1)).ToList())
+        {
+            ExternalPaths = external
+        };
     }
 
     /// <summary>
-    /// Pulihkan sesi dari library. Jika lagu sekarang sudah tidak terdaftar, ambil entri Playing Next pertama
-    /// yang masih terdaftar. Bila keduanya tidak ada, kembalikan false tanpa mengubah antrean.
+    /// Jika lagu sekarang tidak ditemukan, ambil entri Playing Next pertama yang ditemukan.
+    /// Bila keduanya tidak ada, kembalikan false tanpa mengubah antrean.
     /// </summary>
     public bool Restore(PlaybackSession session, Func<string, Track?> find)
     {

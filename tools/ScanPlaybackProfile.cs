@@ -122,7 +122,7 @@ internal static class ScanPlaybackProfile
             // Endpoint fiktif agar uji ini juga bisa berjalan ketika DAC dipakai aplikasi lain.
             player.SelectOutputDevice(Guid.NewGuid().ToString(), "Offline test");
             var sessions = new SessionService(player, sessionFile, dispatcher);
-            sessions.Start(App.Database);
+            await sessions.StartAsync(App.Database);
             Write($"Offline {i}: {player.Position}, queue {player.UpNext.Count}");
             Check(!player.IsPlaying && player.ScanOutput is null, "Unexpected playback during restore");
             VerifySaved(sessions, saved.Position);
@@ -161,7 +161,7 @@ internal static class ScanPlaybackProfile
         using (var player = new PlaybackService(dispatcher, App.Database))
         {
             var sessions = new SessionService(player, sessionFile, dispatcher);
-            sessions.Start(App.Database);
+            await sessions.StartAsync(App.Database);
             await WaitAsync(() => player.ScanOutput?.CurrentTime == advanced, "Online restore lost updated position");
             Check(!player.IsPlaying && player.ScanOutput!.IsPaused, "Online restore started playback");
             VerifySaved(sessions, advanced);
@@ -169,12 +169,13 @@ internal static class ScanPlaybackProfile
         }
 
         // Pilihan baru saat file lama belum tersedia tidak boleh mewarisi posisi itu.
-        File.Move(file, Path.Combine(Folder.FullName, "unavailable.wav"));
+        string external = Path.Combine(Folder.FullName, "unavailable.wav");
+        File.Move(file, external);
         using (var player = new PlaybackService(dispatcher, App.Database))
         {
             player.SelectOutputDevice(Guid.NewGuid().ToString(), "Offline test");
             var sessions = new SessionService(player, sessionFile, dispatcher);
-            sessions.Start(App.Database);
+            await sessions.StartAsync(App.Database);
             Check(player.Position == advanced && player.ScanOutput is null, "Expected an offline session");
             player.PlayNow(player.UpNext[0].Track);
             sessions.SaveNow();
@@ -192,7 +193,7 @@ internal static class ScanPlaybackProfile
         {
             using var player = new PlaybackService(dispatcher, App.Database);
             var sessions = new SessionService(player, sessionFile, dispatcher);
-            sessions.Start(App.Database);
+            await sessions.StartAsync(App.Database);
             Check(player.CurrentTrack?.FilePath == other, "Missing current track discarded Playing Next");
             Check(!player.IsPlaying && player.ScanOutput is { IsPaused: true } && player.Position == TimeSpan.Zero,
                 "Replacement track must start paused at zero");
@@ -203,7 +204,57 @@ internal static class ScanPlaybackProfile
                 && actual.UpNext[0] == saved.UpNext[1], "Wrong queue after replacing missing track");
             Write($"Removed track, restore {i}: {player.Position}, paused, queue {player.UpNext.Count}");
         }
+        await VerifyExternalSessionAsync(dispatcher, external, other);
         Check(App.Database.GetRecentPlays().Count == 0, "Unexpected play history");
+    }
+
+    private static async Task VerifyExternalSessionAsync(DispatcherQueue dispatcher, string external, string inLibrary)
+    {
+        string path = Path.Combine(Folder.FullName, "external.json");
+        var position = TimeSpan.FromSeconds(42);
+        PlaybackSessionFile.Save(path, new PlaybackSession(inLibrary, TimeSpan.Zero,
+            Array.Empty<string>(), Array.Empty<SessionEntry>()));
+        using (var player = new PlaybackService(dispatcher, App.Database))
+        {
+            player.SelectOutputDevice(Guid.NewGuid().ToString(), "Offline test");
+            var sessions = new SessionService(player, path, dispatcher);
+            // Aktivasi Explorer mengutamakan file baru. Drop berikutnya menambah Playing Next.
+            await sessions.StartAsync(App.Database, restore: false);
+            Check(player.CurrentTrack is null, "Explicit open restored the previous session");
+            await FileOpener.OpenAsync(App.Database, player, new[] { external });
+            player.SeekTo(position);
+            await FileOpener.OpenAsync(App.Database, player, new[] { inLibrary }, addToQueue: true);
+            await FileOpener.OpenAsync(App.Database, player, new[] { external }, addToQueue: true);
+            sessions.SaveNow();
+            var saved = PlaybackSessionFile.Load(path);
+            Check(saved?.ExternalPaths.Count == 1 && saved.ExternalPaths[0] == external,
+                "Expected one marker for the external file");
+        }
+
+        using (var player = new PlaybackService(dispatcher, App.Database))
+        {
+            var sessions = new SessionService(player, path, dispatcher);
+            await sessions.StartAsync(App.Database);
+            Check(player.CurrentTrack?.FilePath == external, "External current track was lost");
+            await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Wrong external position");
+            Check(!player.IsPlaying && player.UpNext.Count == 2 && player.UpNext[0].Track.FilePath == inLibrary
+                && player.UpNext[1].Track.FilePath == external, "Mixed queue changed");
+            sessions.SaveNow();
+            Write($"External: {player.Position}, paused, queue {player.UpNext.Count}");
+        }
+
+        File.Move(external, Path.Combine(Folder.FullName, "renamed.wav"));
+        using (var player = new PlaybackService(dispatcher, App.Database))
+        {
+            var sessions = new SessionService(player, path, dispatcher);
+            await sessions.StartAsync(App.Database);
+            Check(player.CurrentTrack?.FilePath == inLibrary && player.Position == TimeSpan.Zero
+                && !player.IsPlaying && player.UpNext.Count == 0, "Missing external track blocked Playing Next");
+            sessions.SaveNow();
+            Check(PlaybackSessionFile.Load(path)?.ExternalPaths.Count == 0, "Stale external marker");
+            Write("External missing: restored library track at zero");
+        }
+        Check(App.Database.CountTracks() == 1, "External track was added to library");
     }
 
     private static async Task ScanDuringPlaybackAsync(MainWindow window, SettingsPage settings)

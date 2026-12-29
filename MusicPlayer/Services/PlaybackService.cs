@@ -1784,8 +1784,8 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     /// <summary>
     /// Sesi terakhir kembali saat aplikasi dibuka: antrean dan lagu terakhir, di-pause di posisinya. Perangkat audio tidak
     /// dibuka, jadi DAC tetap bebas sampai Play ditekan (Resume membukanya seperti setelah pause). <paramref name="find"/>
-    /// mencari lagu di library. Jika lagu terakhir sudah tidak terdaftar, lagu berikutnya dijeda di awal.
-    /// False bila lagu terakhir dan seluruh Playing Next sudah tidak terdaftar.
+    /// mencari lagu di library atau dari file luar yang disimpan. Jika lagu terakhir tidak ditemukan,
+    /// lagu berikutnya dijeda di awal. False bila tidak ada lagu yang bisa dipulihkan.
     /// </summary>
     public bool RestoreSession(PlaybackSession session, Func<string, Track?> find)
     {
