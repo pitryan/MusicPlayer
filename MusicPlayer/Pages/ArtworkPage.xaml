@@ -57,7 +57,7 @@
                         <x:String>Fit in square (edges filled to match)</x:String>
                     </RadioButtons>
                 </StackPanel>
-                <Button Content="Choose Image…" Click="ChooseFile_Click" />
+                <Button x:Name="ChooseButton" Content="Choose Image…" Click="ChooseFile_Click" />
             </StackPanel>
 
             <!-- Cover dari Cover Art Archive: hasil pencarian rilis di MusicBrainz -->
@@ -75,7 +75,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="AlbumBox" PlaceholderText="Album" KeyDown="SearchBox_KeyDown" />
                     <TextBox x:Name="ArtistBox" Grid.Column="1" PlaceholderText="Artist" KeyDown="SearchBox_KeyDown" />
-                    <Button Grid.Column="2" Content="Search MusicBrainz" Click="Search_Click" />
+                    <Button x:Name="SearchButton" Grid.Column="2" Content="Search MusicBrainz" Click="Search_Click" />
                 </Grid>
                 <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
                     <ProgressRing x:Name="SearchRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed" />

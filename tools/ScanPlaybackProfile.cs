@@ -42,6 +42,13 @@ internal static partial class ScanPlaybackProfile
     {
         try
         {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--artwork-edit") >= 0)
+            {
+                File.WriteAllText(Log, $"Process {Environment.ProcessId}, artwork edit{Environment.NewLine}");
+                await VerifyArtworkAsync(window);
+                Write("PASS");
+                return;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "--library-ui") >= 0)
             {
                 File.WriteAllText(Log, $"Process {Environment.ProcessId}, library UI{Environment.NewLine}");
@@ -342,6 +349,11 @@ internal static partial class ScanPlaybackProfile
             Check(edit.Saved.Count == 1 && player.CurrentTrack?.Title == "Edited" && player.UpNext[1].Track.Title == "Edited",
                 "External tag edit did not reach both entries");
             await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Edit lost external position");
+            var cover = new TagPicture(TagLib.PictureType.FrontCover, "image/jpeg", await MakeArtworkAsync(72, 72, 128));
+            var artwork = await edits.SaveAsync(new[] { external }, new Dictionary<string, string>(), new[] { cover }, frontCoverOnly: true);
+            Check(artwork.Saved.Count == 1 && player.CurrentTrack!.HasCover && player.UpNext[1].Track.HasCover,
+                "External artwork edit did not reach both entries");
+            await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Artwork edit lost external position");
             sessions.SaveNow();
             Write($"External: {player.Position}, paused, queue {player.UpNext.Count}");
         }
@@ -351,7 +363,8 @@ internal static partial class ScanPlaybackProfile
             using var player = new PlaybackService(dispatcher, App.Database);
             var sessions = new SessionService(player, path, dispatcher);
             await sessions.StartAsync(App.Database);
-            Check(player.CurrentTrack?.Title == "Edited" && player.UpNext.Count == 2 && player.UpNext[1].Track.Title == "Edited",
+            Check(player.CurrentTrack is { Title: "Edited", HasCover: true } && player.UpNext.Count == 2
+                && player.UpNext[1].Track is { Title: "Edited", HasCover: true },
                 "External marker lost after editing");
             await WaitAsync(() => player.ScanOutput?.CurrentTime == position, "Wrong position after editing");
             Check(!player.IsPlaying, "Restored external track started playing");

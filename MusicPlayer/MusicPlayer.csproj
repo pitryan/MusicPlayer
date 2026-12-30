@@ -31,6 +31,7 @@
   <ItemGroup Condition="'$(Configuration)' == 'ScanPlayback' Or '$(ProfileScanPlayback)' == 'true'">
     <Compile Include="..\tools\ScanPlaybackProfile.cs" Link="ScanPlaybackProfile.cs" />
     <Compile Include="..\tools\LibraryUiProfile.cs" Link="LibraryUiProfile.cs" />
+    <Compile Include="..\tools\ArtworkProfile.cs" Link="ArtworkProfile.cs" />
   </ItemGroup>
 
   <ItemGroup>
