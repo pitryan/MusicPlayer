@@ -106,15 +106,15 @@ public static class Formatters
     /// yang hanya berisi 16 bit.
     /// </summary>
     public static bool IsSuspicious(QualityReport report, Track track) =>
-        AudioQuality.Describe(track).IsLossless
+        AudioQuality.IsLossless(track)
         && (report.Verdict is SourceVerdict.Upsampled or SourceVerdict.LikelyLossy or SourceVerdict.LimitedBandwidth
-            || (track.BitsPerSample >= 24 && !report.IsFloat && report.EffectiveBits is <= 16));
+            || report.HasPaddedBits(track.BitsPerSample));
 
     /// <summary>Kesimpulan pemeriksaan kualitas sumber, misalnya "Upsampled from 44.1 kHz" atau "True Hi-Res".</summary>
     public static string SourceVerdictText(QualityReport report, Track track)
     {
         // File lossy memang terpotong; spektrumnya tetap ditampilkan, tanpa "tuduhan"
-        if (!AudioQuality.Describe(track).IsLossless)
+        if (!AudioQuality.IsLossless(track))
             return "Lossy File";
 
         return report.Verdict switch
@@ -130,7 +130,7 @@ public static class Formatters
     /// <summary>Penjelasan dan buktinya: di mana suara berhenti, dan berapa bit yang benar-benar terpakai.</summary>
     public static string SourceDetailText(QualityReport report, Track track)
     {
-        bool lossless = AudioQuality.Describe(track).IsLossless;
+        bool lossless = AudioQuality.IsLossless(track);
         string cutoff = report.CutoffHz is { } hz ? Kilohertz(hz) : "";
         string sound = !lossless
             ? (cutoff.Length > 0 ? $"The encoded sound stops at {cutoff}." : "The encoded sound reaches the full range.")
@@ -149,7 +149,7 @@ public static class Formatters
         if (lossless && !report.IsFloat && report.EffectiveBits is { } used)
         {
             int declared = track.BitsPerSample > 0 ? track.BitsPerSample : report.ContainerBits;
-            bits = declared >= 24 && used <= 16
+            bits = report.HasPaddedBits(declared)
                 ? $"Only 16 of the {declared} bits carry sound."
                 : $"{Math.Min(used, declared)} bits used.";
         }

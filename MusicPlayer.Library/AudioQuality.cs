@@ -29,6 +29,10 @@ public static class AudioQuality
     private static readonly HashSet<string> LosslessCodecs =
         new(StringComparer.OrdinalIgnoreCase) { "FLAC", "WAV", "AIFF", "ALAC", "APE", "WV" };
 
+    // File .m4a bisa berisi AAC atau ALAC. ALAC hampir selalu di atas 700 kbps.
+    public static bool IsLossless(Track track) => LosslessCodecs.Contains(track.Codec)
+        || (track.BitrateKbps >= 700 && string.Equals(track.Codec, "M4A", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Golongan Hi-Res mengikuti definisi JEITA yang juga dipakai Sony: file lossless yang bit depth atau sample
     /// rate-nya melebihi CD/DAT (16-bit, 44,1/48 kHz), tanpa ada yang di bawah CD. Jadi 24-bit 44,1 kHz dan
@@ -37,9 +41,8 @@ public static class AudioQuality
     /// </summary>
     public static QualityInfo Describe(Track track)
     {
-        // File .m4a bisa berisi AAC (lossy) atau ALAC (lossless). ALAC hampir selalu di atas 700 kbps.
         bool isM4a = string.Equals(track.Codec, "M4A", StringComparison.OrdinalIgnoreCase);
-        bool lossless = LosslessCodecs.Contains(track.Codec) || (isM4a && track.BitrateKbps >= 700);
+        bool lossless = IsLossless(track);
         string codec = isM4a ? (lossless ? "ALAC" : "AAC") : track.Codec.ToUpperInvariant();
 
         if (!lossless)

@@ -1,7 +1,12 @@
 namespace MusicPlayer.Library;
 
 /// <summary>
-/// Ringkasan satu playlist untuk sidebar dan grid All Playlists. <see cref="CoverTrackPaths"/> berisi paling banyak
+/// Nama dan jenis untuk navigasi tanpa membaca lagu atau mengevaluasi aturan.
+/// </summary>
+public sealed record PlaylistHeader(long Id, string Name, bool IsSmart);
+
+/// <summary>
+/// Ringkasan satu playlist untuk grid All Playlists dan Device Sync. <see cref="CoverTrackPaths"/> berisi paling banyak
 /// 4 lagu dari album yang berbeda, untuk cover mozaik.
 /// </summary>
 public sealed record PlaylistSummary(

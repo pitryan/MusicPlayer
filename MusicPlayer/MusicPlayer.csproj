@@ -18,14 +18,19 @@
   </PropertyGroup>
 
   <!-- Profil terpisah dari paket AppMus dan dari output Debug/Release. -->
-  <PropertyGroup Condition="'$(Configuration)' == 'ScanPlayback'">
+  <PropertyGroup Condition="'$(ProfileScanPlayback)' == 'true'">
+    <OutputPath>bin\$(Platform)\$(Configuration)Profile\</OutputPath>
+    <IntermediateOutputPath>obj\$(Platform)\$(Configuration)Profile\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'ScanPlayback' Or '$(ProfileScanPlayback)' == 'true'">
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <EnableMsixTooling>false</EnableMsixTooling>
     <DefineConstants>$(DefineConstants);APPMUS_PROFILE_SCAN</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="'$(Configuration)' == 'ScanPlayback'">
+  <ItemGroup Condition="'$(Configuration)' == 'ScanPlayback' Or '$(ProfileScanPlayback)' == 'true'">
     <Compile Include="..\tools\ScanPlaybackProfile.cs" Link="ScanPlaybackProfile.cs" />
+    <Compile Include="..\tools\LibraryUiProfile.cs" Link="LibraryUiProfile.cs" />
   </ItemGroup>
 
   <ItemGroup>

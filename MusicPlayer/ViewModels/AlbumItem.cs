@@ -18,8 +18,6 @@ public sealed class AlbumItem : CoverItem
 
     public string Artist => Summary.DisplayArtist;
 
-    public string YearText => Summary.Year?.ToString() ?? "";
-
     /// <summary>
     /// Baris kedua di bawah judul. Biasanya nama artis; di halaman artis diganti tahun (dan jenis rilis), karena
     /// artisnya sudah jelas.

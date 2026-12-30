@@ -12,11 +12,11 @@ public sealed class QualityRow : CoverItem
     public QualityRow(Track track, QualityReport report)
     {
         Track = track;
-        Report = report;
+        Report = report.WithoutSpectrum();
         IsSuspicious = Formatters.IsSuspicious(report, track);
         VerdictText = Formatters.SourceVerdictText(report, track);
         // Bit tambalan disebut di kesimpulan, karena tidak terlihat di grafik
-        if (track.BitsPerSample >= 24 && !report.IsFloat && report.EffectiveBits is <= 16)
+        if (report.HasPaddedBits(track.BitsPerSample))
             VerdictText += " · only 16 bits used";
     }
 

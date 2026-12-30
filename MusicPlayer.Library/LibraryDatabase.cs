@@ -685,13 +685,27 @@ public sealed class LibraryDatabase
     /// Semua album, diurutkan per artis lalu tahun. Lagu tanpa nama album tidak ikut.
     /// Kalau genre diisi, hanya lagu bergenre itu yang dihitung.
     /// </summary>
-    public IReadOnlyList<AlbumSummary> GetAlbums(string? genre = null)
+    public IReadOnlyList<AlbumSummary> GetAlbums(string? genre = null) => ReadAlbums(genre, null);
+
+    private IReadOnlyList<AlbumSummary> ReadAlbums(string? genre, Track? match)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        string genreFilter = genre is null ? "" : "AND genre = $genre COLLATE NOCASE";
+        string filter = "";
         if (genre is not null)
+        {
+            filter = "AND genre = $genre COLLATE NOCASE";
             command.Parameters.AddWithValue("$genre", genre);
+        }
+        if (match is not null)
+        {
+            // Saring sebelum memberi nomor urut. Pencarian lama memakai OrdinalIgnoreCase,
+            // sedangkan NOCASE SQLite hanya mengabaikan perbedaan kapital ASCII.
+            connection.CreateCollation("ALBUM_MATCH", StringComparer.OrdinalIgnoreCase.Compare);
+            filter = "AND album = $album COLLATE ALBUM_MATCH AND coalesce(album_artist, artist, '') = $artist COLLATE ALBUM_MATCH";
+            command.Parameters.AddWithValue("$album", match.Album);
+            command.Parameters.AddWithValue("$artist", match.AlbumArtist ?? match.Artist ?? "");
+        }
         // Judul, artis, dan cover album diambil dari lagu pertamanya (disc dan nomor track terkecil).
         // "rn = 1" menandai lagu pertama itu di setiap album.
         command.CommandText = $"""
@@ -703,7 +717,7 @@ public sealed class LibraryDatabase
                            ORDER BY coalesce(disc_number, 1), coalesce(track_number, 999999), path
                        ) AS rn
                 FROM tracks
-                WHERE album IS NOT NULL {genreFilter}
+                WHERE album IS NOT NULL {filter}
             )
             SELECT max(CASE WHEN rn = 1 THEN album END),
                    max(CASE WHEN rn = 1 THEN album_key END),
@@ -898,17 +912,8 @@ public sealed class LibraryDatabase
     }
 
     /// <summary>Album tempat sebuah lagu berada (untuk menu "Go to Album"), atau null kalau lagunya tanpa album.</summary>
-    public AlbumSummary? FindAlbum(Track track)
-    {
-        if (track.Album is null)
-            return null;
-
-        // Kunci album sama seperti di GetAlbums: album artist, atau artis lagu kalau album artist kosong
-        string artist = track.AlbumArtist ?? track.Artist ?? "";
-        return GetAlbums().FirstOrDefault(a =>
-            string.Equals(a.Title, track.Album, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(a.Artist, artist, StringComparison.OrdinalIgnoreCase));
-    }
+    public AlbumSummary? FindAlbum(Track track) =>
+        track.Album is null ? null : ReadAlbums(null, track).FirstOrDefault();
 
     /// <summary>Lagu-lagu sebuah album, urut disc lalu nomor track.</summary>
     public IReadOnlyList<Track> GetAlbumTracks(string artist, string album)
@@ -1262,6 +1267,24 @@ public sealed class LibraryDatabase
         return r.Read() ? ReadQuality(r, withSpectrum: true) : null;
     }
 
+    private const string QualityMatch = """
+        q.path = t.path AND q.file_size = t.file_size AND q.modified_utc = t.modified_utc AND q.analyzer_version = $version
+        """;
+
+    /// <summary>Calon pemeriksaan, tanpa membaca kembali seluruh laporan yang sudah tersimpan.</summary>
+    public IReadOnlyList<Track> GetTracksWithoutQualityReport()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT {TrackColumnsT} FROM tracks t
+            WHERE NOT EXISTS (SELECT 1 FROM quality_reports q WHERE {QualityMatch})
+            {AlbumOrder}
+            """;
+        command.Parameters.AddWithValue("$version", QualityAnalyzer.Version);
+        return ReadTracks(command);
+    }
+
     /// <summary>
     /// Semua hasil yang masih berlaku untuk lagu di library (stempel file sama dengan isi database lagunya), per path.
     /// Tanpa spektrum, supaya ringan untuk ribuan lagu; spektrum satu lagu diambil lewat GetQualityReport.
@@ -1273,8 +1296,7 @@ public sealed class LibraryDatabase
         using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT {QualityColumns} FROM quality_reports q
-            JOIN tracks t ON t.path = q.path AND t.file_size = q.file_size AND t.modified_utc = q.modified_utc
-            WHERE q.analyzer_version = $version
+            JOIN tracks t ON {QualityMatch}
             """;
         command.Parameters.AddWithValue("$version", QualityAnalyzer.Version);
         using var r = command.ExecuteReader();
@@ -1366,6 +1388,34 @@ public sealed class LibraryDatabase
     }
 
     // ── Playlist ─────────────────────────────────────────────
+
+    /// <summary>Untuk sidebar dan Add to Playlist. Aturan rusak tetap menandai smart playlist, seperti GetPlaylists.</summary>
+    public IReadOnlyList<PlaylistHeader> GetPlaylistHeaders(bool regularOnly = false)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, name, rules IS NOT NULL FROM playlists
+            WHERE $regularOnly = 0 OR rules IS NULL
+            ORDER BY name COLLATE NOCASE, id
+            """;
+        command.Parameters.AddWithValue("$regularOnly", regularOnly);
+        using var reader = command.ExecuteReader();
+        var headers = new List<PlaylistHeader>();
+        while (reader.Read())
+            headers.Add(new PlaylistHeader(reader.GetInt64(0), reader.GetString(1), reader.GetBoolean(2)));
+        return headers;
+    }
+
+    public PlaylistHeader? GetPlaylistHeader(long id)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name, rules IS NOT NULL FROM playlists WHERE id = $id";
+        command.Parameters.AddWithValue("$id", id);
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? new PlaylistHeader(id, reader.GetString(0), reader.GetBoolean(1)) : null;
+    }
 
     /// <summary>
     /// Semua playlist, urut nama. Jumlah lagu, durasi, dan cover hanya menghitung lagu yang ada di library; isi yang

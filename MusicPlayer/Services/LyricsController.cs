@@ -69,9 +69,6 @@ public sealed class LyricsController
 
     public string ErrorMessage { get; private set; } = "";
 
-    /// <summary>Pencarian yang sedang berjalan. Hanya untuk tes.</summary>
-    internal Task LoadTask { get; private set; } = Task.CompletedTask;
-
     /// <summary>Tampilan lirik dibuka: lirik lagu sekarang dicari kalau belum.</summary>
     public void AddViewer()
     {
@@ -117,7 +114,7 @@ public sealed class LyricsController
         Cancel();
         _trackPath = null;
         if (_viewers > 0)
-            LoadTask = LoadAsync(track);
+            _ = LoadAsync(track);
         // Tanpa tampilan lirik yang terbuka, pencarian ditunda sampai panel lirik dibuka
     }
 
