@@ -15,7 +15,11 @@
     <InternalsVisibleTo Include="MusicPlayer.Audio.Tests" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(Configuration)' == 'ScanPlayback'">
+  <PropertyGroup Condition="'$(ProfileScanPlayback)' == 'true'">
+    <OutputPath>bin\$(Platform)\$(Configuration)Profile\</OutputPath>
+    <IntermediateOutputPath>obj\$(Platform)\$(Configuration)Profile\</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'ScanPlayback' Or '$(ProfileScanPlayback)' == 'true'">
     <InternalsVisibleTo Include="MusicPlayer" />
     <Compile Include="..\tools\ScanPlaybackAudio.cs" Link="ScanPlaybackAudio.cs" />
   </ItemGroup>

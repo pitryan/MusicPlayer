@@ -20,7 +20,7 @@ using NAudio.Wave;
 
 namespace MusicPlayer;
 
-// Hanya dikompilasi di konfigurasi ScanPlayback. Pakai navigasi dan kontrol yang sama dengan aplikasi.
+// Hanya untuk build profil ScanPlayback (termasuk Release dengan ProfileScanPlayback=true).
 public sealed partial class MainWindow
 {
     internal Page OpenScanPage(string tag)
@@ -30,7 +30,7 @@ public sealed partial class MainWindow
     }
 }
 
-internal static class ScanPlaybackProfile
+internal static partial class ScanPlaybackProfile
 {
     private const int Files = 4000;
     private static readonly bool RepeatScans = Array.IndexOf(Environment.GetCommandLineArgs(), "--repeat-scans") >= 0;
@@ -42,6 +42,13 @@ internal static class ScanPlaybackProfile
     {
         try
         {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--library-ui") >= 0)
+            {
+                File.WriteAllText(Log, $"Process {Environment.ProcessId}, library UI{Environment.NewLine}");
+                await VerifyLibraryUiAsync(window);
+                Write("PASS");
+                return;
+            }
             bool offlineSession = Array.IndexOf(Environment.GetCommandLineArgs(), "--offline-session") >= 0;
             bool largeSession = Array.IndexOf(Environment.GetCommandLineArgs(), "--large-session") >= 0;
             File.WriteAllText(Log, $"Process {Environment.ProcessId}, {(offlineSession ? 2 : Files)} files{Environment.NewLine}");

@@ -564,7 +564,7 @@ public sealed partial class MainWindow : Window
             NavView.MenuItems.Remove(item);
         _playlistMenuItems.Clear();
 
-        foreach (var playlist in App.Playlists.GetAll())
+        foreach (var playlist in App.Playlists.GetHeaders())
         {
             _playlistMenuItems.Add(new NavigationViewItem
             {

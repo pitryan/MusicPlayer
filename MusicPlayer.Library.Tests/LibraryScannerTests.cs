@@ -36,6 +36,39 @@ public sealed class LibraryScannerTests : IDisposable
     }
 
     [Fact]
+    public void FindAlbum_UsesTheFullSummaryOfOnlyTheMatchingArtistAndAlbum()
+    {
+        _database.AddFolder(_root);
+        Track Song(string name, int number) => new()
+        {
+            FilePath = Path.Combine(_root, name + ".flac"), FolderPath = _root, Artist = name,
+            AlbumArtist = "Élan", Album = "Été", Genre = "Pop", TrackNumber = number,
+            Duration = TimeSpan.FromSeconds(60 * number), Year = 2020 + number,
+            ModifiedUtcTicks = FirstModified.AddDays(number).Ticks
+        };
+        var first = Song("First", 1);
+        var second = Song("Second", 2) with { Genre = "Rock" };
+        var other = Song("Other", 1) with { AlbumArtist = null };
+        var anonymous = Song("Unknown", 1) with { Artist = null, AlbumArtist = null };
+        _database.UpsertTracks([second, other, anonymous, first, Song("Live", 1) with { Album = "Été Live" }]);
+
+        var all = _database.GetAlbums();
+        foreach (var track in new[] { first, second, other, anonymous })
+        {
+            var match = all.First(a => a.Artist == (track.AlbumArtist ?? track.Artist ?? "") && a.Title == track.Album);
+            Assert.Equal(match, _database.FindAlbum(track));
+        }
+        var found = _database.FindAlbum(second with { Album = "ÉTÉ", AlbumArtist = "élan" })!;
+        Assert.Equal(first.FilePath, found.CoverTrackPath);
+        Assert.Equal(2, found.TrackCount);
+        Assert.Equal(TimeSpan.FromMinutes(3), found.Duration);
+        Assert.Equal(2022, found.Year);
+        Assert.Null(_database.FindAlbum(first with { Album = null }));
+        Assert.Null(_database.FindAlbum(first with { AlbumArtist = "Missing" }));
+        Assert.Equal(second.FilePath, Assert.Single(_database.GetAlbums("Rock")).CoverTrackPath);
+    }
+
+    [Fact]
     public void Scan_TimingsCoverTheWholeScanWithAndWithoutTagReads()
     {
         string song = CopyFixture("first.flac", "Music", FirstModified);

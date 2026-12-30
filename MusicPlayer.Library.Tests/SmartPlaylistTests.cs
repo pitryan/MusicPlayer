@@ -208,6 +208,61 @@ public sealed class SmartPlaylistTests : IDisposable
     }
 
     [Fact]
+    public void Headers_KeepTheFullListOrderAndShowOnlyWritableTargetsEvenWithDamagedRules()
+    {
+        var database = LibraryIn(out var moved);
+        var service = new MusicPlayer.Services.PlaylistsService(database);
+        Assert.Empty(service.GetHeaders());
+        Assert.Null(service.Find(123));
+        var song = moved(Lemon);
+        database.UpsertTracks([song]);
+        long imported = service.CreateWith("Mix", [song, song])!.Value;
+        long smart = service.CreateSmart("mix", new(true, []));
+        long second = service.Create("Mix");
+        long broken = service.Create("Broken");
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database.DatabasePath }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE playlists SET rules = '{bad' WHERE id = $id";
+        command.Parameters.AddWithValue("$id", broken);
+        command.ExecuteNonQuery();
+
+        var full = service.GetAll();
+        Assert.Equal([broken, imported, smart, second], full.Select(p => p.Id));
+        Assert.Equal(full.Select(p => new PlaylistHeader(p.Id, p.Name, p.IsSmart)), service.GetHeaders());
+        Assert.Equal([imported, second], service.GetHeaders(regularOnly: true).Select(p => p.Id));
+        Assert.True(service.Find(broken)!.IsSmart);
+        Assert.Equal(0, full[0].TrackCount);
+        Assert.Equal(2, full[1].TrackCount);
+        Assert.Equal(song.Duration * 2, full[1].Duration);
+        Assert.Equal([song.FilePath], full[1].CoverTrackPaths);
+        Assert.Equal(1, full[2].TrackCount);
+
+        service.Rename(second, "A");
+        Assert.Equal(new PlaylistHeader(second, "A", false), service.Find(second));
+        Assert.Equal(second, service.GetHeaders()[0].Id);
+        service.Delete(second);
+        Assert.Null(service.Find(second));
+        Assert.Equal(imported, Assert.Single(service.GetHeaders(regularOnly: true)).Id);
+    }
+
+    [Fact]
+    public void HeadersAndLookup_DoNotReadTracksOrEvaluateSmartRules()
+    {
+        var database = LibraryIn(out _);
+        long smart = database.CreateSmartPlaylist("Smart", new(true, []), Now);
+        long regular = database.CreatePlaylist("Regular", Now);
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database.DatabasePath }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE tracks RENAME TO unavailable_tracks; ALTER TABLE playlist_items RENAME TO unavailable_items";
+        command.ExecuteNonQuery();
+        Assert.Equal([regular, smart], database.GetPlaylistHeaders().Select(p => p.Id));
+        Assert.Equal(regular, Assert.Single(database.GetPlaylistHeaders(regularOnly: true)).Id);
+        Assert.Equal(new PlaylistHeader(smart, "Smart", true), database.GetPlaylistHeader(smart));
+    }
+
+    [Fact]
     public void Database_FromBeforeSmartPlaylists_GetsTheRulesColumn()
     {
         string path = Path.Combine(_root, "library.db");

@@ -2,35 +2,30 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
+using MusicPlayer.Services;
 using MusicPlayer.ViewModels;
-using Windows.Foundation;
 
 namespace MusicPlayer.Pages;
 
 /// <summary>Hasil pemeriksaan kualitas sumber seluruh library, dan tombol untuk memeriksa yang belum.</summary>
 public sealed partial class QualityPage : Page
 {
-    private readonly ObservableCollection<QualityRow> _rows = [];
-    private Dictionary<string, Track> _tracks = new(StringComparer.OrdinalIgnoreCase);
-    private Dictionary<string, QualityReport> _reports = new(StringComparer.OrdinalIgnoreCase);
-
-    // SelectorBar sudah memicu SelectionChanged saat XAML-nya dibangun, sebelum halaman siap
-    private bool _ready;
-
-    // Lagu lossless yang belum diperiksa (dihitung ShowSummary)
-    private int _pending;
+    private ObservableCollection<QualityRow> _rows = [];
+    private readonly Dictionary<string, int> _indices = new(StringComparer.OrdinalIgnoreCase);
+    private QualityResults? _results;
+    private Dictionary<string, (Track Track, QualityReport Report)>? _loading;
 
     public QualityPage()
     {
         InitializeComponent();
         Animations.AttachVisibilityFade(DetailPanel);
-        QualityList.ItemsSource = _rows;
     }
 
     private bool ShowAll => FilterTabs.SelectedItem == AllTab;
@@ -38,11 +33,10 @@ public sealed partial class QualityPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        _ready = true;
-        Load();
         App.QualityChecks.Checked += QualityChecks_Checked;
         App.QualityChecks.ScanProgressChanged += QualityChecks_ScanProgressChanged;
-        ShowScanState();
+        App.TagEdits.LibraryChanged += Library_Changed;
+        _ = LoadAsync();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -50,53 +44,102 @@ public sealed partial class QualityPage : Page
         base.OnNavigatedFrom(e);
         App.QualityChecks.Checked -= QualityChecks_Checked;
         App.QualityChecks.ScanProgressChanged -= QualityChecks_ScanProgressChanged;
+        App.TagEdits.LibraryChanged -= Library_Changed;
+        _loading = null;
+        _results = null;
+        QualityList.ItemsSource = null;
+        _rows = [];
+        _indices.Clear();
     }
 
-    private void Load()
-    {
-        _tracks = App.Database.GetTracks().ToDictionary(t => t.FilePath, StringComparer.OrdinalIgnoreCase);
-        _reports = new Dictionary<string, QualityReport>(App.Database.GetQualityReports(), StringComparer.OrdinalIgnoreCase);
+    private void Library_Changed(object? sender, EventArgs e) => _ = LoadAsync();
 
-        _rows.Clear();
-        // Urutan library (artis album, album, disc, nomor track), seperti halaman Songs
-        foreach (var track in _tracks.Values)
+    private async Task LoadAsync()
+    {
+        if (_loading is not null)
+            return;
+        // Pemeriksaan yang sudah berjalan boleh menyelesaikan lagu selama pembacaan database.
+        var updates = _loading = new(StringComparer.OrdinalIgnoreCase);
+        if (_results is null)
         {
-            if (_reports.TryGetValue(track.FilePath, out var report) && Matches(track, report))
-                _rows.Add(new QualityRow(track, report));
+            EmptyText.Text = "Loading results…";
+            EmptyText.Visibility = Visibility.Visible;
         }
-        DetailPanel.Visibility = Visibility.Collapsed;
-        ShowSummary();
+        ShowScanState();
+        try
+        {
+            QualityResults results;
+            int version;
+            do
+            {
+                version = App.TagEdits.Version;
+                results = await Task.Run(() => new QualityResults(App.Database.GetTracks(), App.Database.GetQualityReports()));
+                if (_loading != updates)
+                    return;
+            }
+            while (version != App.TagEdits.Version);
+            foreach (var (track, report) in updates.Values)
+                results.Update(track, report);
+            _results = results;
+            RebuildRows();
+        }
+        catch (Exception ex)
+        {
+            if (_loading != updates)
+                return;
+            _results = null;
+            QualityList.ItemsSource = null;
+            _rows = [];
+            _indices.Clear();
+            SummaryText.Text = "";
+            DetailPanel.Visibility = Visibility.Collapsed;
+            EmptyText.Text = $"Couldn't load the results. {ex.Message}";
+            EmptyText.Visibility = Visibility.Visible;
+        }
+        _loading = null;
+        ShowScanState();
     }
 
-    private bool Matches(Track track, QualityReport report) => ShowAll || Formatters.IsSuspicious(report, track);
-
-    /// <summary>Contoh: "640 songs checked · 12 upsampled · 3 likely from lossy · 1 with unused bits · 85 not checked yet".</summary>
-    private void ShowSummary()
+    private void RebuildRows()
     {
-        var checkedPairs = _reports
-            .Where(r => _tracks.ContainsKey(r.Key))
-            .Select(r => (Track: _tracks[r.Key], Report: r.Value))
-            .Where(p => AudioQuality.Describe(p.Track).IsLossless)
-            .ToList();
-        int upsampled = checkedPairs.Count(p => p.Report.Verdict == SourceVerdict.Upsampled);
-        int lossy = checkedPairs.Count(p => p.Report.Verdict is SourceVerdict.LikelyLossy or SourceVerdict.LimitedBandwidth);
-        int padded = checkedPairs.Count(p => p.Track.BitsPerSample >= 24 && !p.Report.IsFloat && p.Report.EffectiveBits is <= 16);
-        int pending = _tracks.Values.Count(t => AudioQuality.Describe(t).IsLossless && !_reports.ContainsKey(t.FilePath));
-        _pending = pending;
+        if (_results is null)
+            return;
 
-        var parts = new List<string> { $"{Formatters.Count(checkedPairs.Count, "song")} checked" };
-        if (upsampled > 0)
-            parts.Add($"{upsampled} upsampled");
-        if (lossy > 0)
-            parts.Add($"{lossy} likely from lossy");
-        if (padded > 0)
-            parts.Add($"{padded} with unused bits");
-        if (pending > 0)
-            parts.Add($"{pending} not checked yet");
+        string? selected = (QualityList.SelectedItem as QualityRow)?.Track.FilePath;
+        bool all = ShowAll;
+        var rows = new ObservableCollection<QualityRow>();
+        _indices.Clear();
+        foreach (var (track, report) in _results.CheckedSongs)
+        {
+            if (all || Formatters.IsSuspicious(report, track))
+            {
+                _indices[track.FilePath] = rows.Count;
+                rows.Add(new QualityRow(track, report));
+            }
+        }
+        QualityList.ItemsSource = _rows = rows;
+        if (selected is not null && _indices.TryGetValue(selected, out int index))
+            QualityList.SelectedIndex = index;
+        else
+            DetailPanel.Visibility = Visibility.Collapsed;
+        ShowSummary(_results);
+    }
+
+    private void ShowSummary(QualityResults results)
+    {
+        var parts = new List<string> { $"{Formatters.Count(results.CheckedCount, "song")} checked" };
+        if (results.Upsampled > 0)
+            parts.Add($"{results.Upsampled} upsampled");
+        if (results.Lossy > 0)
+            parts.Add($"{results.Lossy} likely from lossy");
+        if (results.Padded > 0)
+            parts.Add($"{results.Padded} with unused bits");
+        if (results.Pending > 0)
+            parts.Add($"{results.Pending} not checked yet");
         SummaryText.Text = string.Join(" · ", parts);
 
         EmptyText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = checkedPairs.Count == 0
+        EmptyText.Text = results.CheckedCount == 0
             ? "No songs have been checked yet. Click Check Library to check your lossless songs in the background."
             : ShowAll ? "No checked songs." : "Nothing suspicious so far.";
     }
@@ -107,10 +150,14 @@ public sealed partial class QualityPage : Page
         bool scanning = checks.IsScanning;
         ScanRing.IsActive = scanning;
         ScanRing.Visibility = scanning ? Visibility.Visible : Visibility.Collapsed;
-        ScanButton.Content = scanning ? "Stop" : "Check Library";
-        ScanText.Text = scanning
-            ? $"Checking {Math.Min(checks.ScanDone + 1, checks.ScanTotal)} of {checks.ScanTotal}…"
-            : _pending == 0 && _reports.Count > 0 ? "All lossless songs are checked." : "";
+        ScanButton.Content = scanning ? "Stop" : _results is null && _loading is null ? "Retry" : "Check Library";
+        ScanButton.IsEnabled = scanning || _loading is null;
+        if (scanning)
+            ScanText.Text = checks.ScanTotal == 0 ? "Preparing…" : $"Checking {Math.Min(checks.ScanDone + 1, checks.ScanTotal)} of {checks.ScanTotal}…";
+        else if (_results is { Pending: 0, CheckedCount: > 0 })
+            ScanText.Text = "All lossless songs are checked.";
+        else
+            ScanText.Text = checks.ScanFailed > 0 ? $"Couldn't check {Formatters.Count(checks.ScanFailed, "song")}." : "";
     }
 
     private async void Scan_Click(object sender, RoutedEventArgs e)
@@ -120,41 +167,63 @@ public sealed partial class QualityPage : Page
             App.QualityChecks.StopScan();
             return;
         }
-        await App.QualityChecks.ScanLibraryAsync();
+        if (_results is null)
+        {
+            await LoadAsync();
+            return;
+        }
+        try
+        {
+            await App.QualityChecks.ScanLibraryAsync();
+        }
+        catch (Exception)
+        {
+            ScanText.Text = "Couldn't check the library. Try again.";
+        }
     }
 
     private void QualityChecks_ScanProgressChanged(object? sender, EventArgs e) => ShowScanState();
 
-    /// <summary>Satu lagu selesai diperiksa (dari sini atau dari popup badge): barisnya ditambah atau diperbarui.</summary>
-    private void QualityChecks_Checked(object? sender, Track track)
+    private void QualityChecks_Checked(object? sender, (Track Track, QualityReport Report) result)
     {
-        if (App.QualityChecks.Cached(track) is not { } report)
+        var (track, report) = result;
+        if (_loading is not null)
+        {
+            _loading[track.FilePath] = result;
+            return;
+        }
+        if (_results is null || !_results.Update(track, report))
             return;
 
-        _tracks[track.FilePath] = track;
-        _reports[track.FilePath] = report with { Spectrum = [] };
-
-        int index = -1;
-        for (int i = 0; i < _rows.Count; i++)
+        bool visible = ShowAll || Formatters.IsSuspicious(report, track);
+        if (_indices.TryGetValue(track.FilePath, out int index))
         {
-            if (string.Equals(_rows[i].Track.FilePath, track.FilePath, StringComparison.OrdinalIgnoreCase))
+            if (visible)
             {
-                index = i;
-                break;
+                bool selected = QualityList.SelectedIndex == index;
+                _rows[index] = new QualityRow(track, report);
+                if (selected)
+                    QualityList.SelectedItem = _rows[index];
+            }
+            else
+            {
+                _rows.RemoveAt(index);
+                _indices.Remove(track.FilePath);
+                for (int i = index; i < _rows.Count; i++)
+                    _indices[_rows[i].Track.FilePath] = i;
             }
         }
-        if (index >= 0)
-            _rows.RemoveAt(index);
-        if (Matches(track, report))
-            _rows.Insert(index >= 0 ? index : _rows.Count, new QualityRow(track, report));
-        ShowSummary();
+        else if (visible)
+        {
+            _indices[track.FilePath] = _rows.Count;
+            _rows.Add(new QualityRow(track, report));
+        }
+        ShowSummary(_results);
+        ShowScanState();
     }
 
-    private void FilterTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        if (_ready)
-            Load();
-    }
+    private void FilterTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) =>
+        RebuildRows();
 
     private void QualityList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -165,13 +234,15 @@ public sealed partial class QualityPage : Page
         }
 
         // Daftar hanya memuat ringkasan; spektrum lengkap diambil dari database saat dipilih
-        var report = App.QualityChecks.Cached(row.Track) ?? row.Report;
+        var report = App.QualityChecks.Cached(row.Track);
         DetailPanel.Visibility = Visibility.Visible;
         DetailTitleText.Text = $"{row.Title} — {row.Track.DisplayArtist}";
         DetailFormatText.Text = row.FormatText;
         DetailVerdictText.Text = row.VerdictText;
-        DetailText.Text = Formatters.SourceDetailText(report, row.Track);
-        DetailChart.Show(report);
+        DetailText.Text = Formatters.SourceDetailText(report ?? row.Report, row.Track);
+        DetailChart.Visibility = report is null ? Visibility.Collapsed : Visibility.Visible;
+        if (report is not null)
+            DetailChart.Show(report);
     }
 
     private void QualityList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)

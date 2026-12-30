@@ -56,8 +56,6 @@ public sealed partial class LibraryHealthPage : Page, IUnsavedChanges
     // Bagian yang diisi scan folder musik
     private IEnumerable<HealthSection> ScanSections => [LargeCoversSection, PaddingSection, ImagesSection, LyricsSection, LeftoversSection];
 
-    private IEnumerable<HealthSection> Sections => ScanSections.Append(CreditsSection);
-
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);

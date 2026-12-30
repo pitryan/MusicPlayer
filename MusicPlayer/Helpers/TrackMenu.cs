@@ -27,6 +27,13 @@ public static class TrackMenu
         if (index < 0 || index >= list.Count)
             return;
 
+        var menu = CreateForTrack(list, index, goToAlbum, goToArtist, removeFromPlaylist);
+        menu.ShowAt(target, position);
+    }
+
+    internal static MenuFlyout CreateForTrack(IReadOnlyList<Track> list, int index,
+        bool goToAlbum = true, bool goToArtist = true, Action? removeFromPlaylist = null)
+    {
         var track = list[index];
         var menu = new MenuFlyout();
         menu.Items.Add(CreateItem("Play", "\uE768", () => App.Playback.PlayQueue(list, index)));
@@ -41,7 +48,7 @@ public static class TrackMenu
         AddArtworkItem(menu, [track]);
         // Lirik, cara baca, dan terjemahan, ditulis manual
         menu.Items.Add(CreateItem("Edit Lyrics…", "\uE70F", () => App.MainWindow.ShowPage(typeof(LyricsEditorPage), track)));
-        menu.ShowAt(target, position);
+        return menu;
     }
 
     /// <summary>
@@ -95,7 +102,7 @@ public static class TrackMenu
         submenu.Items.Add(CreateItem("New Playlist…", "\uE710", () => _ = CreatePlaylistAsync(tracks, suggestedName)));
 
         // Smart playlist tidak ikut: isinya ditentukan aturannya
-        var playlists = App.Playlists.GetAll().Where(p => !p.IsSmart).ToList();
+        var playlists = App.Playlists.GetHeaders(regularOnly: true);
         if (playlists.Count > 0)
             submenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var playlist in playlists)
@@ -105,7 +112,7 @@ public static class TrackMenu
     }
 
     /// <summary>Lagu yang sudah ada di playlist itu ditanyakan dulu: tetap ditambahkan, atau dilewati.</summary>
-    public static async Task AddToPlaylistAsync(PlaylistSummary playlist, IReadOnlyList<Track> tracks)
+    public static async Task AddToPlaylistAsync(PlaylistHeader playlist, IReadOnlyList<Track> tracks)
     {
         if (!await PlaylistFiles.EnsureInLibraryAsync(tracks))
             return;

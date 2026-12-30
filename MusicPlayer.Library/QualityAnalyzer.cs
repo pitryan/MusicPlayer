@@ -35,7 +35,12 @@ public sealed record QualityReport(
     IReadOnlyList<SpectrumPoint> Spectrum)
 {
     /// <summary>Wadah 24-bit (atau lebih) yang hanya memakai 16 bit: 8 bit bawahnya selalu nol.</summary>
-    public bool BitDepthPadded => !IsFloat && ContainerBits >= 24 && EffectiveBits is <= 16;
+    public bool BitDepthPadded => HasPaddedBits(ContainerBits);
+
+    // Decoder bisa mengeluarkan sampel 32-bit untuk file 16 atau 24-bit.
+    public bool HasPaddedBits(int declaredBits) => !IsFloat && declaredBits >= 24 && EffectiveBits is <= 16;
+
+    public QualityReport WithoutSpectrum() => Spectrum.Count == 0 ? this : this with { Spectrum = [] };
 }
 
 /// <summary>

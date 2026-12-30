@@ -20,7 +20,9 @@ public sealed class PlaylistsService
 
     public IReadOnlyList<PlaylistSummary> GetAll() => _database.GetPlaylists();
 
-    public PlaylistSummary? Find(long id) => GetAll().FirstOrDefault(p => p.Id == id);
+    public IReadOnlyList<PlaylistHeader> GetHeaders(bool regularOnly = false) => _database.GetPlaylistHeaders(regularOnly);
+
+    public PlaylistHeader? Find(long id) => _database.GetPlaylistHeader(id);
 
     public IReadOnlyList<PlaylistEntry> GetEntries(long id) => _database.GetPlaylistEntries(id);
 
