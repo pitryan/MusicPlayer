@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
@@ -42,10 +41,13 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
     // Resolusi asli, format, dan ukuran file cover sekarang; null kalau lagunya belum punya cover
     private string? _currentQuality;
     private string? _artworkProblem;
-    private int _shapeVersion;
+    private CoverShape _appliedShape;
+    private bool _showCurrent = true;
+    private int _currentVersion;
+    private readonly string _defaultMessage;
     private bool _settingShape;
     private CancellationTokenSource? _searchCts;
-    private CancellationTokenSource? _downloadCts;
+    private CancellationTokenSource? _previewCts;
     private bool _saving;
 
     public ArtworkPage()
@@ -53,6 +55,7 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
         InitializeComponent();
         Animations.AttachVisibilityFade(ShapePanel);
         ResultsGrid.ItemsSource = _results;
+        _defaultMessage = MessageText.Text;
     }
 
     /// <summary>Cover baru sudah dipilih (dari file atau MusicBrainz) tapi belum disimpan.</summary>
@@ -60,12 +63,22 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
 
     public bool IsSaving => _saving;
 
+    private bool CanSave => HasUnsavedChanges && _previewCts is null && _request is { Tracks.Count: > 0 };
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
         _request = e.Parameter as ArtworkRequest;
         if (_request is not { Tracks.Count: > 0 } request)
+        {
+            _request = null;
+            SetEditorEnabled(false);
+            TitleText.Text = "No songs selected";
+            MessageText.Text = "Return to the library and choose a song or album.";
             return;
+        }
+
+        SetEditorEnabled(true);
 
         var first = request.Tracks[0];
         string albumArtist = first.AlbumArtist ?? first.DisplayArtist;
@@ -83,12 +96,15 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        _request = null;
+        _currentVersion++;
         _searchCts?.Cancel();
-        _downloadCts?.Cancel();
+        _previewCts?.Cancel();
     }
 
     private async Task ShowCurrentAsync(Track track)
     {
+        int version = ++_currentVersion;
         // Dibaca langsung dari file, bukan lewat CoverCache: resolusi aslinya ada di file gambarnya, sedangkan pratinjau
         // hanya didekode selebar PreviewPixels
         var (data, problem) = await Task.Run(() =>
@@ -102,10 +118,14 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
             }
             return (bytes, error);
         });
+        if (version != _currentVersion)
+            return;
         var current = data is null ? null : await CoverImageLoader.FromBytesAsync(data, PreviewPixels);
+        if (version != _currentVersion)
+            return;
         _artworkProblem = problem;
         _currentQuality = current is null ? null : Formatters.ImageQuality(data!);
-        if (_newCover is not null)
+        if (!_showCurrent)
         {
             // Sudah ada cover baru yang dipilih selama cover lama dimuat: pratinjaunya tetap, hanya keterangannya ditambah
             SetPreviewSize(PreviewSize.Text);
@@ -144,23 +164,35 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
 
     private async Task SearchAsync()
     {
+        if (_saving || _request is null)
+            return;
         _searchCts?.Cancel();
-        var cts = _searchCts = new CancellationTokenSource();
+        _searchCts = null;
+        // Hasil pencarian lama akan hilang. Jangan terapkan unduhan yang belum menjadi pratinjau.
+        if (ResultsGrid.SelectedItem is ArtworkItem && _sourceCover is null && _previewCts is { } download)
+        {
+            download.Cancel();
+            EndPreview(download);
+            PreviewCaption.Text = "Choose artwork to preview.";
+        }
         _results.Clear();
 
         string album = AlbumBox.Text.Trim();
         string artist = ArtistBox.Text.Trim();
         if (album.Length == 0)
         {
+            SetBusy(SearchRing, false);
             SearchStatus.Text = "Type an album title to search MusicBrainz.";
             return;
         }
 
+        using var cts = _searchCts = new CancellationTokenSource();
         SearchStatus.Text = "Searching MusicBrainz…";
         SetBusy(SearchRing, true);
         try
         {
             var releases = await App.MusicBrainz.SearchReleasesAsync(album, artist, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
             var items = ArtworkCandidate.From(releases).Select(c => new ArtworkItem(c)).ToList();
             foreach (var item in items)
                 _results.Add(item);
@@ -173,7 +205,7 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
                 await gate.WaitAsync(cts.Token);
                 try
                 {
-                    if (!await item.LoadThumbnailAsync(cts.Token))
+                    if (!await item.LoadThumbnailAsync(cts.Token) && !cts.IsCancellationRequested)
                         _results.Remove(item);
                 }
                 catch (Exception) when (!cts.IsCancellationRequested)
@@ -186,11 +218,12 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
                 }
             }));
 
+            cts.Token.ThrowIfCancellationRequested();
             SearchStatus.Text = _results.Count == 0
                 ? "No artwork found on MusicBrainz. Try a different album title or artist."
                 : $"{Formatters.Count(_results.Count, "cover")} from MusicBrainz (Cover Art Archive). Click one to preview it.";
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        catch (Exception) when (cts.IsCancellationRequested)
         {
             return;
         }
@@ -200,175 +233,211 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
         }
         finally
         {
-            if (!cts.IsCancellationRequested)
+            if (_searchCts == cts)
+            {
+                _searchCts = null;
                 SetBusy(SearchRing, false);
+            }
         }
     }
 
     private async void ResultsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ResultsGrid.SelectedItem is not ArtworkItem item)
+        if (_saving || _request is null || ResultsGrid.SelectedItem is not ArtworkItem item)
             return;
 
-        _downloadCts?.Cancel();
-        var cts = _downloadCts = new CancellationTokenSource();
-        PreviewCaption.Text = "Downloading artwork…";
-        SetPreviewSize("");
-        ShapePanel.Visibility = Visibility.Collapsed;
-        SetBusy(PreviewRing, true);
-        try
-        {
-            byte[]? bytes = await App.MusicBrainz.GetFrontCoverAsync(item.Candidate.ReleaseId, EmbedSize, cts.Token)
-                ?? await App.MusicBrainz.GetFrontCoverAsync(item.Candidate.ReleaseId, FallbackSize, cts.Token);
-            if (cts.IsCancellationRequested)
-                return;
-            var image = bytes is null ? null : await CoverImageLoader.FromBytesAsync(bytes, PreviewPixels);
-            if (bytes is null || image is null)
-            {
-                PreviewCaption.Text = "Couldn't download this artwork. Choose another one.";
-                return;
-            }
-
-            string source = item.Detail.Length > 0 ? $"{item.Title} ({item.Detail})" : item.Title;
-            SetNewCover(new TagPicture(TagLib.PictureType.FrontCover, "image/jpeg", bytes), image, $"From MusicBrainz: {source}");
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            PreviewCaption.Text = $"Couldn't download the artwork: {ex.Message}";
-        }
-        finally
-        {
-            if (!cts.IsCancellationRequested)
-                SetBusy(PreviewRing, false);
-        }
+        string source = item.Detail.Length > 0 ? $"{item.Title} ({item.Detail})" : item.Title;
+        await PreviewAsync(async token =>
+            await App.MusicBrainz.GetFrontCoverAsync(item.Candidate.ReleaseId, EmbedSize, token)
+            ?? await App.MusicBrainz.GetFrontCoverAsync(item.Candidate.ReleaseId, FallbackSize, token),
+            $"From MusicBrainz: {source}", "Downloading artwork…",
+            "Couldn't download this artwork. Choose another one.");
     }
-
-    // ── File ─────────────────────────────────────────────────
 
     private async void ChooseFile_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
-        picker.FileTypeFilter.Add(".jpg");
-        picker.FileTypeFilter.Add(".jpeg");
-        picker.FileTypeFilter.Add(".png");
-        // Picker di aplikasi WinUI 3 desktop harus dikaitkan ke jendela pemiliknya
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindow));
-
-        var file = await picker.PickSingleFileAsync();
-        if (file is null)
+        if (_saving || _request is not { } request)
             return;
-
-        byte[] data = await File.ReadAllBytesAsync(file.Path);
-        string mime = Path.GetExtension(file.Path).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-        var image = await CoverImageLoader.FromBytesAsync(data, PreviewPixels);
-        if (image is null)
+        try
         {
-            PreviewCaption.Text = $"\"{file.Name}\" isn't an image this app can read. Choose a JPEG or PNG file.";
-            // Pratinjau masih cover sekarang: ukurannya pindah ke barisnya sendiri, supaya tidak terbaca sebagai ukuran file ini
-            if (_newCover is null)
-                SetPreviewSize("");
-            return;
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+            picker.FileTypeFilter.Add(".jpg");
+            picker.FileTypeFilter.Add(".jpeg");
+            picker.FileTypeFilter.Add(".png");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindow));
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is not null && ReferenceEquals(request, _request) && !_saving)
+                await PreviewFileAsync(file.Path);
         }
-
-        _downloadCts?.Cancel();
-        ResultsGrid.SelectedItem = null;
-        SetNewCover(new TagPicture(TagLib.PictureType.FrontCover, mime, data), image, $"From file: {file.Name}");
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(request, _request))
+                MessageText.Text = $"Couldn't open the image: {ex.Message}";
+        }
     }
 
-    private void SetNewCover(TagPicture cover, ImageSource image, string caption)
+    internal Task PreviewFileAsync(string path)
     {
-        _sourceCover = cover;
-        _newCover = cover;
-        _shapeVersion++;
-        PreviewImage.Source = image;
-        PreviewCaption.Text = caption;
-        ShowSize(cover);
-
-        // Pilihan bentuk hanya untuk cover yang tidak persegi, dan selalu mulai dari "apa adanya"
-        var size = ImageInfo.Dimensions(cover.Data);
-        ShapePanel.Visibility = size is { } d && !ImageInfo.IsSquare(d.Width, d.Height) ? Visibility.Visible : Visibility.Collapsed;
-        _settingShape = true;
-        ShapeChoice.SelectedIndex = (int)CoverShape.Original;
-        _settingShape = false;
-        SaveButton.IsEnabled = !_saving;
+        if (_saving || _request is null)
+            return Task.CompletedTask;
+        ResultsGrid.SelectedItem = null;
+        string name = Path.GetFileName(path);
+        return PreviewAsync(async token => await File.ReadAllBytesAsync(path, token), $"From file: {name}",
+            "Reading artwork…", $"\"{name}\" couldn't be read. Choose a JPEG or PNG file.");
     }
 
-    /// <summary>Ukuran piksel dan format (dari header gambarnya) serta ukuran file cover yang dipilih.</summary>
-    // Cover yang terlalu besar untuk FLAC disebutkan: saat disimpan, TagEditService mengecilkannya (lihat CoverLimits)
+    // File, unduhan dan perubahan bentuk berbagi satu pratinjau. Hanya permintaan
+    // terakhir yang boleh mengganti gambar, mematikan indikator atau membuka Save.
+    private CancellationTokenSource BeginPreview()
+    {
+        var previous = _previewCts;
+        var current = _previewCts = new CancellationTokenSource();
+        previous?.Cancel();
+        SaveButton.IsEnabled = false;
+        SetBusy(PreviewRing, true);
+        MessageText.Text = _defaultMessage;
+        return current;
+    }
+
+    private void EndPreview(CancellationTokenSource current)
+    {
+        if (_previewCts != current)
+            return;
+        _previewCts = null;
+        SetBusy(PreviewRing, false);
+        SaveButton.IsEnabled = CanSave;
+    }
+
+    private async Task PreviewAsync(Func<CancellationToken, Task<byte[]?>> load, string caption,
+        string loading, string failure)
+    {
+        using var cts = BeginPreview();
+        _showCurrent = false;
+        _sourceCover = _newCover = null;
+        PreviewImage.Source = null;
+        PreviewCaption.Text = loading;
+        SetPreviewSize("");
+        ShapePanel.Visibility = Visibility.Collapsed;
+        try
+        {
+            byte[]? bytes = await load(cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            // Gunakan jenis gambar sebenarnya, termasuk ketika ekstensi file tidak sesuai.
+            string? mime = bytes is null ? null : ImageInfo.Format(bytes) switch
+            {
+                "PNG" => "image/png",
+                "JPEG" => "image/jpeg",
+                _ => null
+            };
+            var image = bytes is null || mime is null ? null : await CoverImageLoader.FromBytesAsync(bytes, PreviewPixels);
+            cts.Token.ThrowIfCancellationRequested();
+            if (bytes is null || mime is null || image is null)
+            {
+                PreviewCaption.Text = failure;
+                return;
+            }
+            _sourceCover = _newCover = new TagPicture(TagLib.PictureType.FrontCover, mime, bytes);
+            PreviewImage.Source = image;
+            PreviewCaption.Text = caption;
+            ShowSize(_newCover);
+            ResetShape(CoverShape.Original);
+            if (ImageInfo.Dimensions(bytes) is { } size && !ImageInfo.IsSquare(size.Width, size.Height))
+                ShapePanel.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested)
+                PreviewCaption.Text = $"{failure} {ex.Message}";
+        }
+        finally
+        {
+            if (_previewCts == cts && _newCover is null)
+                ResultsGrid.SelectedItem = null; // boleh langsung mencoba pilihan yang sama lagi
+            EndPreview(cts);
+        }
+    }
+
+    private void ResetShape(CoverShape shape)
+    {
+        _appliedShape = shape;
+        _settingShape = true;
+        ShapeChoice.SelectedIndex = (int)shape;
+        _settingShape = false;
+    }
+
     private void ShowSize(TagPicture cover) => SetPreviewSize(Formatters.ImageQuality(cover.Data)
-        + (cover.Data.Length > CoverLimits.PictureTargetBytes && _request.Tracks.Any(t => CoverLimits.IsFlac(t.FilePath))
+        + (cover.Data.Length > CoverLimits.PictureTargetBytes && _request?.Tracks.Any(t => CoverLimits.IsFlac(t.FilePath)) == true
             ? " · Saved as a smaller JPEG (under 3 MB), so Windows can play the songs"
             : ""));
 
-    /// <summary>Keep original, Crop to square, atau Fit in square: pratinjau dan yang akan ditanam ikut berganti.</summary>
     private async void ShapeChoice_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_settingShape || _sourceCover is not { } source || ShapeChoice.SelectedIndex < 0)
+        if (_saving || _settingShape || _request is null || _sourceCover is not { } source || ShapeChoice.SelectedIndex < 0)
             return;
 
         var shape = (CoverShape)ShapeChoice.SelectedIndex;
-        int version = ++_shapeVersion;
-        SaveButton.IsEnabled = false;
-        SetBusy(PreviewRing, true);
+        using var cts = BeginPreview();
         try
         {
             var reshaped = await CoverReshaper.ReshapeAsync(source, shape);
+            cts.Token.ThrowIfCancellationRequested();
             var image = await CoverImageLoader.FromBytesAsync(reshaped.Data, PreviewPixels);
-            if (version != _shapeVersion)
-                return; // cover atau pilihan lain sudah dipilih selama gambar ini diproses
+            cts.Token.ThrowIfCancellationRequested();
             if (image is null)
                 throw new InvalidOperationException("the result couldn't be read back");
 
             _newCover = reshaped;
+            _appliedShape = shape;
             PreviewImage.Source = image;
             ShowSize(reshaped);
         }
         catch (Exception ex)
         {
-            if (version != _shapeVersion)
-                return;
-            MessageText.Text = $"Couldn't make the artwork square: {ex.Message}. The original will be saved.";
-            _newCover = source;
-            _settingShape = true;
-            ShapeChoice.SelectedIndex = (int)CoverShape.Original;
-            _settingShape = false;
+            if (!cts.IsCancellationRequested)
+            {
+                // Pertahankan gambar yang masih terlihat beserta pilihan bentuknya.
+                ResetShape(_appliedShape);
+                MessageText.Text = $"Couldn't change the artwork shape: {ex.Message}";
+            }
         }
         finally
         {
-            if (version == _shapeVersion)
-            {
-                SetBusy(PreviewRing, false);
-                SaveButton.IsEnabled = _newCover is not null && !_saving;
-            }
+            EndPreview(cts);
         }
     }
 
     // ── Simpan ───────────────────────────────────────────────
 
+    private void SetEditorEnabled(bool enabled)
+    {
+        ChooseButton.IsEnabled = ShapeChoice.IsEnabled = ResultsGrid.IsEnabled = enabled;
+        ArtistBox.IsEnabled = AlbumBox.IsEnabled = SearchButton.IsEnabled = enabled;
+        SaveButton.IsEnabled = enabled && CanSave;
+    }
+
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_saving || _newCover is null || _request is null)
+        if (!CanSave || _newCover is not { } cover || _request is not { } request)
             return;
 
         _saving = true;
-        SaveButton.IsEnabled = false;
+        SetEditorEnabled(false);
         CancelButton.IsEnabled = false;
         SetBusy(SavingRing, true);
         try
         {
-            var paths = _request.Tracks.Select(t => t.FilePath).ToList();
+            var paths = request.Tracks.Select(t => t.FilePath).ToList();
             // Hanya cover depan: informasi lagu dan gambar lain di file tidak disentuh
-            var cover = _newCover;
-            var result = await App.TagEdits.SaveAsync(paths, new Dictionary<string, string>(), [cover], frontCoverOnly: true);
+            var result = await App.TagEdits.SaveAsync(paths, new Dictionary<string, string>(), new[] { cover }, frontCoverOnly: true);
+            if (!ReferenceEquals(_request, request))
+                return;
             if (result.Failed.Count == 0)
             {
                 _savedCover = cover;
                 // Pengguna sudah pindah halaman selama menyimpan (misalnya tombol back mouse): jangan ikut mundur dari
                 // halaman barunya
-                if (ReferenceEquals(Frame.Content, this) && Frame.CanGoBack)
+                if (Frame is { CanGoBack: true } && ReferenceEquals(Frame.Content, this))
                     Frame.GoBack();
                 return;
             }
@@ -376,7 +445,7 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
             MessageText.Text = $"Couldn't save {result.Failed.Count} of {paths.Count} songs: "
                 + string.Join("; ", result.Failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})"));
             // Sebagian lagu sudah tersimpan, jadi keterangan cover sekarang dibaca ulang
-            _ = ShowCurrentAsync(_request.Tracks[0]);
+            _ = ShowCurrentAsync(request.Tracks[0]);
         }
         catch (Exception ex)
         {
@@ -385,7 +454,7 @@ public sealed partial class ArtworkPage : Page, IUnsavedChanges
         finally
         {
             _saving = false;
-            SaveButton.IsEnabled = _newCover is not null;
+            SetEditorEnabled(_request is not null);
             CancelButton.IsEnabled = true;
             SetBusy(SavingRing, false);
         }

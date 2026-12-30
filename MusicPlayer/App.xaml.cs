@@ -81,7 +81,7 @@ public partial class App : Application
     /// permintaan per detik berlaku di seluruh aplikasi. Jawaban dikompres (gzip): lookup rilis dengan relasi bisa beberapa
     /// MB, sekitar sepersepuluhnya kalau dikompres.
     /// </summary>
-    public static MusicBrainzClient MusicBrainz { get; } = new(new HttpClient(
+    public static MusicBrainzClient MusicBrainz { get; private set; } = new(new HttpClient(
         new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
     {
         Timeout = TimeSpan.FromSeconds(20),
