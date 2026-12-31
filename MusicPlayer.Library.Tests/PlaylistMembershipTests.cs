@@ -2,7 +2,7 @@ using MusicPlayer.Services;
 
 namespace MusicPlayer.Library.Tests;
 
-public sealed class PlaylistMembershipTests : IDisposable
+public sealed partial class PlaylistMembershipTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "MusicPlayer.Tests", Guid.NewGuid().ToString("N"));
     private readonly LibraryDatabase _db;

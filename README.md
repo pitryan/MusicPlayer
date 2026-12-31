@@ -23,6 +23,11 @@ terjemahannya.
   **Undo** di Playing Next atau **Ctrl+Z** mengembalikan satu perubahan terakhir setelah menghapus lagu,
   mengosongkan atau mengganti antrean. Lagu aktif dan posisi putar tetap. Undo berlaku sampai antrean berubah
   lagi atau pemutaran maju ke lagu berikutnya.
+- **Simpan antrean.** Klik ikon simpan di Playing Next untuk membuat playlist dari lagu berikutnya.
+  Urutan dan duplikat mengikuti antrean saat diklik, termasuk saat Shuffle aktif. Lagu aktif dan History
+  tidak ikut. **Include Autoplay** mengikutsertakan rekomendasi. Jika ada file di luar library, pilih
+  **Save library songs only** untuk menyimpan bagian yang tersedia atau **Export M3U** untuk seluruh pilihan.
+  AppMus tidak menambahkan folder secara otomatis.
 - **Lanjutkan sesi terakhir.** AppMus memulihkan lagu dan antrean dalam keadaan dijeda. Kalau drive musik belum
   tersambung dan lagu masih tercatat di library, posisi terakhir tetap tersimpan meski AppMus ditutup lagi.
   Sambungkan drive di lokasi yang sama lalu tekan Play untuk melanjutkan. Kalau lagu terakhir tidak ditemukan,

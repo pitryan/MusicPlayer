@@ -32,7 +32,7 @@ public static class PlaybackShortcuts
             if (action == ShortcutAction.UndoQueue &&
                 (!App.Playback.CanUndoQueue || e.KeyStatus.WasKeyDown || e.KeyStatus.IsMenuKeyDown ||
                  InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down) ||
-                 Dialogs.IsAnyOpen))
+                 Dialogs.IsOpen(root.XamlRoot)))
                 return;
 
             Execute(action, focusSearch);

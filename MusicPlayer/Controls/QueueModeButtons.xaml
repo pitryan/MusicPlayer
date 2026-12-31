@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Tombol Undo, Shuffle, Repeat, dan Autoplay (∞) untuk panel antrean, seperti Playing Next di Apple Music. Menyala merah
-    saat aktif. Dipakai panel antrean di jendela utama, MiniPlayer, dan layar penuh.
+    Kontrol Playing Next di jendela utama, MiniPlayer, dan layar penuh.
 -->
 <UserControl
     x:Class="MusicPlayer.Controls.QueueModeButtons"
@@ -24,6 +23,21 @@
             Click="Undo_Click">
             <Viewbox Width="16" Height="16">
                 <SymbolIcon Symbol="Undo" />
+            </Viewbox>
+        </Button>
+        <Button
+            x:Name="SaveQueueButton"
+            Width="32"
+            Height="32"
+            Padding="6"
+            Background="Transparent"
+            BorderThickness="0"
+            IsEnabled="{x:Bind CanSave(Playback.UpNext.Count), Mode=OneWay}"
+            AutomationProperties.Name="Save Queue as Playlist"
+            ToolTipService.ToolTip="Save Queue as Playlist…"
+            Click="SaveQueue_Click">
+            <Viewbox Width="16" Height="16">
+                <SymbolIcon x:Name="SaveIcon" Symbol="Save" />
             </Viewbox>
         </Button>
         <ToggleButton

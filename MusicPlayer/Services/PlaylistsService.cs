@@ -1,9 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using MusicPlayer.Library;
 
 namespace MusicPlayer.Services;
+
+// Ekspor memakai semua baris pilihan. Playlist AppMus hanya bisa menampilkan path yang ada di library.
+internal sealed record QueuePlaylistSelection(IReadOnlyList<Track> Tracks, IReadOnlyList<string> LibraryPaths)
+{
+    public int OutsideCount => Tracks.Count - LibraryPaths.Count;
+    public bool CanSave(bool libraryOnly) => LibraryPaths.Count > 0 && (OutsideCount == 0 || libraryOnly);
+}
+
+internal sealed record QueuePlaylistPreview(QueuePlaylistSelection Manual, QueuePlaylistSelection All)
+{
+    public int AutoplayCount => All.Tracks.Count - Manual.Tracks.Count;
+}
 
 /// <summary>
 /// Playlist buatan sendiri, dipakai bersama lewat <see cref="App.Playlists"/>. Semua perubahan lewat sini, supaya
@@ -54,9 +67,42 @@ public sealed class PlaylistsService
     public IReadOnlyList<Track> Preview(SmartPlaylistRules rules) => _database.GetSmartPlaylistTracks(rules);
 
     /// <summary>Playlist biasa baru berisi lagu-lagu ini, misalnya salinan isi sebuah folder.</summary>
-    public long? CreateWith(string name, IReadOnlyList<Track> tracks)
+    public long? CreateWith(string name, IReadOnlyList<Track> tracks) =>
+        NotifyCreated(_database.CreatePlaylistWithTracks(name.Trim(), tracks.Select(t => t.FilePath).ToList(), DateTime.UtcNow));
+
+    /// <summary>Ambil urutan layar sebelum menunggu database. Lagu boleh berganti selama dialog terbuka.</summary>
+    internal Task<QueuePlaylistPreview> PreviewQueueAsync(IEnumerable<IQueueEntry> upcoming)
     {
-        long? id = _database.CreatePlaylistWithTracks(name.Trim(), tracks.Select(t => t.FilePath).ToList(), DateTime.UtcNow);
+        var rows = upcoming.Select(e => (e.Track, e.IsAutoplay)).ToArray();
+        return Task.Run(() =>
+        {
+            // MissingTrackPaths mengembalikan ejaan path masukan. Jangan menebak dari Id, tag, atau drive yang terpasang.
+            var paths = rows.Select(r => r.Track.FilePath).Distinct(StringComparer.Ordinal);
+            var outside = _database.MissingTrackPaths(paths).ToHashSet(StringComparer.Ordinal);
+            QueuePlaylistSelection Select(Track[] tracks) =>
+                new(tracks, tracks.Select(t => t.FilePath).Where(path => !outside.Contains(path)).ToArray());
+
+            var all = Select(rows.Select(r => r.Track).ToArray());
+            var manual = rows.Any(r => r.IsAutoplay)
+                ? Select(rows.Where(r => !r.IsAutoplay).Select(r => r.Track).ToArray())
+                : all;
+            return new QueuePlaylistPreview(manual, all);
+        });
+    }
+
+    internal async Task<long?> SaveQueueAsync(string name, QueuePlaylistSelection selection, bool libraryOnly)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !selection.CanSave(libraryOnly))
+            return null;
+
+        // Periksa lagi dalam transaksi yang sama dengan pembuatan playlist. Raise kembali di UI thread.
+        var id = await Task.Run(() =>
+            _database.CreatePlaylistWithTracks(name.Trim(), selection.LibraryPaths, DateTime.UtcNow));
+        return NotifyCreated(id);
+    }
+
+    private long? NotifyCreated(long? id)
+    {
         if (id is not null)
             Raise();
         return id;
