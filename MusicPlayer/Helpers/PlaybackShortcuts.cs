@@ -29,6 +29,12 @@ public static class PlaybackShortcuts
             if (action == ShortcutAction.None || (action == ShortcutAction.Search && focusSearch is null))
                 return;
 
+            if (action == ShortcutAction.UndoQueue &&
+                (!App.Playback.CanUndoQueue || e.KeyStatus.WasKeyDown || e.KeyStatus.IsMenuKeyDown ||
+                 InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down) ||
+                 Dialogs.IsAnyOpen))
+                return;
+
             Execute(action, focusSearch);
             e.Handled = true;
         };
@@ -56,6 +62,9 @@ public static class PlaybackShortcuts
                 break;
             case ShortcutAction.Search:
                 focusSearch?.Invoke();
+                break;
+            case ShortcutAction.UndoQueue:
+                playback.UndoQueue();
                 break;
         }
     }

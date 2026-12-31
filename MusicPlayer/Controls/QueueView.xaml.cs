@@ -15,7 +15,7 @@ public sealed partial class QueueView : UserControl
 {
     private const int HistoryLimit = 100;
     private PlaybackService Playback => App.Playback;
-    private bool IsHistoryTabSelected => QueueTabs.SelectedItem == HistoryTab;
+    internal bool IsHistoryTabSelected => QueueTabs.SelectedItem == HistoryTab;
     private bool _active;
 
     public QueueView()
@@ -75,6 +75,7 @@ public sealed partial class QueueView : UserControl
             return;
 
         int count = Playback.UpNext.Count;
+        ClearQueueButton.IsEnabled = count > 0;
         QueueCountText.Text = Formatters.Count(count, "song");
         QueueEmptyText.Text = "Nothing up next. Right-click a song and choose Play Next or Add to Queue.";
         QueueEmptyText.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;

@@ -25,10 +25,10 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     x:Name="QueueCountText"
+                    TextTrimming="CharacterEllipsis"
                     FontSize="12"
                     Foreground="{StaticResource SecondaryTextBrush}"
                     VerticalAlignment="Center" />
-                <!-- Shuffle, Repeat, dan Autoplay, seperti Playing Next di Apple Music -->
                 <controls:QueueModeButtons x:Name="QueueModes" Grid.Column="1" VerticalAlignment="Center" />
                 <Button
                     x:Name="ClearQueueButton"

@@ -503,6 +503,34 @@
                     <FontIcon Glyph="&#xE76B;" FontSize="12" />
                 </Button>
 
+                <!-- Saat Playing Next tidak terlihat, Undo bisa langsung dipakai tanpa membuka panel. -->
+                <Border
+                    x:Name="QueueUndoNotice"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="12,0,12,24"
+                    Padding="16,6,6,6"
+                    CornerRadius="8"
+                    Background="{StaticResource SidebarBackgroundBrush}"
+                    BorderBrush="{StaticResource SurfaceDividerBrush}"
+                    BorderThickness="1"
+                    Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            AutomationProperties.LiveSetting="Polite"
+                            Text="{x:Bind Playback.QueueEditMessage, Mode=OneWay}" />
+                        <Button
+                            x:Name="QueueUndoAction"
+                            Content="Undo"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource AccentRedBrush}"
+                            AutomationProperties.Name="{x:Bind Playback.QueueUndoLabel, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind Playback.QueueUndoLabel, Mode=OneWay}"
+                            Click="QueueUndoAction_Click" />
+                    </StackPanel>
+                </Border>
+
                 <!-- Isi panel baru dibuat ketika dibuka. Bingkainya tetap ada untuk transisi dua arah. -->
                 <Border
                     x:Name="QueuePanel"

@@ -33,6 +33,7 @@
     <Compile Include="..\tools\LibraryUiProfile.cs" Link="LibraryUiProfile.cs" />
     <Compile Include="..\tools\ArtworkProfile.cs" Link="ArtworkProfile.cs" />
     <Compile Include="..\tools\QueueActionsProfile.cs" Link="QueueActionsProfile.cs" />
+    <Compile Include="..\tools\QueueUndoProfile.cs" Link="QueueUndoProfile.cs" />
   </ItemGroup>
 
   <ItemGroup>

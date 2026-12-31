@@ -20,6 +20,9 @@ terjemahannya.
   mempertahankan antrean. **Play from Here (Replace Queue)** dan klik dua kali memulai daftar yang sedang dibuka
   dari baris pilihan. **Play Next** menyisipkan pilihan di depan, sedangkan **Add to Queue** menambahkannya
   setelah lagu pilihanmu, sebelum Autoplay. Kalau belum ada lagu aktif, keduanya memutar lagu pertama.
+  **Undo** di Playing Next atau **Ctrl+Z** mengembalikan satu perubahan terakhir setelah menghapus lagu,
+  mengosongkan atau mengganti antrean. Lagu aktif dan posisi putar tetap. Undo berlaku sampai antrean berubah
+  lagi atau pemutaran maju ke lagu berikutnya.
 - **Lanjutkan sesi terakhir.** AppMus memulihkan lagu dan antrean dalam keadaan dijeda. Kalau drive musik belum
   tersambung dan lagu masih tercatat di library, posisi terakhir tetap tersimpan meski AppMus ditutup lagi.
   Sambungkan drive di lokasi yang sama lalu tekan Play untuk melanjutkan. Kalau lagu terakhir tidak ditemukan,

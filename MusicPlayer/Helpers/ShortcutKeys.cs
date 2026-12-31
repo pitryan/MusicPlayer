@@ -11,6 +11,7 @@ public enum ShortcutAction
     VolumeUp,
     VolumeDown,
     Search,
+    UndoQueue,
 }
 
 /// <summary>Shortcut keyboard di dalam aplikasi, seperti Apple Music di Windows. Dipisah dari tampilan supaya bisa diuji.</summary>
@@ -36,6 +37,7 @@ public static class ShortcutKeys
             (VirtualKey.Up, true) => ShortcutAction.VolumeUp,
             (VirtualKey.Down, true) => ShortcutAction.VolumeDown,
             (VirtualKey.F, true) => ShortcutAction.Search,
+            (VirtualKey.Z, true) => ShortcutAction.UndoQueue,
             _ => ShortcutAction.None,
         };
     }
