@@ -12,9 +12,10 @@ public static class Dialogs
     /// Ada ContentDialog yang sedang terbuka (misalnya "Still saving"). WinUI hanya bisa menampilkan satu sekaligus; dialog
     /// kedua gagal dengan exception.
     /// </summary>
-    public static bool IsAnyOpen =>
-        App.MainWindow.Content?.XamlRoot is { } root
-        && System.Linq.Enumerable.Any(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root), p => p.Child is ContentDialog);
+    public static bool IsAnyOpen => IsOpen(App.MainWindow.Content?.XamlRoot);
+
+    internal static bool IsOpen(XamlRoot? root) => root is not null &&
+        System.Linq.Enumerable.Any(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root), p => p.Child is ContentDialog);
 
     /// <summary>Menanyakan nama (playlist baru atau ganti nama). Null kalau dibatalkan.</summary>
     public static async Task<string?> AskNameAsync(string title, string primaryButton, string initialName = "")
@@ -42,7 +43,7 @@ public static class Dialogs
     }
 
     /// <summary>Pesan dengan satu tombol OK, misalnya ringkasan impor playlist. Teksnya bisa dipilih dan disalin.</summary>
-    public static async Task ShowMessageAsync(string title, string message)
+    public static async Task ShowMessageAsync(string title, string message, XamlRoot? owner = null)
     {
         var dialog = new ContentDialog
         {
@@ -54,7 +55,7 @@ public static class Dialogs
             },
             CloseButtonText = "OK",
             DefaultButton = ContentDialogButton.Close,
-            XamlRoot = App.MainWindow.Content?.XamlRoot,
+            XamlRoot = owner ?? App.MainWindow.Content?.XamlRoot,
         };
         await dialog.ShowAsync();
     }

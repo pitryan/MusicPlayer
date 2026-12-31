@@ -42,6 +42,13 @@ internal static partial class ScanPlaybackProfile
     {
         try
         {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--queue-playlist") >= 0)
+            {
+                File.WriteAllText(Log, $"Process {Environment.ProcessId}, queue playlist{Environment.NewLine}");
+                await VerifyQueuePlaylistAsync(window);
+                Write("PASS");
+                return;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "--queue-undo") >= 0)
             {
                 File.WriteAllText(Log, $"Process {Environment.ProcessId}, queue undo{Environment.NewLine}");

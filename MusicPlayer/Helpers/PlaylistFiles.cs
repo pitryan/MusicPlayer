@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MusicPlayer.Library;
 using MusicPlayer.Services;
@@ -211,28 +212,34 @@ public static class PlaylistFiles
     /// relatif terhadap folder tempat file disimpan kalau lagunya ada di sana (lihat M3uPlaylist.Export), jadi playlist yang
     /// disimpan di folder musik, atau di kartu SD yang berisi salinannya, tetap jalan di pemutar portabel.
     /// </summary>
-    public static async Task ExportAsync(string name, IReadOnlyList<Track> tracks)
+    public static async Task<bool> ExportAsync(string name, IReadOnlyList<Track> tracks, XamlRoot? owner = null)
     {
         var picker = new FileSavePicker { SuggestedFileName = M3uPlaylist.SafeFileName(name) };
         picker.FileTypeChoices.Add("M3U8 Playlist", [".m3u8"]);
         picker.FileTypeChoices.Add("M3U Playlist (portable players)", [".m3u"]);
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindow));
+        var handle = owner is null ? WindowNative.GetWindowHandle(App.MainWindow)
+            : Microsoft.UI.Win32Interop.GetWindowFromWindowId(owner.ContentIslandEnvironment.AppWindowId);
+        InitializeWithWindow.Initialize(picker, handle);
         if (await picker.PickSaveFileAsync() is not { } file)
-            return;
+            return false;
+        return await ExportToPathAsync(name, tracks, file.Path, owner);
+    }
 
-        string folder = Path.GetDirectoryName(file.Path) ?? "";
+    internal static async Task<bool> ExportToPathAsync(string name, IReadOnlyList<Track> tracks, string path, XamlRoot? owner)
+    {
+        string folder = Path.GetDirectoryName(path) ?? "";
         M3uExport export;
         try
         {
             // Mencari salinan lagu di folder tujuan (misalnya kartu SD yang lambat) dikerjakan di luar UI thread.
             // UTF-8 tanpa BOM, seperti yang diharapkan dari file .m3u8.
             export = await Task.Run(() => M3uPlaylist.Export(tracks, name, folder));
-            await File.WriteAllTextAsync(file.Path, export.Text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            await File.WriteAllTextAsync(path, export.Text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            await Dialogs.ShowMessageAsync("Couldn't Export Playlist", ex.Message);
-            return;
+            await Dialogs.ShowMessageAsync("Couldn't Export Playlist", ex.Message, owner);
+            return false;
         }
 
         // Sebagian lagu ada di folder tujuan, sebagian tidak: biasanya kartu SD yang belum berisi semua lagunya. Kalau tidak ada
@@ -242,7 +249,8 @@ public static class PlaylistFiles
             await Dialogs.ShowMessageAsync("Playlist Exported",
                 (export.Absolute == 1 ? "1 song wasn't" : $"{export.Absolute} songs weren't") +
                 $" found in \"{folder}\", so the playlist uses their full path on this PC. A portable player won't be able to " +
-                "play them until they're copied there, into the same folders as on this PC.");
+                "play them until they're copied there, into the same folders as on this PC.", owner);
         }
+        return true;
     }
 }
