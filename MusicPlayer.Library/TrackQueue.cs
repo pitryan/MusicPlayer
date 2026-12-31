@@ -99,6 +99,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     public void Start(IReadOnlyList<Track> tracks, int startIndex)
     {
         _previous.Clear();
+        _originalOrder = [];
         UpNext.Clear();
 
         if (IsShuffle)
@@ -143,21 +144,37 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     public void PlayNext(Track track) => UpNext.Insert(0, _createEntry(track, false));
 
     /// <summary>Menaruh lagu di urutan paling bawah antrean sendiri, yang selalu di atas lagu Autoplay.</summary>
-    public void Add(Track track)
+    public void Add(Track track) => UpNext.Insert(EndOfOwnQueue(), _createEntry(track, false));
+
+    /// <summary>
+    /// Play Next menaruh pilihan di depan, Add to Queue di akhir antrean sendiri. Saat belum ada lagu sekarang,
+    /// kembalikan lagu pertama untuk diputar pemanggil. Sisanya sudah siap sebelum Autoplay sempat mengisi antrean.
+    /// </summary>
+    public Track? EnqueueSelection(IReadOnlyList<Track> tracks, bool playNext)
     {
-        int autoplayStart = -1;
+        if (tracks.Count == 0)
+            return null;
+
+        var first = Current is null ? tracks[0] : null;
+        int start = first is null ? 0 : 1;
+        if (start < tracks.Count)
+        {
+            // Cari batas Autoplay sekali untuk seluruh album, termasuk bila ada duplikat.
+            int index = playNext ? 0 : EndOfOwnQueue();
+            for (int i = start; i < tracks.Count; i++)
+                UpNext.Insert(index++, _createEntry(tracks[i], false));
+        }
+        return first;
+    }
+
+    private int EndOfOwnQueue()
+    {
         for (int i = 0; i < UpNext.Count; i++)
         {
             if (UpNext[i].IsAutoplay)
-            {
-                autoplayStart = i;
-                break;
-            }
+                return i;
         }
-        if (autoplayStart < 0)
-            UpNext.Add(_createEntry(track, false));
-        else
-            UpNext.Insert(autoplayStart, _createEntry(track, false));
+        return UpNext.Count;
     }
 
     /// <summary>
@@ -170,14 +187,21 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         if (index < 0)
             return false;
 
-        for (int i = 0; i <= index; i++)
-            UpNext.RemoveAt(0);
+        // Jangan tahan entri yang sudah dilewati (termasuk thumbnail-nya) di urutan sebelum shuffle.
+        if (_originalOrder.Count > 0)
+        {
+            var skipped = new HashSet<TEntry>(UpNext.Take(index + 1), ReferenceEqualityComparer.Instance);
+            _originalOrder.RemoveAll(skipped.Contains);
+        }
+        for (int i = index; i >= 0; i--)
+            UpNext.RemoveAt(i);
         return true;
     }
 
     public void Remove(TEntry entry)
     {
-        UpNext.Remove(entry);
+        if (!UpNext.Remove(entry))
+            return; // lagu sudah maju ketika menu masih terbuka
         _originalOrder.Remove(entry); // supaya tidak kembali saat shuffle dimatikan
 
         // Sama seperti Clear: kalau antrean sendiri sudah habis, lagu Autoplay langsung disiapkan (atau dilengkapi lagi kalau
@@ -204,7 +228,11 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         if (on)
             ShuffleUpNext();
         else
-            ReplaceUpNext(QueueOrder.Restored(UpNext.ToList(), _originalOrder));
+        {
+            var restored = QueueOrder.Restored(UpNext.ToList(), _originalOrder);
+            _originalOrder = [];
+            ReplaceUpNext(restored);
+        }
         TopUpAutoplay();
     }
 
@@ -296,6 +324,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
             }
 
             var next = UpNext[0];
+            _originalOrder.Remove(next);
             UpNext.RemoveAt(0);
             if (tryPlay(next.Track, keepHistory, out string error))
                 return new AdvanceResult(true, skippedPaths.Count, firstSkipped, firstReason);

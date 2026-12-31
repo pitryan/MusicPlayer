@@ -62,8 +62,6 @@ public sealed class FileOpener(LibraryDatabase database, PlaybackService playbac
             return;
         }
 
-        // Kalau belum ada yang diputar, lagu pertama langsung diputar dan sisanya masuk antrean
-        foreach (var track in tracks)
-            playback.AddToQueue(track);
+        playback.EnqueueSelection(tracks, playNext: false);
     }
 }

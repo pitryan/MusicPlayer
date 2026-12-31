@@ -108,15 +108,7 @@ public sealed partial class QueueView : UserControl
         if ((e.OriginalSource as FrameworkElement)?.DataContext is not HistoryEntry entry)
             return;
 
-        var menu = new MenuFlyout();
-        menu.Items.Add(TrackMenu.CreateItem("Play Now", "\uE768", () => Playback.PlayNow(entry.Track)));
-        menu.Items.Add(TrackMenu.CreateItem("Play Next", "\uE893", () => Playback.PlayNext(entry.Track)));
-        menu.Items.Add(TrackMenu.CreateItem("Add to Queue", "\uE710", () => Playback.AddToQueue(entry.Track)));
-        TrackMenu.AddPlaylistItem(menu, [entry.Track]);
-        TrackMenu.AddFavouriteItem(menu, entry.Track);
-        TrackMenu.AddGoToItems(menu, entry.Track);
-        TrackMenu.AddInfoItem(menu, [entry.Track]);
-        menu.ShowAt(HistoryList, e.GetPosition(HistoryList));
+        TrackMenu.CreateForHistory(entry.Track).ShowAt(HistoryList, e.GetPosition(HistoryList));
     }
 
     private void ClearQueue_Click(object sender, RoutedEventArgs e) => Playback.ClearQueue();

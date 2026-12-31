@@ -37,7 +37,9 @@ public sealed class QueueEntry : CoverItem, IQueueEntry
 
     public string Title => Track.DisplayTitle;
 
-    public string Subtitle => $"{Track.DisplayArtist} — {Track.DisplayAlbum}";
+    public string Subtitle => IsAutoplay
+        ? $"Autoplay · {Track.DisplayArtist} — {Track.DisplayAlbum}"
+        : $"{Track.DisplayArtist} — {Track.DisplayAlbum}";
 
     public string DurationText => Formatters.Time(Track.Duration);
 
