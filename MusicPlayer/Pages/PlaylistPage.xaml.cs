@@ -264,7 +264,7 @@ public sealed partial class PlaylistPage : Page
         _ignoreChanges = true;
         try
         {
-            App.Playlists.Remove(id, [itemId]);
+            App.Playlists.Remove(id, new[] { itemId });
         }
         finally
         {
@@ -297,20 +297,7 @@ public sealed partial class PlaylistPage : Page
         var tracks = Tracks;
         var menu = new MenuFlyout();
 
-        // Play Next dari lagu terakhir ke pertama: setiap lagu masuk ke depan antrean, jadi urutan playlist terjaga
-        var playNext = TrackMenu.CreateItem("Play Next", "\uE893", () =>
-        {
-            for (int i = tracks.Count - 1; i >= 0; i--)
-                App.Playback.PlayNext(tracks[i]);
-        });
-        var addToQueue = TrackMenu.CreateItem("Add to Queue", "\uE710", () =>
-        {
-            foreach (var track in tracks)
-                App.Playback.AddToQueue(track);
-        });
-        playNext.IsEnabled = addToQueue.IsEnabled = tracks.Count > 0;
-        menu.Items.Add(playNext);
-        menu.Items.Add(addToQueue);
+        TrackMenu.AddQueueItems(menu, tracks);
 
         // File M3U8 untuk aplikasi lain; smart playlist diekspor dengan isinya saat ini
         var export = TrackMenu.CreateItem("Export Playlist…", "", () => _ = PlaylistFiles.ExportAsync(_name, tracks));

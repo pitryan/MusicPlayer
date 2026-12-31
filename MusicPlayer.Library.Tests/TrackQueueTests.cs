@@ -157,6 +157,63 @@ public sealed class TrackQueueTests
         Assert.Equal(TrackQueue<Entry>.AutoplayCount, _upNext.Count(e => e.IsAutoplay));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EnqueueSelection_IdleStartsFirstAndKeepsTheRestInOrder(bool playNext)
+    {
+        var excluded = UseAutoplay();
+        _queue.SetShuffle(true);
+        Assert.Null(_queue.EnqueueSelection([], playNext));
+        Assert.Empty(_upNext);
+
+        var first = _queue.EnqueueSelection([A, B, B, C], playNext);
+        Assert.Same(A, first);
+        PlayChosen(first!);
+
+        Assert.Equal([B, B, C], UpNextTracks);
+        Assert.NotSame(_upNext[0], _upNext[1]);
+        Assert.Empty(excluded);
+        Assert.Empty(_queue.Previous);
+        _queue.SetShuffle(false);
+        Assert.Equal([B, B, C], UpNextTracks);
+    }
+
+    [Fact]
+    public void EnqueueSelection_KeepsCurrentAndPlacesBatchesBeforeAutoplay()
+    {
+        UseAutoplay();
+        PlayQueue([A], 0);
+        var automatic = _upNext.ToArray();
+        Assert.Null(_queue.EnqueueSelection([B, C], playNext: false));
+        Assert.Null(_queue.EnqueueSelection([D, B], playNext: true));
+        Assert.Null(_queue.EnqueueSelection([E, E], playNext: false));
+        Assert.Null(_queue.EnqueueSelection([], playNext: true));
+
+        Assert.Same(A, _queue.Current);
+        Assert.Empty(_queue.Previous);
+        Assert.Equal([D, B, B, C, E, E], _upNext.TakeWhile(e => !e.IsAutoplay).Select(e => e.Track));
+        Assert.Equal(automatic, _upNext.Skip(6));
+        Assert.Same(D, _queue.PeekNext());
+    }
+
+    [Fact]
+    public void EnqueueSelection_RestoresManualBatchesAroundShuffledTracks()
+    {
+        PlayQueue([A, B, C, B], 0);
+        _queue.SetShuffle(true);
+        var shuffled = _upNext.ToArray();
+        _queue.EnqueueSelection([D, E], playNext: true);
+        _queue.EnqueueSelection([E, D], playNext: false);
+        Assert.Equal(shuffled, _upNext.Skip(2).Take(3));
+
+        var snapshot = _queue.Snapshot(TimeSpan.FromSeconds(5))!;
+        var (restored, entries) = NewQueue(shuffle: true);
+        Assert.True(restored.Restore(snapshot, Library(A, B, C, D, E)));
+        restored.SetShuffle(false);
+        Assert.Equal([D, E, B, C, B, E, D], entries.Select(e => e.Track));
+    }
+
     [Fact]
     public void Repeat_RemovesAutoplaySongs_TurningItOffBringsThemBack()
     {
@@ -183,6 +240,64 @@ public sealed class TrackQueueTests
         _queue.SetShuffle(false);
 
         Assert.Equal([x, B, C, D, E, y], UpNextTracks);
+    }
+
+    [Fact]
+    public void ShuffleOff_ReleasesTheOriginalOrderAfterRestoringIt()
+    {
+        PlayQueue([A, B, C, D], 0);
+        _queue.SetShuffle(true);
+        _queue.SetShuffle(false);
+
+        Assert.Equal([B, C, D], UpNextTracks);
+        Assert.All(_queue.Snapshot(TimeSpan.Zero)!.UpNext, item => Assert.Equal(-1, item.OriginalIndex));
+    }
+
+    [Fact]
+    public void Start_ReplacingRestoredListStopsUpdatingOldRows()
+    {
+        var session = new PlaybackSession(A.FilePath, TimeSpan.Zero, [],
+            [new(B.FilePath, false, 1), new(C.FilePath, false, 0)]);
+        Assert.True(_queue.Restore(session, Library(A, B, C)));
+        var oldRows = _upNext.ToArray();
+        PlayQueue([D, E], 0);
+        _queue.ReplaceTracks(track => track with { Title = "Updated" });
+
+        Assert.All(oldRows, entry => Assert.Equal(0, entry.Updates));
+        Assert.Equal(1, Assert.Single(_upNext).Updates);
+    }
+
+    [Fact]
+    public void SkipAndAdvance_ReleaseOnlyConsumedRowsDuringShuffle()
+    {
+        PlayQueue([A, B, C, D, E, B], 0);
+        var original = _upNext.ToArray();
+        _queue.SetShuffle(true);
+        var skipped = _upNext.Take(3).ToArray();
+        Assert.True(_queue.SkipTo(skipped[1]));
+        PlayChosen(skipped[1].Track, keepHistory: true);
+        Assert.False(_queue.SkipTo(skipped[1]));
+        Assert.True(Next().Played);
+        Assert.Same(skipped[2].Track, _queue.Current);
+        _queue.ReplaceTracks(t => t with { Title = "Updated" });
+
+        Assert.All(skipped, row => Assert.Equal(0, row.Updates));
+        Assert.All(_upNext, row => Assert.Equal(1, row.Updates));
+        _queue.SetShuffle(false);
+        Assert.Equal(original.Except(skipped), _upNext);
+    }
+
+    [Fact]
+    public void Remove_StaleMenuDoesNotTriggerAutoplay()
+    {
+        PlayQueue([A, B], 0);
+        var stale = _upNext.Single();
+        Assert.True(Next().Played);
+        _queue.SetAutoplay(true);
+        _queue.AutoplaySource = (_, _, _) => throw new InvalidOperationException("Stale removal triggered Autoplay");
+        _queue.Remove(stale);
+        Assert.Same(B, _queue.Current);
+        Assert.Empty(_upNext);
     }
 
     [Fact]

@@ -777,28 +777,23 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     }
 
     /// <summary>
-    /// Langsung memutar sebuah lagu tanpa mengubah Playing Next (misalnya dari History). Kalau itu lagu sekarang, lagu itu
+    /// Play One dari menu lagu atau History mempertahankan Playing Next. Kalau itu lagu sekarang, lagu itu
     /// diputar ulang tanpa masuk daftar Previous.
     /// </summary>
     public void PlayNow(Track track) =>
         PlayChosen(track, keepHistory: CurrentTrack is not { } current || !IsSameFile(current.FilePath, track.FilePath));
 
     /// <summary>Menaruh lagu di urutan paling atas Playing Next. Kalau belum ada yang diputar, langsung diputar.</summary>
-    public void PlayNext(Track track)
-    {
-        if (CurrentTrack is null)
-            PlayChosen(track, keepHistory: false);
-        else
-            _queue.PlayNext(track);
-    }
+    public void PlayNext(Track track) => EnqueueSelection(new[] { track }, playNext: true);
 
     /// <summary>Menaruh lagu di urutan paling bawah Playing Next. Kalau belum ada yang diputar, langsung diputar.</summary>
-    public void AddToQueue(Track track)
+    public void AddToQueue(Track track) => EnqueueSelection(new[] { track }, playNext: false);
+
+    /// <summary>Masukkan seluruh pilihan sesuai urutan, termasuk saat lagu pertamanya langsung diputar.</summary>
+    internal void EnqueueSelection(IReadOnlyList<Track> tracks, bool playNext)
     {
-        if (CurrentTrack is null)
-            PlayChosen(track, keepHistory: false);
-        else
-            _queue.Add(track); // antrean sendiri selalu di atas lagu Autoplay
+        if (_queue.EnqueueSelection(tracks, playNext) is { } first)
+            PlayChosen(first, keepHistory: false);
     }
 
     /// <summary>Langsung memutar sebuah lagu dari Playing Next. Lagu-lagu di atasnya dilewati.</summary>

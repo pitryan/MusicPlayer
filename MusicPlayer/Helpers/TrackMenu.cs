@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using MusicPlayer.Library;
 using MusicPlayer.Pages;
@@ -16,7 +17,7 @@ namespace MusicPlayer.Helpers;
 public static class TrackMenu
 {
     /// <summary>
-    /// Menampilkan menu di posisi kursor. "Play" memakai seluruh daftar sebagai antrean,
+    /// Play One mempertahankan antrean, sedangkan Play from Here memakai daftar yang terlihat,
     /// sama seperti klik dua kali. Halaman album menyembunyikan "Go to Album", dan halaman artis
     /// menyembunyikan "Go to Artist", karena kamu sudah berada di sana. Halaman playlist mengisi
     /// <paramref name="removeFromPlaylist"/> untuk menambahkan "Remove from Playlist".
@@ -35,37 +36,63 @@ public static class TrackMenu
         bool goToAlbum = true, bool goToArtist = true, Action? removeFromPlaylist = null)
     {
         var track = list[index];
-        var menu = new MenuFlyout();
-        menu.Items.Add(CreateItem("Play", "\uE768", () => App.Playback.PlayQueue(list, index)));
-        menu.Items.Add(CreateItem("Play Next", "\uE893", () => App.Playback.PlayNext(track)));
-        menu.Items.Add(CreateItem("Add to Queue", "\uE710", () => App.Playback.AddToQueue(track)));
-        AddPlaylistItem(menu, [track]);
+        var selection = new[] { track };
+        var menu = CreatePlayMenu(track, () => App.Playback.PlayQueue(list, index));
+        AddQueueItems(menu, selection);
+        AddPlaylistItem(menu, selection);
         if (removeFromPlaylist is not null)
             menu.Items.Add(CreateItem("Remove from Playlist", "\uE711", removeFromPlaylist));
         AddFavouriteItem(menu, track);
         AddGoToItems(menu, track, goToAlbum, goToArtist);
-        AddInfoItem(menu, [track]);
-        AddArtworkItem(menu, [track]);
+        AddInfoItem(menu, selection);
+        AddArtworkItem(menu, selection);
         // Lirik, cara baca, dan terjemahan, ditulis manual
         menu.Items.Add(CreateItem("Edit Lyrics…", "\uE70F", () => App.MainWindow.ShowPage(typeof(LyricsEditorPage), track)));
         return menu;
     }
 
-    /// <summary>
-    /// Menu lagu di antrean Playing Next (jendela utama dan MiniPlayer): Play Now, Remove from Queue, lalu menu lagu
-    /// yang biasa.
-    /// </summary>
-    public static void ShowForQueueEntry(UIElement target, Point position, QueueEntry entry)
+    private static MenuFlyout CreatePlayMenu(Track track, Action? playFromHere = null)
     {
-        var playback = App.Playback;
         var menu = new MenuFlyout();
-        menu.Items.Add(CreateItem("Play Now", "\uE768", () => playback.PlayFromQueue(entry)));
-        menu.Items.Add(CreateItem("Remove from Queue", "\uE711", () => playback.RemoveFromQueue(entry)));
-        AddPlaylistItem(menu, [entry.Track]);
+        menu.Items.Add(PlaybackItem("Play One (Keep Queue)", "\uE768",
+            "Play this song now, then continue with Playing Next.", () => App.Playback.PlayNow(track)));
+        if (playFromHere is not null)
+            menu.Items.Add(PlaybackItem("Play from Here (Replace Queue)", "\uE8FD",
+                App.Playback.IsShuffle ? "Start with this song and shuffle the rest of this list."
+                    : "Start this list at the selected song, just like a double-click.", playFromHere));
+        return menu;
+    }
+
+    /// <summary>History hanya memutar satu lagu. Urutan riwayat tidak pernah menjadi antrean baru.</summary>
+    internal static MenuFlyout CreateForHistory(Track track)
+    {
+        var menu = CreatePlayMenu(track);
+        var selection = new[] { track };
+        AddQueueItems(menu, selection);
+        AddPlaylistItem(menu, selection);
+        AddFavouriteItem(menu, track);
+        AddGoToItems(menu, track);
+        AddInfoItem(menu, selection);
+        return menu;
+    }
+
+    /// <summary>Menu Playing Next yang sama di jendela utama, MiniPlayer, dan layar penuh.</summary>
+    public static void ShowForQueueEntry(UIElement target, Point position, QueueEntry entry) =>
+        CreateForQueueEntry(entry).ShowAt(target, position);
+
+    internal static MenuFlyout CreateForQueueEntry(QueueEntry entry)
+    {
+        var selection = new[] { entry.Track };
+        var menu = new MenuFlyout();
+        menu.Items.Add(PlaybackItem("Skip to This Song", "\uE893",
+            "Play this entry now and skip the songs above it.", () => App.Playback.PlayFromQueue(entry)));
+        menu.Items.Add(PlaybackItem("Remove from Queue", "\uE711",
+            "Remove only this entry from Playing Next.", () => App.Playback.RemoveFromQueue(entry)));
+        AddPlaylistItem(menu, selection);
         AddFavouriteItem(menu, entry.Track);
         AddGoToItems(menu, entry.Track);
-        AddInfoItem(menu, [entry.Track]);
-        menu.ShowAt(target, position);
+        AddInfoItem(menu, selection);
+        return menu;
     }
 
     /// <summary>
@@ -208,20 +235,26 @@ public static class TrackMenu
         menu.ShowAt(target, position);
     }
 
-    /// <summary>Play Next dan Add to Queue untuk banyak lagu sekaligus (satu album atau satu artis).</summary>
-    private static void AddQueueItems(MenuFlyout menu, IReadOnlyList<Track> tracks)
+    /// <summary>Antrekan satu lagu atau seluruh pilihan dari album, artis, atau playlist.</summary>
+    internal static void AddQueueItems(MenuFlyout menu, IReadOnlyList<Track> tracks)
     {
-        // Play Next dari lagu terakhir ke pertama: setiap lagu masuk ke depan antrean, jadi urutan album tetap terjaga
-        menu.Items.Add(CreateItem("Play Next", "\uE893", () =>
-        {
-            for (int i = tracks.Count - 1; i >= 0; i--)
-                App.Playback.PlayNext(tracks[i]);
-        }));
-        menu.Items.Add(CreateItem("Add to Queue", "\uE710", () =>
-        {
-            foreach (var track in tracks)
-                App.Playback.AddToQueue(track);
-        }));
+        const string start = "Start playing this selection now.";
+        bool idle = App.Playback.CurrentTrack is null;
+        var next = PlaybackItem("Play Next", "\uE893", idle ? start : "Play right after the current song.",
+            () => App.Playback.EnqueueSelection(tracks, playNext: true));
+        var add = PlaybackItem("Add to Queue", "\uE710", idle ? start : "Add after your queued songs, before Autoplay.",
+            () => App.Playback.EnqueueSelection(tracks, playNext: false));
+        next.IsEnabled = add.IsEnabled = tracks.Count > 0;
+        menu.Items.Add(next);
+        menu.Items.Add(add);
+    }
+
+    private static MenuFlyoutItem PlaybackItem(string text, string glyph, string help, Action action)
+    {
+        var item = CreateItem(text, glyph, action);
+        ToolTipService.SetToolTip(item, help);
+        AutomationProperties.SetHelpText(item, help);
+        return item;
     }
 
     /// <summary>

@@ -32,6 +32,7 @@
     <Compile Include="..\tools\ScanPlaybackProfile.cs" Link="ScanPlaybackProfile.cs" />
     <Compile Include="..\tools\LibraryUiProfile.cs" Link="LibraryUiProfile.cs" />
     <Compile Include="..\tools\ArtworkProfile.cs" Link="ArtworkProfile.cs" />
+    <Compile Include="..\tools\QueueActionsProfile.cs" Link="QueueActionsProfile.cs" />
   </ItemGroup>
 
   <ItemGroup>

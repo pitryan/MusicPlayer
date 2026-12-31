@@ -42,6 +42,13 @@ internal static partial class ScanPlaybackProfile
     {
         try
         {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--queue-actions") >= 0)
+            {
+                File.WriteAllText(Log, $"Process {Environment.ProcessId}, queue actions{Environment.NewLine}");
+                await VerifyQueueActionsAsync(window);
+                Write("PASS");
+                return;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "--artwork-edit") >= 0)
             {
                 File.WriteAllText(Log, $"Process {Environment.ProcessId}, artwork edit{Environment.NewLine}");

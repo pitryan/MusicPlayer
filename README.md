@@ -16,6 +16,10 @@ terjemahannya.
   dimatikan, dan minimize ke notification area bisa dinyalakan, di Settings → Window). Sleep timer (ikon bulan di kanan
   atas) mem-pause lagu setelah 15 menit sampai 2 jam, atau berhenti setelah lagu atau album ini selesai tanpa lagu
   berikutnya sempat berbunyi.
+- **Playing Next.** Klik kanan lagu dan pilih **Play One (Keep Queue)** untuk memutarnya sekarang sambil
+  mempertahankan antrean. **Play from Here (Replace Queue)** dan klik dua kali memulai daftar yang sedang dibuka
+  dari baris pilihan. **Play Next** menyisipkan pilihan di depan, sedangkan **Add to Queue** menambahkannya
+  setelah lagu pilihanmu, sebelum Autoplay. Kalau belum ada lagu aktif, keduanya memutar lagu pertama.
 - **Lanjutkan sesi terakhir.** AppMus memulihkan lagu dan antrean dalam keadaan dijeda. Kalau drive musik belum
   tersambung dan lagu masih tercatat di library, posisi terakhir tetap tersimpan meski AppMus ditutup lagi.
   Sambungkan drive di lokasi yang sama lalu tekan Play untuk melanjutkan. Kalau lagu terakhir tidak ditemukan,
