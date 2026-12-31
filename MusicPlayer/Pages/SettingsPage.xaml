@@ -343,6 +343,14 @@
                         </Grid>
                         <Border Style="{StaticResource RowSeparatorStyle}" />
                         <Grid Style="{StaticResource SettingsRowStyle}">
+                            <TextBlock Text="Undo queue change" VerticalAlignment="Center" />
+                            <StackPanel Style="{StaticResource ChipListStyle}">
+                                <Border Style="{StaticResource KeyChipStyle}"><TextBlock Text="Ctrl" Style="{StaticResource KeyChipTextStyle}" /></Border>
+                                <Border Style="{StaticResource KeyChipStyle}"><TextBlock Text="Z" Style="{StaticResource KeyChipTextStyle}" /></Border>
+                            </StackPanel>
+                        </Grid>
+                        <Border Style="{StaticResource RowSeparatorStyle}" />
+                        <Grid Style="{StaticResource SettingsRowStyle}">
                             <TextBlock Text="Search" VerticalAlignment="Center" />
                             <StackPanel Style="{StaticResource ChipListStyle}">
                                 <Border Style="{StaticResource KeyChipStyle}"><TextBlock Text="Ctrl" Style="{StaticResource KeyChipTextStyle}" /></Border>
@@ -379,7 +387,7 @@
                     </StackPanel>
                 </Border>
                 <TextBlock
-                    Text="Playback and search shortcuts don't apply while you're typing in a text box."
+                    Text="Playback, queue and search shortcuts don't apply while you're typing in a text box."
                     Style="{StaticResource FootnoteTextStyle}" />
 
                 <!-- 6. About -->

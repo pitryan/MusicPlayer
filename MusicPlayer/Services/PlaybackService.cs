@@ -167,6 +167,12 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
         _database = database;
         _dispatcher = dispatcherQueue;
         _queue = new TrackQueue<QueueEntry>(UpNext, (track, autoplay) => new QueueEntry(track) { IsAutoplay = autoplay });
+        _queue.UndoChanged += () =>
+        {
+            OnPropertyChanged(nameof(QueueUndoLabel));
+            OnPropertyChanged(nameof(QueueEditMessage));
+            OnPropertyChanged(nameof(CanUndoQueue));
+        };
         _engine.PlaybackStopped += OnPlaybackStopped;
         _engine.NextStarted += OnNextStarted;
         var savedGainMode = (ReplayGainMode)AppSettings.Get(ReplayGainKey, 0);
@@ -754,12 +760,15 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     /// Memutar daftar lagu mulai dari lagu ke-startIndex. Lagu sesudahnya masuk Playing Next,
     /// dan lagu sebelumnya bisa dicapai dengan tombol Previous.
     /// </summary>
-    public void PlayQueue(IReadOnlyList<Track> tracks, int startIndex)
+    public void PlayQueue(IReadOnlyList<Track> tracks, int startIndex, bool enableShuffle = false)
     {
         if (startIndex < 0 || startIndex >= tracks.Count)
             return;
 
-        _queue.Start(tracks, startIndex);
+        bool wasShuffled = IsShuffle;
+        _queue.Start(tracks, startIndex, enableShuffle);
+        if (wasShuffled != IsShuffle)
+            OnPropertyChanged(nameof(IsShuffle));
         PlayChosen(tracks[startIndex], keepHistory: false);
     }
 
@@ -772,8 +781,7 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
         if (tracks.Count == 0)
             return;
 
-        IsShuffle = true;
-        PlayQueue(tracks, Random.Shared.Next(tracks.Count));
+        PlayQueue(tracks, Random.Shared.Next(tracks.Count), enableShuffle: true);
     }
 
     /// <summary>
@@ -806,6 +814,31 @@ public sealed class PlaybackService : ObservableObject, IMediaPlayback, IDisposa
     public void RemoveFromQueue(QueueEntry entry) => _queue.Remove(entry);
 
     public void ClearQueue() => _queue.Clear();
+
+    public bool CanUndoQueue => _queue.PendingUndo is not null;
+
+    public string QueueEditMessage => _queue.PendingUndo switch
+    {
+        QueueEdit.Remove => "Song removed from queue",
+        QueueEdit.Clear => "Queue cleared",
+        QueueEdit.Replace => "Queue replaced",
+        _ => ""
+    };
+
+    public string QueueUndoLabel => _queue.PendingUndo switch
+    {
+        QueueEdit.Remove => "Undo song removal (Ctrl+Z)",
+        QueueEdit.Clear => "Undo clear queue (Ctrl+Z)",
+        QueueEdit.Replace => "Restore previous queue (Ctrl+Z)",
+        _ => "Undo queue change"
+    };
+
+    public void UndoQueue()
+    {
+        bool wasShuffled = IsShuffle;
+        if (_queue.Undo() && IsShuffle != wasShuffled)
+            OnPropertyChanged(nameof(IsShuffle));
+    }
 
     /// <summary>Pause setelah sekian menit, atau berhenti setelah lagu atau album ini (tombol bulan di kanan atas).</summary>
     public SleepTimer SleepTimer { get; }

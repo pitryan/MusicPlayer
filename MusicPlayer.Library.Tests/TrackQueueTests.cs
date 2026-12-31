@@ -5,7 +5,7 @@ namespace MusicPlayer.Library.Tests;
 /// memakai TrackQueue: "memutar" lagu cukup menjadikannya lagu sekarang, dan lagu di _broken dianggap file-nya tidak bisa
 /// dibuka.
 /// </summary>
-public sealed class TrackQueueTests
+public sealed partial class TrackQueueTests
 {
     private static readonly Track A = Song("A"), B = Song("B"), C = Song("C"), D = Song("D"), E = Song("E");
 

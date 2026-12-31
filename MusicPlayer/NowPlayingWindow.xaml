@@ -164,9 +164,14 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Grid>
-                    <TextBlock Text="Playing Next" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <controls:QueueModeButtons HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Playing Next" FontSize="22" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <controls:QueueModeButtons Grid.Column="1" VerticalAlignment="Center" />
                 </Grid>
                 <ListView
                     x:Name="FullQueueList"

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Tombol Shuffle, Repeat, dan Autoplay (∞) untuk panel antrean, seperti Playing Next di Apple Music. Menyala merah
+    Tombol Undo, Shuffle, Repeat, dan Autoplay (∞) untuk panel antrean, seperti Playing Next di Apple Music. Menyala merah
     saat aktif. Dipakai panel antrean di jendela utama, MiniPlayer, dan layar penuh.
 -->
 <UserControl
@@ -9,6 +9,23 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:helpers="using:MusicPlayer.Helpers">
     <StackPanel Orientation="Horizontal" Spacing="2">
+        <Button
+            x:Name="UndoButton"
+            Width="32"
+            Height="32"
+            Padding="6"
+            Background="Transparent"
+            BorderThickness="0"
+            Foreground="{StaticResource AccentRedBrush}"
+            IsEnabled="{x:Bind Playback.CanUndoQueue, Mode=OneWay}"
+            Visibility="{x:Bind helpers:Formatters.VisibleIf(Playback.CanUndoQueue), Mode=OneWay}"
+            AutomationProperties.Name="{x:Bind Playback.QueueUndoLabel, Mode=OneWay}"
+            ToolTipService.ToolTip="{x:Bind Playback.QueueUndoLabel, Mode=OneWay}"
+            Click="Undo_Click">
+            <Viewbox Width="16" Height="16">
+                <SymbolIcon Symbol="Undo" />
+            </Viewbox>
+        </Button>
         <ToggleButton
             x:Name="ShuffleToggle"
             Padding="6"

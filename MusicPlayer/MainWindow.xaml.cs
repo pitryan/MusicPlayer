@@ -32,15 +32,16 @@ public sealed partial class MainWindow : Window
 
     // Pencarian dijalankan sebentar setelah pengguna berhenti mengetik, bukan di setiap huruf
     private readonly DispatcherQueueTimer _searchTimer;
+    private readonly DispatcherQueueTimer _queueUndoTimer;
 
     public MainWindow()
     {
         StartupProfile.Mark("WindowConstructor");
         InitializeComponent();
         StartupProfile.Mark("WindowXamlInitialized");
-        Animations.AttachVisibilityFade(LcdCoverOverlay, LcdElapsedText, LcdRemainingText, BackButton);
+        Animations.AttachVisibilityFade(LcdCoverOverlay, LcdElapsedText, LcdRemainingText, BackButton, QueueUndoNotice);
         Animations.AttachButtonFeedback(ShuffleToggle, RepeatToggle, LyricsToggle, QueueToggle,
-            LcdFavouriteButton, LcdMoreButton, BackButton);
+            LcdFavouriteButton, LcdMoreButton, BackButton, QueueUndoAction);
         // Spasi, Ctrl+←/→, Ctrl+↑/↓, dan Ctrl+F untuk pencarian; Alt+←/→ dan tombol back/forward mouse untuk berpindah
         // halaman, seperti browser dan File Explorer
         if (Content is UIElement root)
@@ -95,6 +96,11 @@ public sealed partial class MainWindow : Window
         _searchTimer.IsRepeating = false;
         _searchTimer.Tick += (_, _) => _ = ShowSearchAsync(SearchBox.Text);
 
+        _queueUndoTimer = DispatcherQueue.CreateTimer();
+        _queueUndoTimer.Interval = TimeSpan.FromSeconds(6);
+        _queueUndoTimer.IsRepeating = false;
+        _queueUndoTimer.Tick += (_, _) => QueueUndoNotice.Visibility = Visibility.Collapsed;
+
         StartupProfile.Mark("WindowConfigured");
         RefreshFolderItems();
 
@@ -103,6 +109,8 @@ public sealed partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(PlaybackService.CurrentTrack))
                 UpdateLcdFavourite();
+            else if (e.PropertyName == nameof(PlaybackService.CanUndoQueue))
+                UpdateQueueUndoNotice();
         };
         App.Favourites.Changed += (_, _) => UpdateLcdFavourite();
         UpdateLcdFavourite();
@@ -134,6 +142,7 @@ public sealed partial class MainWindow : Window
         {
             // Aplikasi ditutup: MiniPlayer atau layar penuh ikut ditutup, supaya tidak ada jendela yang tertinggal
             _isClosing = true;
+            _queueUndoTimer.Stop();
             _panels.Cancel();
             if (QueuePanel.Child is QueueView queueView)
                 queueView.SetActive(false);
@@ -223,6 +232,19 @@ public sealed partial class MainWindow : Window
     private void QueueToggle_Click(object sender, RoutedEventArgs e) =>
         ShowRightPanel(queue: QueueToggle.IsChecked == true, lyrics: false);
 
+    private void QueueUndoAction_Click(object sender, RoutedEventArgs e) => Playback.UndoQueue();
+
+    // Hanya pemberitahuan yang kedaluwarsa. Aksi tetap tersedia di Playing Next dan lewat Ctrl+Z.
+    private void UpdateQueueUndoNotice()
+    {
+        _queueUndoTimer.Stop();
+        bool visible = Playback.CanUndoQueue &&
+            (QueueToggle.IsChecked != true || QueuePanel.Child is QueueView { IsHistoryTabSelected: true });
+        QueueUndoNotice.Visibility = Formatters.VisibleIf(visible);
+        if (visible)
+            _queueUndoTimer.Start();
+    }
+
     private void LyricsToggle_Click(object sender, RoutedEventArgs e) =>
         ShowRightPanel(queue: false, lyrics: LyricsToggle.IsChecked == true);
 
@@ -242,7 +264,11 @@ public sealed partial class MainWindow : Window
                 LyricsPanel.Child ??= new LyricsView();
 
             if (QueuePanel.Child is QueueView queueView)
+            {
                 queueView.SetActive(queue);
+                if (queue && !queueView.IsHistoryTabSelected)
+                    UpdateQueueUndoNotice();
+            }
             if (LyricsPanel.Child is LyricsView lyricsView)
                 lyricsView.IsActive = lyrics;
         });

@@ -34,7 +34,7 @@ public sealed record AdvanceResult(bool Played, int Skipped, Track? FirstSkipped
 /// <typeparam name="TEntry">
 /// Satu baris Playing Next. Lagu yang sama bisa masuk antrean dua kali, jadi baris dibedakan dari objeknya, bukan dari isinya.
 /// </typeparam>
-public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
+public sealed partial class TrackQueue<TEntry> where TEntry : class, IQueueEntry
 {
     /// <summary>Jumlah lagu Autoplay yang disiapkan di antrean setelah antrean sendiri habis.</summary>
     public const int AutoplayCount = 5;
@@ -96,8 +96,12 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     /// Antrean baru dari daftar lagu, mulai dari lagu ke-startIndex (pemanggil lalu memutar lagu itu tanpa keepHistory).
     /// Lagu sesudahnya masuk Playing Next, dan lagu sebelumnya bisa dicapai dengan tombol Previous.
     /// </summary>
-    public void Start(IReadOnlyList<Track> tracks, int startIndex)
+    public void Start(IReadOnlyList<Track> tracks, int startIndex, bool enableShuffle = false)
     {
+        var undo = SaveUpcoming(QueueEdit.Replace);
+        // Tombol Shuffle album hanya mengacak daftar baru. Simpan dulu urutan dan mode sebelumnya.
+        if (enableShuffle)
+            IsShuffle = true;
         _previous.Clear();
         _originalOrder = [];
         UpNext.Clear();
@@ -119,6 +123,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
             foreach (var track in tracks.Skip(startIndex + 1))
                 UpNext.Add(_createEntry(track, false));
         }
+        SetUndo(undo);
     }
 
     /// <summary>
@@ -136,15 +141,24 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     /// <summary>Pemutaran berhenti: tidak ada lagu sekarang, dan daftar Previous dikosongkan. Playing Next tidak berubah.</summary>
     public void Stop()
     {
+        SetUndo(null);
         _previous.Clear();
         ChangeCurrent(null);
     }
 
     /// <summary>Menaruh lagu di urutan paling atas Playing Next.</summary>
-    public void PlayNext(Track track) => UpNext.Insert(0, _createEntry(track, false));
+    public void PlayNext(Track track)
+    {
+        SetUndo(null);
+        UpNext.Insert(0, _createEntry(track, false));
+    }
 
     /// <summary>Menaruh lagu di urutan paling bawah antrean sendiri, yang selalu di atas lagu Autoplay.</summary>
-    public void Add(Track track) => UpNext.Insert(EndOfOwnQueue(), _createEntry(track, false));
+    public void Add(Track track)
+    {
+        SetUndo(null);
+        UpNext.Insert(EndOfOwnQueue(), _createEntry(track, false));
+    }
 
     /// <summary>
     /// Play Next menaruh pilihan di depan, Add to Queue di akhir antrean sendiri. Saat belum ada lagu sekarang,
@@ -155,6 +169,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         if (tracks.Count == 0)
             return null;
 
+        SetUndo(null);
         var first = Current is null ? tracks[0] : null;
         int start = first is null ? 0 : 1;
         if (start < tracks.Count)
@@ -187,6 +202,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         if (index < 0)
             return false;
 
+        SetUndo(null);
         // Jangan tahan entri yang sudah dilewati (termasuk thumbnail-nya) di urutan sebelum shuffle.
         if (_originalOrder.Count > 0)
         {
@@ -200,20 +216,31 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
 
     public void Remove(TEntry entry)
     {
-        if (!UpNext.Remove(entry))
+        int index = UpNext.IndexOf(entry);
+        if (index < 0)
             return; // lagu sudah maju ketika menu masih terbuka
-        _originalOrder.Remove(entry); // supaya tidak kembali saat shuffle dimatikan
+        int original = _originalOrder.IndexOf(entry);
+        UpNext.RemoveAt(index);
+        if (original >= 0)
+            _originalOrder.RemoveAt(original);
+        int remaining = UpNext.Count;
 
         // Sama seperti Clear: kalau antrean sendiri sudah habis, lagu Autoplay langsung disiapkan (atau dilengkapi lagi kalau
         // yang dihapus lagu Autoplay). Lagu yang baru dihapus tidak dipilih lagi sebagai penggantinya.
         TopUpAutoplay(skip: [entry.Track.FilePath]);
+        SetUndo(new UndoState(QueueEdit.Remove, IsShuffle,
+            [new SavedRow(entry.Track, entry.IsAutoplay, original)], index, remaining));
     }
 
     public void Clear()
     {
+        if (UpNext.Count == 0)
+            return;
+        var undo = SaveUpcoming(QueueEdit.Clear);
         UpNext.Clear();
         _originalOrder.Clear();
         TopUpAutoplay(); // dengan Autoplay menyala, pemutaran tetap berlanjut setelah lagu ini
+        SetUndo(undo);
     }
 
     /// <summary>Shuffle mengacak urutan Playing Next. Saat dimatikan, sisa antrean kembali ke urutan aslinya.</summary>
@@ -221,6 +248,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     {
         if (IsShuffle == on)
             return;
+        SetUndo(null);
         IsShuffle = on;
 
         // Lagu Autoplay bukan bagian dari antrean sendiri: dibuang dulu, lalu disiapkan ulang sesudahnya
@@ -239,6 +267,8 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     /// <summary>Repeat dan Autoplay tidak berjalan bersamaan: repeat mengulang antrean, jadi lagu Autoplay dibuang.</summary>
     public void SetRepeat(bool on)
     {
+        if (Repeat != on)
+            SetUndo(null);
         Repeat = on;
         if (on)
             RemoveAutoplay();
@@ -254,6 +284,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     {
         if (AutoplayEnabled == on)
             return;
+        SetUndo(null);
         AutoplayEnabled = on;
         if (on)
             TopUpAutoplay();
@@ -297,6 +328,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
     /// </summary>
     public AdvanceResult Advance(TryPlayTrack tryPlay)
     {
+        SetUndo(null);
         var skippedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Track? firstSkipped = null;
         string firstReason = "";
@@ -355,6 +387,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         if (Current is not { } current || _previous.Count == 0)
             return null;
 
+        SetUndo(null);
         var previous = _previous[^1];
         _previous.RemoveAt(_previous.Count - 1);
         UpNext.Insert(0, _createEntry(current, false));
@@ -407,6 +440,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
                 entry.UpdateTrack(updated);
         }
 
+        UpdateUndoTracks(Updated);
         if (Current is not { } current || Updated(current) is not { } now)
             return false;
         ChangeCurrent(now);
@@ -419,9 +453,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         if (Current is not { } current)
             return null;
 
-        var original = new Dictionary<TEntry, int>(ReferenceEqualityComparer.Instance);
-        for (int i = 0; i < _originalOrder.Count; i++)
-            original.TryAdd(_originalOrder[i], i);
+        var original = OriginalIndices();
 
         var external = _previous.Append(current).Concat(UpNext.Select(e => e.Track))
             .Where(t => t.IsExternal).Select(t => t.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -457,6 +489,7 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
         if (current is null)
             return false;
 
+        SetUndo(null);
         _previous.Clear();
         foreach (string path in session.Previous)
         {
@@ -464,11 +497,24 @@ public sealed class TrackQueue<TEntry> where TEntry : class, IQueueEntry
                 _previous.Add(track);
         }
 
-        ReplaceUpNext(entries.Select(e => e.Entry).ToList());
-        _originalOrder = entries.Where(e => e.OriginalIndex >= 0).OrderBy(e => e.OriginalIndex).Select(e => e.Entry).ToList();
+        RestoreUpcoming(entries);
 
         ChangeCurrent(current);
         return true;
+    }
+
+    private Dictionary<TEntry, int> OriginalIndices()
+    {
+        var indices = new Dictionary<TEntry, int>(_originalOrder.Count, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < _originalOrder.Count; i++)
+            indices.TryAdd(_originalOrder[i], i);
+        return indices;
+    }
+
+    private void RestoreUpcoming(List<(TEntry Entry, int OriginalIndex)> entries)
+    {
+        _originalOrder = entries.Where(e => e.OriginalIndex >= 0).OrderBy(e => e.OriginalIndex).Select(e => e.Entry).ToList();
+        ReplaceUpNext(entries.Select(e => e.Entry).ToList());
     }
 
     // Seperti SetProperty: lagu yang isinya sama (Track adalah record) tidak menggantikan objek lamanya. PlaybackService

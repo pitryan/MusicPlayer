@@ -42,6 +42,13 @@ internal static partial class ScanPlaybackProfile
     {
         try
         {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--queue-undo") >= 0)
+            {
+                File.WriteAllText(Log, $"Process {Environment.ProcessId}, queue undo{Environment.NewLine}");
+                await VerifyQueueUndoAsync(window);
+                Write("PASS");
+                return;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "--queue-actions") >= 0)
             {
                 File.WriteAllText(Log, $"Process {Environment.ProcessId}, queue actions{Environment.NewLine}");
@@ -155,6 +162,18 @@ internal static partial class ScanPlaybackProfile
             Check(!player.IsPlaying && player.ScanOutput!.IsPaused, "Large restore started playback");
             Check(player.UpNext.All(e => e.Track.SampleRate == 8000) && player.UpNext[^1].Track.Id > 0,
                 "Missing metadata or lost library track");
+            Check(!player.CanUndoQueue, "Undo unexpectedly persisted across sessions");
+            if (i == 1)
+            {
+                player.ClearQueue();
+                Check(player.CanUndoQueue && player.UpNext.Count == 0, "Large clear cannot be undone");
+                var undo = Stopwatch.StartNew();
+                player.UndoQueue();
+                undo.Stop();
+                Check(!player.CanUndoQueue && !player.IsPlaying && player.ScanOutput!.CurrentTime == position,
+                    "Large Undo changed playback");
+                Write($"Large Undo: {player.UpNext.Count} entries in {undo.Elapsed.TotalMilliseconds:F1} ms");
+            }
             sessions.SaveNow();
             var actual = PlaybackSessionFile.Load(path)!;
             Check(actual.Current == files[1] && actual.Position == position && actual.Previous.SequenceEqual(new[] { song, files[0] })
