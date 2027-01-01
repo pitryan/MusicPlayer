@@ -12,6 +12,8 @@ namespace MusicPlayer.Pages;
 
 public sealed partial class AllPlaylistsPage : Page
 {
+    private LibraryVisit _visit = new();
+
     public AllPlaylistsPage()
     {
         InitializeComponent();
@@ -20,10 +22,18 @@ public sealed partial class AllPlaylistsPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _visit = LibraryVisit.From(e.Parameter);
         Load();
         App.Playlists.Changed += Library_Changed;
         App.Favourites.Changed += Library_Changed;
         App.TagEdits.LibraryChanged += Library_Changed; // isi smart playlist ikut berubah
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (!e.Cancel && IsLoaded)
+            _visit.Capture(PlaylistGrid);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -54,7 +64,11 @@ public sealed partial class AllPlaylistsPage : Page
     private void PlaylistGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is PlaylistItem item)
-            Frame.Navigate(typeof(PlaylistPage), item.Summary is { } summary ? summary.Id : PlaylistPage.Favourites, Animations.DrillIn);
+        {
+            _visit.Invoked(item);
+            var visit = new LibraryVisit(item.Summary is { } summary ? summary.Id : PlaylistPage.Favourites);
+            Frame.Navigate(typeof(PlaylistPage), visit, Animations.DrillIn);
+        }
     }
 
     private async void NewPlaylist_Click(object sender, RoutedEventArgs e)
@@ -75,5 +89,9 @@ public sealed partial class AllPlaylistsPage : Page
     // Ukuran kotak mengikuti lebar grid (Apple Music: sekitar 240 px, 6 per baris di jendela 1920 px)
     private void PlaylistGrid_SizeChanged(object sender, SizeChangedEventArgs e) => TileGrid.Fit(PlaylistGrid);
 
-    private void PlaylistGrid_Loaded(object sender, RoutedEventArgs e) => TileGrid.Fit(PlaylistGrid);
+    private void PlaylistGrid_Loaded(object sender, RoutedEventArgs e)
+    {
+        TileGrid.Fit(PlaylistGrid);
+        _visit.Restore(PlaylistGrid);
+    }
 }

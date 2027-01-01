@@ -42,6 +42,20 @@ internal static partial class ScanPlaybackProfile
     {
         try
         {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--library-navigation") >= 0)
+            {
+                File.WriteAllText(Log, $"Process {Environment.ProcessId}, library navigation{Environment.NewLine}");
+                await VerifyLibraryNavigationAsync(window);
+                Write("PASS");
+                return;
+            }
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--search-navigation") >= 0)
+            {
+                File.WriteAllText(Log, $"Process {Environment.ProcessId}, search navigation{Environment.NewLine}");
+                await VerifySearchNavigationAsync(window);
+                Write("PASS");
+                return;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "--queue-playlist") >= 0)
             {
                 File.WriteAllText(Log, $"Process {Environment.ProcessId}, queue playlist{Environment.NewLine}");

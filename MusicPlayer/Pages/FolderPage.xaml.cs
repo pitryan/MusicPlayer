@@ -24,12 +24,14 @@ public sealed partial class FolderPage : Page
     private static readonly char[] Separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
 
     private string _folder = "";
+    private LibraryVisit _visit = new();
     private List<Track> _tracks = [];
     private List<TrackRow> _rows = [];
 
     public FolderPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => _visit.Restore(TrackList, SubfolderGrid);
         ViewMenu.Configure("Folders", LibraryViewMenu.TrackSorts("Folder Order"));
         ViewMenu.Changed += (_, _) => ApplyView();
     }
@@ -37,9 +39,11 @@ public sealed partial class FolderPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (e.Parameter is not string folder)
+        _visit = LibraryVisit.From(e.Parameter);
+        if (_visit.Parameter is not string folder)
             return;
 
+        ViewMenu.Restore(_visit.Options);
         _folder = LibraryPaths.WithoutTrailingSeparator(folder);
         FolderNameText.Text = LibraryPaths.DisplayName(_folder);
         PathBar.ItemsSource = BuildCrumbs(_folder);
@@ -73,6 +77,13 @@ public sealed partial class FolderPage : Page
 
         FilterEmptyText.Visibility = ViewMenu.Options.OnlyFavourites && totalSongs == 0 ? Visibility.Visible : Visibility.Collapsed;
         MarkNowPlaying();
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (!e.Cancel && IsLoaded)
+            _visit.Capture(TrackList, ViewMenu, SubfolderGrid);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -111,13 +122,16 @@ public sealed partial class FolderPage : Page
     private void PathBar_ItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
     {
         if (args.Item is FolderCrumb crumb && !string.Equals(crumb.Path, _folder, StringComparison.OrdinalIgnoreCase))
-            Frame.Navigate(typeof(FolderPage), crumb.Path);
+            Frame.Navigate(typeof(FolderPage), new LibraryVisit(crumb.Path));
     }
 
     private void SubfolderGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is FolderItem subfolder)
-            Frame.Navigate(typeof(FolderPage), subfolder.Summary.Path, Animations.DrillIn);
+        {
+            _visit.Invoked(subfolder);
+            Frame.Navigate(typeof(FolderPage), new LibraryVisit(subfolder.Summary.Path), Animations.DrillIn);
+        }
     }
 
     // Kotak membesar sedikit saat kursor di atasnya, seperti Apple Music
@@ -171,7 +185,7 @@ public sealed partial class FolderPage : Page
     private void TrackList_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is TrackRow row)
-            TrackMenu.Show(TrackList, e.GetPosition(TrackList), _tracks, _rows.IndexOf(row));
+            _visit.MenuOpened(row, TrackMenu.Show(TrackList, e.GetPosition(TrackList), _tracks, _rows.IndexOf(row)));
     }
 
     private void TrackList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)

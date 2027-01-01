@@ -29,6 +29,7 @@ public sealed partial class PlaylistPage : Page
 
     private const int CoverPixelWidth = 2 * CollectionHeaderPanel.MaxCover;
 
+    private LibraryVisit _visit = new();
     private long? _playlistId;               // null = Favourite Songs
     private string _name = "";
     private ObservableCollection<TrackRow> _rows = [];
@@ -42,6 +43,7 @@ public sealed partial class PlaylistPage : Page
     public PlaylistPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => _visit.Restore(TrackList, FeaturedArtistsList, FeaturedScroller);
         Animations.AttachVisibilityFade(FeaturedArtistsSection);
         ViewMenu.Changed += (_, _) => ApplyView();
     }
@@ -56,18 +58,27 @@ public sealed partial class PlaylistPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        _playlistId = e.Parameter is long id ? id : null;
+        _visit = LibraryVisit.From(e.Parameter);
+        _playlistId = _visit.Parameter is long id ? id : null;
         _isSmart = _playlistId is long playlist && App.Playlists.GetRules(playlist) is not null;
 
         ViewMenu.Configure(IsFavourites ? "Favourites" : $"Playlist.{_playlistId}",
             LibraryViewMenu.TrackSorts(IsFavourites ? "Date Favourited" : _isSmart ? "Smart Playlist Order" : "Playlist Order"),
             showFilter: !IsFavourites);
+        ViewMenu.Restore(_visit.Options);
         Load();
 
         App.Playback.PropertyChanged += Playback_PropertyChanged;
         App.Favourites.Changed += Favourites_Changed;
         App.Playlists.Changed += Playlists_Changed;
         App.TagEdits.LibraryChanged += Library_Changed;
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (!e.Cancel && IsLoaded)
+            _visit.Capture(TrackList, ViewMenu, FeaturedArtistsList, FeaturedScroller);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -277,7 +288,10 @@ public sealed partial class PlaylistPage : Page
     private void FeaturedArtists_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is ArtistItem artist)
+        {
+            _visit.Invoked(artist);
             Frame.Navigate(typeof(ArtistPage), artist.Summary.Name, Animations.DrillIn);
+        }
     }
 
     private void FeaturedArtists_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
@@ -285,11 +299,13 @@ public sealed partial class PlaylistPage : Page
         if (!args.InRecycleQueue && args.Item is ArtistItem artist) artist.EnsureCover();
     }
 
-    private void ShowRowMenu(UIElement target, Point position, TrackRow row)
+    internal MenuFlyout? ShowRowMenu(UIElement target, Point position, TrackRow row)
     {
         int index = _rows.IndexOf(row);
-        TrackMenu.Show(target, position, Tracks, index,
+        var menu = TrackMenu.Show(target, position, Tracks, index,
             removeFromPlaylist: IsFavourites || _isSmart ? null : () => RemoveRow(row));
+        _visit.MenuOpened(row, menu);
+        return menu;
     }
 
     private void PlaylistMore_Click(object sender, RoutedEventArgs e)

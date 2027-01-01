@@ -16,6 +16,7 @@ namespace MusicPlayer.Pages;
 
 public sealed partial class SongsPage : Page
 {
+    private LibraryVisit _visit = new();
     private List<Track> _tracks = [];
     private List<Track> _allTracks = [];
     private List<TrackRow> _rows = [];
@@ -23,6 +24,7 @@ public sealed partial class SongsPage : Page
     public SongsPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => _visit.Restore(SongsList);
         Header.ViewMenu.Configure("Songs", LibraryViewMenu.TrackSorts("Library Order"));
         Header.ViewMenu.Changed += (_, _) => ApplyView();
     }
@@ -30,6 +32,8 @@ public sealed partial class SongsPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _visit = LibraryVisit.From(e.Parameter);
+        Header.ViewMenu.Restore(_visit.Options);
 
         _allTracks = App.Database.GetTracks().ToList();
         ApplyView();
@@ -49,6 +53,13 @@ public sealed partial class SongsPage : Page
             ? "Choose All Items to see all songs, or mark a song as a favourite."
             : "Add a music folder in Settings.";
         MarkNowPlaying();
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (!e.Cancel && IsLoaded)
+            _visit.Capture(SongsList, Header.ViewMenu);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -81,7 +92,14 @@ public sealed partial class SongsPage : Page
     private void SongsList_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is TrackRow row)
-            TrackMenu.Show(SongsList, e.GetPosition(SongsList), _tracks, _rows.IndexOf(row));
+            ShowSongMenu(row, e.GetPosition(SongsList));
+    }
+
+    internal MenuFlyout? ShowSongMenu(TrackRow row, Windows.Foundation.Point position)
+    {
+        var menu = TrackMenu.Show(SongsList, position, _tracks, _rows.IndexOf(row));
+        _visit.MenuOpened(row, menu);
+        return menu;
     }
 
     private void SongsList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)

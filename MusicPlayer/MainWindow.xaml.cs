@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
         // halaman, seperti browser dan File Explorer
         if (Content is UIElement root)
         {
-            PlaybackShortcuts.Attach(root, () => SearchBox.Focus(FocusState.Keyboard));
+            PlaybackShortcuts.Attach(root, FocusSearch);
             AttachNavigationShortcuts(root);
         }
 
@@ -76,12 +76,6 @@ public sealed partial class MainWindow : Window
                 xamlRoot.Changed += (_, _) => UpdateTitleBarRegions();
         };
 
-        // Tombol back hanya muncul kalau ada halaman untuk kembali, misalnya dari detail album ke Albums
-        ContentFrame.Navigated += (_, _) => UpdateBackButton();
-
-        // Kotak yang diklik tidak tetap membesar dan tersorot saat halamannya dibuka lagi dengan Back
-        ContentFrame.Navigating += (_, _) => Animations.ResetHover();
-
         // Saat jendela terbuka, fokus jatuh ke kotak pencarian (elemen pertama yang bisa difokus) sehingga garis merahnya
         // langsung menyala. Fokus dipindah ke menu yang terpilih, tanpa tanda fokus keyboard.
         NavView.Loaded += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -95,6 +89,19 @@ public sealed partial class MainWindow : Window
         _searchTimer.Interval = TimeSpan.FromMilliseconds(300);
         _searchTimer.IsRepeating = false;
         _searchTimer.Tick += (_, _) => _ = ShowSearchAsync(SearchBox.Text);
+
+        ContentFrame.Navigating += (_, _) =>
+        {
+            // Ketikan yang belum sempat tampil tidak boleh menimpa halaman yang baru dibuka.
+            _searchTimer.Stop();
+            Animations.ResetHover();
+        };
+        ContentFrame.Navigated += (_, e) =>
+        {
+            UpdateBackButton();
+            if (e.Parameter is SearchSession search && SearchBox.Text.Trim() != search.Query)
+                SearchBox.Text = search.Query;
+        };
 
         _queueUndoTimer = DispatcherQueue.CreateTimer();
         _queueUndoTimer.Interval = TimeSpan.FromSeconds(6);
@@ -743,22 +750,22 @@ public sealed partial class MainWindow : Window
         switch (tag)
         {
             case "recent":
-                ContentFrame.Navigate(typeof(AlbumsPage), "recent");
+                ContentFrame.Navigate(typeof(AlbumsPage), new LibraryVisit("recent"));
                 break;
             case "albums":
-                ContentFrame.Navigate(typeof(AlbumsPage), "albums");
+                ContentFrame.Navigate(typeof(AlbumsPage), new LibraryVisit("albums"));
                 break;
             case "artists":
-                ContentFrame.Navigate(typeof(ArtistsPage));
+                ContentFrame.Navigate(typeof(ArtistsPage), new LibraryVisit());
                 break;
             case "genres":
                 ContentFrame.Navigate(typeof(GenresPage));
                 break;
             case "favourites":
-                ContentFrame.Navigate(typeof(PlaylistPage), PlaylistPage.Favourites);
+                ContentFrame.Navigate(typeof(PlaylistPage), new LibraryVisit(PlaylistPage.Favourites));
                 break;
             case AlbumsPage.RecentlyPlayedMode:
-                ContentFrame.Navigate(typeof(AlbumsPage), AlbumsPage.RecentlyPlayedMode);
+                ContentFrame.Navigate(typeof(AlbumsPage), new LibraryVisit(AlbumsPage.RecentlyPlayedMode));
                 break;
             case "mostplayed":
                 ContentFrame.Navigate(typeof(MostPlayedPage));
@@ -779,20 +786,20 @@ public sealed partial class MainWindow : Window
                 ContentFrame.Navigate(typeof(DevicePage));
                 break;
             case AllPlaylistsTag:
-                ContentFrame.Navigate(typeof(AllPlaylistsPage));
+                ContentFrame.Navigate(typeof(AllPlaylistsPage), new LibraryVisit());
                 break;
             case not null when tag.StartsWith(PlaylistTagPrefix, StringComparison.Ordinal)
                                && long.TryParse(tag[PlaylistTagPrefix.Length..], out long playlistId):
-                ContentFrame.Navigate(typeof(PlaylistPage), playlistId);
+                ContentFrame.Navigate(typeof(PlaylistPage), new LibraryVisit(playlistId));
                 break;
             case not null when tag.StartsWith(FolderTagPrefix, StringComparison.Ordinal):
-                ContentFrame.Navigate(typeof(FolderPage), tag[FolderTagPrefix.Length..]);
+                ContentFrame.Navigate(typeof(FolderPage), new LibraryVisit(tag[FolderTagPrefix.Length..]));
                 break;
             case "settings":
                 ContentFrame.Navigate(typeof(SettingsPage));
                 break;
             default:
-                ContentFrame.Navigate(typeof(SongsPage));
+                ContentFrame.Navigate(typeof(SongsPage), new LibraryVisit());
                 break;
         }
 
@@ -801,6 +808,8 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Pencarian ────────────────────────────────────────────
+
+    internal void FocusSearch() => SearchBox.Focus(FocusState.Keyboard);
 
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
@@ -821,15 +830,15 @@ public sealed partial class MainWindow : Window
     private async Task ShowSearchAsync(string text)
     {
         string query = text.Trim();
-        if (query.Length == 0)
-            return;
-
-        // Halaman hasil sudah terbuka: cukup perbarui isinya
+        // Satu entri riwayat untuk seluruh pencarian, termasuk ketikan setelah hasil pertama muncul.
         if (ContentFrame.Content is SearchPage searchPage)
         {
-            searchPage.ShowResults(query);
+            if (searchPage.UpdateQuery(query))
+                ContentFrame.ForwardStack.Clear();
             return;
         }
+        if (query.Length == 0)
+            return;
 
         // Mengetik di kotak pencarian saat mengedit: perubahan editor tidak dibuang tanpa ditanya
         if (!await ConfirmLeaveAsync())
@@ -837,7 +846,7 @@ public sealed partial class MainWindow : Window
 
         _currentSection = "search";
         NavView.SelectedItem = null; // tidak ada menu sidebar yang aktif saat melihat hasil pencarian
-        ContentFrame.Navigate(typeof(SearchPage), query);
+        ContentFrame.Navigate(typeof(SearchPage), new SearchSession(query));
         ClearHistory();
     }
 

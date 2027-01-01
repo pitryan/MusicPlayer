@@ -311,7 +311,7 @@ public sealed partial class TagEditorPage : Page, IUnsavedChanges
             string artist = ArtistNames.Primary(saved[0].AlbumArtist ?? saved[0].Artist);
             if (!string.Equals(artist, oldArtist, StringComparison.OrdinalIgnoreCase))
             {
-                Frame.Navigate(artistPage, artist, Animations.DrillIn);
+                Frame.Navigate(artistPage, artistPage == typeof(ArtistsPage) ? new LibraryVisit(artist) : artist, Animations.DrillIn);
                 if (history.Count > 0 && history[^1].SourcePageType == typeof(TagEditorPage))
                     history.RemoveAt(history.Count - 1);
                 if (history.Count > 0 && history[^1].SourcePageType == artistPage)
@@ -328,7 +328,7 @@ public sealed partial class TagEditorPage : Page, IUnsavedChanges
         if (Frame.CanGoBack)
             Frame.GoBack();
         else
-            Frame.Navigate(typeof(SongsPage));
+            Frame.Navigate(typeof(SongsPage), new LibraryVisit());
     }
 
     private void ShowMessage(string text)

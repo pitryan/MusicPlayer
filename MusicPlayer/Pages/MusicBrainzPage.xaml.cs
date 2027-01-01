@@ -679,7 +679,7 @@ public sealed partial class MusicBrainzPage : Page, IUnsavedChanges
         if (Frame.CanGoBack)
             Frame.GoBack();
         else
-            Frame.Navigate(typeof(SongsPage));
+            Frame.Navigate(typeof(SongsPage), new LibraryVisit());
     }
 
     private void ResultsList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)

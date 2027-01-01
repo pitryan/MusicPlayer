@@ -763,8 +763,11 @@ public sealed class LibraryDatabase
     /// Semua artis, diambil dari artis album (tanpa bagian "feat."), urut nama.
     /// Album yang artisnya sama setelah "feat." dibuang akan tergabung di satu artis.
     /// </summary>
-    public IReadOnlyList<ArtistSummary> GetArtists() =>
-        GetAlbums()
+    public IReadOnlyList<ArtistSummary> GetArtists() => ArtistsFromAlbums(GetAlbums());
+
+    /// <summary>Hasil pencarian memakai daftar album yang sama untuk kedua bagian, tanpa kueri album kedua.</summary>
+    public static IReadOnlyList<ArtistSummary> ArtistsFromAlbums(IEnumerable<AlbumSummary> albums) =>
+        albums
             .GroupBy(a => ArtistNames.Primary(a.Artist), StringComparer.OrdinalIgnoreCase)
             .Select(g => new ArtistSummary(
                 Name: g.Key,

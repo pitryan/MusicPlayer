@@ -103,8 +103,11 @@ public static class AlbumCoverAnimation
 
         // Kembali ke kotaknya secara langsung, tanpa efek terangkat
         animation.Configuration = new DirectConnectedAnimationConfiguration();
-        grid.ScrollIntoView(item);
-        grid.UpdateLayout();
+        if (grid.ContainerFromItem(item) is null)
+        {
+            grid.ScrollIntoView(item);
+            grid.UpdateLayout();
+        }
         if (!await grid.TryStartConnectedAnimationAsync(animation, item, CoverElementName))
             animation.Cancel();
     }

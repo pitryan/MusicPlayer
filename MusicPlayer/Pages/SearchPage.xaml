@@ -7,12 +7,11 @@
     xmlns:vm="using:MusicPlayer.ViewModels"
     xmlns:helpers="using:MusicPlayer.Helpers">
 
-    <ScrollViewer>
+    <ScrollViewer x:Name="ResultsScroller">
         <StackPanel Padding="24,20,24,40" Spacing="8">
             <TextBlock x:Name="HeaderText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
             <TextBlock
                 x:Name="NoResultsText"
-                Text="No results. Try another title, artist, or album."
                 Foreground="{StaticResource SecondaryTextBrush}"
                 Visibility="Collapsed" />
 
