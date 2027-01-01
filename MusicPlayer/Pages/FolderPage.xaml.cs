@@ -50,14 +50,20 @@ public sealed partial class FolderPage : Page
         ApplyView();
 
         App.Playback.PropertyChanged += Playback_PropertyChanged;
+        App.TagEdits.LibraryChanged += Library_Changed;
         App.Favourites.Changed += Favourites_Changed;
     }
 
+    private void Library_Changed(object? sender, EventArgs e) =>
+        LibraryVisit.Refresh(TrackList, ApplyView, SubfolderGrid);
+
     private void ApplyView()
     {
-        var favourites = App.Favourites.Paths;
+        // Favourites menyimpan path yang hilang agar bintangnya kembali saat file ditemukan lagi.
+        // Hitungan dan subfolder di sini hanya mengikuti lagu yang ada sekarang.
+        var favourites = ViewMenu.Options.OnlyFavourites ? App.Database.GetFavouritePaths(availableOnly: true) : null;
         var subfolders = App.Database.GetSubfolders(_folder)
-            .Where(f => !ViewMenu.Options.OnlyFavourites || favourites.Any(p => LibraryPaths.IsUnder(p, f.Path)))
+            .Where(f => favourites is null || favourites.Any(p => LibraryPaths.IsUnder(p, f.Path)))
             .Select(f => new FolderItem(f)).ToList();
         SubfolderGrid.ItemsSource = subfolders;
         SubfolderGrid.Visibility = subfolders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -70,7 +76,7 @@ public sealed partial class FolderPage : Page
         TrackList.ItemsSource = _rows;
         SongsHeader.Visibility = _tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        int totalSongs = ViewMenu.Options.OnlyFavourites ? favourites.Count(p => LibraryPaths.IsUnder(p, _folder))
+        int totalSongs = favourites is not null ? favourites.Count(p => LibraryPaths.IsUnder(p, _folder))
             : App.Database.CountTracks(_folder);
         FolderCountText.Text =
             $"{Formatters.Count(subfolders.Count, "folder")}, {Formatters.Count(totalSongs, "song")}";
@@ -89,6 +95,7 @@ public sealed partial class FolderPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        App.TagEdits.LibraryChanged -= Library_Changed;
         App.Playback.PropertyChanged -= Playback_PropertyChanged;
         App.Favourites.Changed -= Favourites_Changed;
     }
@@ -96,7 +103,7 @@ public sealed partial class FolderPage : Page
     // Favorit diubah dari tempat lain (LCD, menu, halaman lain): bintang di baris ikut berubah
     private void Favourites_Changed(object? sender, EventArgs e)
     {
-        if (ViewMenu.Options.OnlyFavourites) ApplyView();
+        if (ViewMenu.Options.OnlyFavourites) Library_Changed(sender, e);
         else TrackRow.RefreshFavourites(_rows);
     }
 

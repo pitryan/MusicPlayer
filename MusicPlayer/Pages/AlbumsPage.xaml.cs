@@ -30,6 +30,7 @@ public sealed partial class AlbumsPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        App.TagEdits.LibraryChanged += Library_Changed;
         App.Favourites.Changed += Favourites_Changed;
         var visit = LibraryVisit.From(e.Parameter);
         // Frame bisa memakai ulang halaman yang sama untuk grid genre, Recent, dan Albums.
@@ -62,12 +63,20 @@ public sealed partial class AlbumsPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        App.TagEdits.LibraryChanged -= Library_Changed;
         App.Favourites.Changed -= Favourites_Changed;
+    }
+
+    private void Library_Changed(object? sender, EventArgs e)
+    {
+        LibraryVisit.Refresh(AlbumGrid, LoadAlbums);
+        _libraryVersion = App.TagEdits.Version;
     }
 
     private void Favourites_Changed(object? sender, EventArgs e)
     {
-        if (_mode is not ("recent" or RecentlyPlayedMode) && Header.ViewMenu.Options.OnlyFavourites) LoadAlbums();
+        if (_mode is not ("recent" or RecentlyPlayedMode) && Header.ViewMenu.Options.OnlyFavourites)
+            Library_Changed(sender, e);
     }
 
     private const string GenrePrefix = "genre:";

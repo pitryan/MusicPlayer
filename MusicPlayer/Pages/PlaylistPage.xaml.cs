@@ -90,13 +90,10 @@ public sealed partial class PlaylistPage : Page
         App.TagEdits.LibraryChanged -= Library_Changed;
     }
 
-    // Lagu di library berubah (scan, edit tag): isi smart playlist dihitung ulang. Riwayat putar sengaja tidak memuat
-    // ulang selagi halaman ini terbuka, supaya daftar "Most Played" tidak berpindah-pindah saat lagunya sedang diputar.
-    private void Library_Changed(object? sender, EventArgs e)
-    {
-        if (_isSmart)
-            Load();
-    }
+    // Playlist biasa dan Favourite Songs juga bisa kehilangan atau mendapatkan lagi file saat scan.
+    private void Library_Changed(object? sender, EventArgs e) => RefreshPlaylist();
+
+    private void RefreshPlaylist() => LibraryVisit.Refresh(TrackList, Load, FeaturedArtistsList, FeaturedScroller);
 
     private void Load()
     {
@@ -206,12 +203,11 @@ public sealed partial class PlaylistPage : Page
 
     private void Favourites_Changed(object? sender, EventArgs e)
     {
-        // Favourite Songs: daftar dimuat ulang, jadi lagu yang baru difavoritkan langsung muncul paling atas.
-        // Playlist lain: cukup bintang di barisnya.
-        if (IsFavourites)
-            Load();
+        // Isi Favourite Songs dan aturan smart playlist bisa bergantung pada status favorit.
+        if (IsFavourites || _isSmart)
+            RefreshPlaylist();
         else if (ViewMenu.Options.OnlyFavourites)
-            ApplyView();
+            LibraryVisit.Refresh(TrackList, ApplyView, FeaturedArtistsList, FeaturedScroller);
         else
             TrackRow.RefreshFavourites(_rows);
     }
@@ -219,7 +215,7 @@ public sealed partial class PlaylistPage : Page
     private void Playlists_Changed(object? sender, EventArgs e)
     {
         if (!IsFavourites && !_ignoreChanges)
-            Load();
+            RefreshPlaylist();
     }
 
     private void Playback_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -258,7 +254,7 @@ public sealed partial class PlaylistPage : Page
         }
         catch (ArgumentException)
         {
-            Load(); // isi playlist sempat berubah di tempat lain: tampilkan isinya yang sekarang
+            RefreshPlaylist(); // isi playlist sempat berubah di tempat lain
         }
         finally
         {
@@ -282,7 +278,7 @@ public sealed partial class PlaylistPage : Page
             _ignoreChanges = false;
         }
 
-        Load();
+        RefreshPlaylist();
     }
 
     private void FeaturedArtists_ItemClick(object sender, ItemClickEventArgs e)

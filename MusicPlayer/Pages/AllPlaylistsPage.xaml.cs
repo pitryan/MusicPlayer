@@ -44,7 +44,7 @@ public sealed partial class AllPlaylistsPage : Page
         App.TagEdits.LibraryChanged -= Library_Changed;
     }
 
-    private void Library_Changed(object? sender, EventArgs e) => Load();
+    private void Library_Changed(object? sender, EventArgs e) => LibraryVisit.Refresh(PlaylistGrid, Load);
 
     private void Load()
     {

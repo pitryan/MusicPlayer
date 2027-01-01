@@ -16,6 +16,9 @@ terjemahannya.
 - **Navigasi library.** Di Albums, Artists, Songs, playlist, dan folder, **Alt+←** dan **Alt+→** mengembalikan
   posisi gulir, pilihan, dan fokus tiap kunjungan. Dua entri lagu yang sama di playlist tetap dibedakan.
   Setiap folder di riwayat juga mengingat urutan dan filter saat ditinggalkan.
+- **Saat scan selesai**, daftar yang terbuka dan hasil pencarian ikut diperbarui. AppMus mempertahankan
+  urutan, filter, dan posisi item yang masih ada. Jika lagu yang dipilih hilang, pilihannya dilepas.
+  File favorit yang hilang tidak ikut dihitung di folder. Bintangnya kembali saat file ditemukan lagi di path yang sama.
 - **Pemutaran**: WASAPI exclusive mode yang bit-perfect, gapless (lagu berikutnya menyambung tanpa jeda), dan otomatis
   pindah ke shared mode kalau perangkatnya tidak bisa dipakai. Tersedia juga pilihan perangkat output, volume aplikasi yang terpisah dari volume DAC, shuffle, repeat, Autoplay,
   antrean Playing Next dan History, MiniPlayer, layar penuh, serta tombol media Windows. Tombol Previous, Play/Pause,

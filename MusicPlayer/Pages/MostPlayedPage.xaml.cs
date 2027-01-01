@@ -41,7 +41,8 @@ public sealed partial class MostPlayedPage : Page
         _ready = true;
         Load();
         App.Playback.PropertyChanged += Playback_PropertyChanged;
-        App.Playback.PlayRecorded += Playback_PlayRecorded;
+        App.Playback.PlayRecorded += Library_Changed;
+        App.TagEdits.LibraryChanged += Library_Changed;
         App.Favourites.Changed += Favourites_Changed;
     }
 
@@ -49,7 +50,8 @@ public sealed partial class MostPlayedPage : Page
     {
         base.OnNavigatedFrom(e);
         App.Playback.PropertyChanged -= Playback_PropertyChanged;
-        App.Playback.PlayRecorded -= Playback_PlayRecorded;
+        App.Playback.PlayRecorded -= Library_Changed;
+        App.TagEdits.LibraryChanged -= Library_Changed;
         App.Favourites.Changed -= Favourites_Changed;
     }
 
@@ -79,7 +81,7 @@ public sealed partial class MostPlayedPage : Page
     }
 
     // Sebuah lagu baru saja tercatat di History: peringkat dan jumlah putar ikut diperbarui
-    private void Playback_PlayRecorded(object? sender, EventArgs e) => Load();
+    private void Library_Changed(object? sender, EventArgs e) => LibraryVisit.Refresh(TrackList, Load);
 
     private void Favourites_Changed(object? sender, EventArgs e) => TrackRow.RefreshFavourites(_rows);
 

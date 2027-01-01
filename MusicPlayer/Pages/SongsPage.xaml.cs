@@ -35,10 +35,18 @@ public sealed partial class SongsPage : Page
         _visit = LibraryVisit.From(e.Parameter);
         Header.ViewMenu.Restore(_visit.Options);
 
-        _allTracks = App.Database.GetTracks().ToList();
-        ApplyView();
+        LoadSongs();
+        App.TagEdits.LibraryChanged += Library_Changed;
         App.Favourites.Changed += Favourites_Changed;
         App.Playback.PropertyChanged += Playback_PropertyChanged;
+    }
+
+    private void Library_Changed(object? sender, EventArgs e) => LibraryVisit.Refresh(SongsList, LoadSongs);
+
+    private void LoadSongs()
+    {
+        _allTracks = App.Database.GetTracks().ToList();
+        ApplyView();
     }
 
     private void ApplyView()
@@ -65,6 +73,7 @@ public sealed partial class SongsPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        App.TagEdits.LibraryChanged -= Library_Changed;
         App.Favourites.Changed -= Favourites_Changed;
         App.Playback.PropertyChanged -= Playback_PropertyChanged;
     }
@@ -85,7 +94,7 @@ public sealed partial class SongsPage : Page
     // Favorit diubah dari tempat lain (LCD, menu, halaman lain): bintang di baris ikut berubah
     private void Favourites_Changed(object? sender, EventArgs e)
     {
-        if (Header.ViewMenu.Options.OnlyFavourites) ApplyView();
+        if (Header.ViewMenu.Options.OnlyFavourites) LibraryVisit.Refresh(SongsList, ApplyView);
         else TrackRow.RefreshFavourites(_rows);
     }
 

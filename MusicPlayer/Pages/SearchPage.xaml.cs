@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
@@ -25,7 +26,19 @@ public sealed partial class SearchPage : Page
     {
         InitializeComponent();
         Animations.AttachVisibilityFade(ArtistsSection, AlbumsSection, SongsSection);
+        ((UIElement)ResultsScroller.Content).BringIntoViewRequested += Results_BringIntoViewRequested;
         Loaded += ResultsLoaded;
+    }
+
+    private void Results_BringIntoViewRequested(UIElement sender, BringIntoViewRequestedEventArgs args)
+    {
+        // ListView bisa meneruskan permintaan gulir dari baris lama setelah fokus
+        // kembali ke kotak pencarian. Jangan geser kueri baru ke baris yang sudah hilang.
+        if (args.TargetElement is not ScrollViewer) return;
+        for (var node = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject; node is not null;
+             node = VisualTreeHelper.GetParent(node))
+            if (node == sender) return;
+        args.Handled = true;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -33,7 +46,17 @@ public sealed partial class SearchPage : Page
         base.OnNavigatedTo(e);
         _session = (SearchSession)e.Parameter;
         ShowResults();
+        App.TagEdits.LibraryChanged += Library_Changed;
     }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        App.TagEdits.LibraryChanged -= Library_Changed;
+    }
+
+    // Kotak pencarian bisa berisi ketikan baru yang masih menunggu timer. Segarkan kueri yang tampil saja.
+    private void Library_Changed(object? sender, EventArgs e) => UpdateQuery(_session.Query);
 
     internal bool UpdateQuery(string query)
     {
@@ -41,9 +64,12 @@ public sealed partial class SearchPage : Page
         if (!changed && _session.LibraryVersion == App.TagEdits.Version)
             return false;
 
-        // Enter pada kueri yang sama sesudah scan memperbarui hasil tanpa membuang Forward.
         var position = !changed && IsLoaded ? CapturePosition() : null;
-        _invokedResult = null;
+        bool restoreFocus = position?.Target is not null && _invokedResult is null;
+        if (position is { Target: null, Offset: > 0 })
+            position = AnchorVisibleResult(position);
+        if (changed)
+            _invokedResult = null;
         SongResults.SelectedItem = null;
         ShowResults();
         if (position is null)
@@ -51,7 +77,7 @@ public sealed partial class SearchPage : Page
         else
         {
             ResultsScroller.UpdateLayout();
-            RestorePosition(position, returning: false);
+            RestorePosition(position, restoreFocus);
         }
         return changed;
     }
@@ -92,17 +118,35 @@ public sealed partial class SearchPage : Page
             _session.Position = CapturePosition();
     }
 
+    private static SearchTarget? TargetFor(object? result) => result switch
+    {
+        ArtistItem artist => new SearchTarget.Artist(artist.Summary.Name),
+        AlbumItem album => new SearchTarget.Album(album.Summary.Artist, album.Summary.Title),
+        Track track => new SearchTarget.Song(track.FilePath),
+        _ => null
+    };
+
+    // Saat fokus ada di luar hasil, ikuti baris teratas yang terlihat tanpa memindahkan fokus ke sana.
+    private SearchPosition AnchorVisibleResult(SearchPosition position)
+    {
+        foreach (ListViewBase list in new ListViewBase[] { ArtistResults, AlbumResults, SongResults })
+        {
+            for (int i = 0; i < list.Items.Count; i++)
+            {
+                if (list.ContainerFromIndex(i) is not SelectorItem { ActualHeight: > 0 } item) continue;
+                double top = ContentTop(item) - position.Offset;
+                if (top < ResultsScroller.ViewportHeight && top + item.ActualHeight > 0)
+                    return position with { Target = TargetFor(list.Items[i]), TargetTop = top };
+            }
+        }
+        return position;
+    }
+
     private SearchPosition CapturePosition()
     {
         // Klik dan menu lagu menentukan tujuan sendiri. Forward bisa tiba sebelum event GotFocus.
         var focused = FocusManager.GetFocusedElement(XamlRoot) as SelectorItem;
-        SearchTarget? target = (_invokedResult ?? focused?.Content) switch
-        {
-            ArtistItem artist => new SearchTarget.Artist(artist.Summary.Name),
-            AlbumItem album => new SearchTarget.Album(album.Summary.Artist, album.Summary.Title),
-            Track track => new SearchTarget.Song(track.FilePath),
-            _ => null
-        };
+        var target = TargetFor(_invokedResult ?? focused?.Content);
         double top = 0;
         if (Container(target) is { ActualHeight: > 0 } item)
         {
@@ -142,10 +186,10 @@ public sealed partial class SearchPage : Page
     {
         Loaded -= ResultsLoaded;
         if (_session.Position is { } saved && ReferenceEquals(Frame?.Content, this))
-            RestorePosition(saved, returning: true);
+            RestorePosition(saved, restoreFocus: true);
     }
 
-    private void RestorePosition(SearchPosition saved, bool returning)
+    private void RestorePosition(SearchPosition saved, bool restoreFocus)
     {
         if (saved.SelectedSong is { } path)
             SongResults.SelectedItem = _songs.FirstOrDefault(t => SameSong(t, path));
@@ -160,7 +204,7 @@ public sealed partial class SearchPage : Page
             offset = ContentTop(item) - top;
         }
         ResultsScroller.ChangeView(null, Math.Clamp(offset, 0, ResultsScroller.ScrollableHeight), null, true);
-        if (returning && (item is null || !item.Focus(FocusState.Programmatic)))
+        if (restoreFocus && (item is null || !item.Focus(FocusState.Programmatic)))
             App.MainWindow.FocusSearch();
     }
 

@@ -31,6 +31,7 @@ internal sealed class LibraryVisit(object? parameter = null)
             ArtistItem artist => new(typeof(ArtistItem), artist.Summary.Name),
             PlaylistItem playlist => new(typeof(PlaylistItem), null, Id: playlist.Summary?.Id),
             FolderItem folder => new(typeof(FolderItem), folder.Summary.Path),
+            GenreItem genre => new(typeof(GenreItem), genre.Summary.Name),
             _ => null,
         };
 
@@ -39,7 +40,8 @@ internal sealed class LibraryVisit(object? parameter = null)
             && Artist == other.Artist;
     }
 
-    private sealed record Position(double Offset, Key? Selection, Key? Anchor, double Top, bool Focus, double Horizontal);
+    private sealed record Position(double Offset, Key? Selection, Key? Anchor, double Top, bool Focus, double Horizontal,
+        Key? Fallback, double FallbackTop);
     private Position? _position;
     private Key? _invoked;
     public string? SelectedArtist => _position?.Selection?.Name;
@@ -103,6 +105,26 @@ internal sealed class LibraryVisit(object? parameter = null)
         return owner.ContainerFromItem(item) as Control;
     }
 
+    // Saat scan selesai, halaman tetap terbuka. Jangan timpa riwayat Frame atau mengambil
+    // fokus dari menu yang masih terbuka. Ukur sumber baru sebelum menghitung posisi baris.
+    public static void Refresh(ListViewBase list, Action reload, ListViewBase? nested = null, ScrollViewer? strip = null)
+    {
+        if (!list.IsLoaded)
+        {
+            reload();
+            return;
+        }
+        var snapshot = new LibraryVisit();
+        snapshot.Capture(list, nested: nested, strip: strip);
+        // WinUI menyesuaikan offset lama terhadap panjang daftar baru ketika daftar
+        // menyusut. Lepaskan dulu posisi lama dalam giliran UI yang sama.
+        if (Scroller(list) is { VerticalOffset: > 0 } scroll)
+            scroll.ChangeView(null, 0, null, true);
+        reload();
+        list.UpdateLayout();
+        snapshot.Restore(list, nested, strip);
+    }
+
     public void Capture(ListViewBase list, LibraryViewMenu? menu = null, ListViewBase? nested = null, ScrollViewer? strip = null)
     {
         var (target, container) = _invoked is { } key
@@ -121,23 +143,35 @@ internal sealed class LibraryVisit(object? parameter = null)
             top = ContentTop(container, scroll) - offset;
             focus = top < scroll.ViewportHeight && top + container.ActualHeight > 0;
         }
-        if (!focus)
+        // Saat fokus di luar daftar, pertahankan baris teratas. Simpan juga satu baris
+        // cadangan jika item yang difokus hilang, tanpa memilih atau memfokuskan penggantinya.
+        if (!focus) target = null;
+        Key? fallback = null;
+        double fallbackTop = 0;
+        if (offset > 0)
         {
-            // Tab atau klik tombol Back bisa memindahkan fokus dari daftar. Pertahankan baris teratas.
             int first = list.ItemsPanelRoot switch
             {
                 ItemsStackPanel stack => stack.FirstVisibleIndex,
                 ItemsWrapGrid grid => grid.FirstVisibleIndex,
                 _ => -1,
             };
-            target = null;
-            if (offset > 0 && first >= 0 && first < list.Items.Count && list.ContainerFromIndex(first) is Control visible)
+            for (int i = first; i >= 0 && i < first + 2 && i < list.Items.Count; i++)
             {
-                target = Key.Of(list.Items[first]);
-                top = ContentTop(visible, scroll) - offset;
+                if (list.ContainerFromIndex(i) is not Control visible || Key.Of(list.Items[i]) is not { } row
+                    || row == target) continue;
+                double y = ContentTop(visible, scroll) - offset;
+                if (y >= scroll.ViewportHeight || y + visible.ActualHeight <= 0) continue;
+                if (target is null)
+                    (target, top) = (row, y);
+                else
+                {
+                    (fallback, fallbackTop) = (row, y);
+                    break;
+                }
             }
         }
-        _position = new(offset, selection, target, top, focus, strip?.HorizontalOffset ?? 0);
+        _position = new(offset, selection, target, top, focus, strip?.HorizontalOffset ?? 0, fallback, fallbackTop);
     }
 
     public void Restore(ListViewBase list, ListViewBase? nested = null, ScrollViewer? strip = null)
@@ -184,6 +218,8 @@ internal sealed class LibraryVisit(object? parameter = null)
             offset = ContentTop(control, scroll) - top;
             if (saved.Focus) focus = control;
         }
+        else if (saved.Fallback is { } fallback && Container(list, fallback, realize: true) is { ActualHeight: > 0 } row)
+            offset = ContentTop(row, scroll) - saved.FallbackTop;
         scroll.ChangeView(null, Math.Clamp(offset, 0, scroll.ScrollableHeight), null, true);
         strip?.ChangeView(Math.Min(saved.Horizontal, strip.ScrollableWidth), null, null, true);
         focus?.Focus(FocusState.Programmatic);

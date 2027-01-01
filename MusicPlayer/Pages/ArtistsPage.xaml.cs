@@ -41,6 +41,7 @@ public sealed partial class ArtistsPage : Page
         base.OnNavigatedTo(e);
         App.Playback.PropertyChanged += Playback_PropertyChanged;
         App.Favourites.Changed += Favourites_Changed;
+        App.TagEdits.LibraryChanged += Library_Changed;
 
         // Kembali dari halaman album: artis yang dipilih dan posisi scroll dipertahankan. Favorit bisa saja berubah
         // selama di halaman lain, jadi bintangnya disamakan lagi.
@@ -63,6 +64,7 @@ public sealed partial class ArtistsPage : Page
 
     private void LoadArtistList(string requested, bool restoring = false)
     {
+        int previous = ArtistList.SelectedIndex;
         _artists = LibraryBrowse.Artists(App.Database.GetArtists(), Header.ViewMenu.Options,
                 Header.ViewMenu.Options.OnlyFavourites ? App.Database.GetFavouriteTracks() : [])
             .Select(a => new ArtistItem(a)).ToList();
@@ -78,13 +80,19 @@ public sealed partial class ArtistsPage : Page
         var selected = _artists.FirstOrDefault(a =>
                            (requested.Length > 0 || restoring)
                            && string.Equals(a.Summary.Name, requested, StringComparison.OrdinalIgnoreCase))
-                       ?? _artists.FirstOrDefault();
+                       ?? (restoring && previous >= 0 && _artists.Count > 0
+                           ? _artists[Math.Min(previous, _artists.Count - 1)] : _artists.FirstOrDefault());
 
         if (selected is not null)
         {
             ArtistList.SelectedItem = selected; // memicu ArtistList_SelectionChanged
             if (!restoring)
                 ArtistList.ScrollIntoView(selected);
+        }
+        else
+        {
+            _blocks = [];
+            AlbumRepeater.ItemsSource = _blocks;
         }
     }
 
@@ -146,13 +154,70 @@ public sealed partial class ArtistsPage : Page
         base.OnNavigatedFrom(e);
         App.Playback.PropertyChanged -= Playback_PropertyChanged;
         App.Favourites.Changed -= Favourites_Changed;
+        App.TagEdits.LibraryChanged -= Library_Changed;
+    }
+
+    private void Library_Changed(object? sender, EventArgs e)
+    {
+        // Kedua panel bisa digulir sendiri-sendiri. Simpan album yang terlihat, karena
+        // penyisipan album baru di atas mengubah offset semua album sesudahnya.
+        string artist = _shownArtist;
+        var button = IsLoaded ? FocusManager.GetFocusedElement(XamlRoot) as Button : null;
+        var saved = DetailPosition(button?.Name, button?.Tag);
+        double? buttonTop = null;
+        if (button is not null && DetailButton(saved) == button)
+        {
+            double y = ContentTop(button) - saved.Offset;
+            if (y < DetailScroller.ViewportHeight && y + button.ActualHeight > 0)
+                buttonTop = y;
+        }
+        var anchor = VisibleAlbum();
+        LibraryVisit.Refresh(ArtistList, () => LoadArtistList(artist, restoring: true));
+        _libraryVersion = App.TagEdits.Version;
+        if (!IsLoaded || ArtistList.SelectedItem is null ||
+            !string.Equals(artist, _shownArtist, StringComparison.OrdinalIgnoreCase)) return;
+
+        double offset = saved.Offset;
+        if (buttonTop is double top && DetailButton(saved) is { } focused)
+            offset = ContentTop(focused) - top;
+        else if (anchor is { } album)
+        {
+            int index = _blocks.FindIndex(b => b.Summary.Title == album.Title && b.Summary.Artist == album.Artist);
+            if (index >= 0)
+            {
+                var block = AlbumRepeater.GetOrCreateElement(index);
+                DetailScroller.UpdateLayout();
+                offset = ContentTop(block) - album.Top;
+            }
+        }
+        DetailScroller.ChangeView(null, Math.Clamp(offset, 0, DetailScroller.ScrollableHeight), null, true);
+        DetailScroller.UpdateLayout();
+        if (buttonTop is not null)
+            DetailButton(saved)?.Focus(FocusState.Programmatic);
+    }
+
+    private double ContentTop(UIElement block) =>
+        block.TransformToVisual((UIElement)DetailScroller.Content).TransformPoint(new Point()).Y;
+
+    private (string Artist, string Title, double Top)? VisibleAlbum()
+    {
+        double offset = DetailScroller.VerticalOffset;
+        if (offset <= 0) return null;
+        for (int i = 0; i < _blocks.Count; i++)
+        {
+            if (AlbumRepeater.TryGetElement(i) is not FrameworkElement element) continue;
+            double top = ContentTop(element) - offset;
+            if (top + element.ActualHeight > 0 && top < DetailScroller.ViewportHeight)
+                return (_blocks[i].Summary.Artist, _blocks[i].Summary.Title, top);
+        }
+        return null;
     }
 
     // Favorit diubah dari tempat lain (LCD, menu, halaman lain): bintang di baris ikut berubah
     private void Favourites_Changed(object? sender, EventArgs e)
     {
-        if (Header.ViewMenu.Options.OnlyFavourites) LoadArtistList(_shownArtist);
-        TrackRow.RefreshFavourites(_blocks.SelectMany(b => b.Rows));
+        if (Header.ViewMenu.Options.OnlyFavourites) Library_Changed(sender, e);
+        else TrackRow.RefreshFavourites(_blocks.SelectMany(b => b.Rows));
     }
 
     private void ArtistList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
