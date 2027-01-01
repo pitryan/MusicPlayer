@@ -3,54 +3,69 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
+using MusicPlayer.Services;
 using MusicPlayer.ViewModels;
+using Windows.Foundation;
 
 namespace MusicPlayer.Pages;
 
-/// <summary>Hasil pencarian dari kotak Search di sidebar. Parameter navigasinya adalah teks yang dicari.</summary>
+/// <summary>Hasil pencarian dari sidebar. Sesi mengikuti entri Frame, bukan umur halaman.</summary>
 public sealed partial class SearchPage : Page
 {
-    private const int MaxArtists = 12;
-    private const int MaxAlbums = 12;
-    private const int MaxSongs = 50;
-
+    private SearchSession _session = null!;
+    private object? _invokedResult;
     private List<Track> _songs = [];
 
     public SearchPage()
     {
         InitializeComponent();
         Animations.AttachVisibilityFade(ArtistsSection, AlbumsSection, SongsSection);
+        Loaded += ResultsLoaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (e.Parameter is string query)
-            ShowResults(query);
+        _session = (SearchSession)e.Parameter;
+        ShowResults();
     }
 
-    /// <summary>Dipanggil juga oleh MainWindow saat teks pencarian berubah dan halaman ini sudah terbuka.</summary>
-    public void ShowResults(string query)
+    internal bool UpdateQuery(string query)
     {
-        HeaderText.Text = $"Results for \u201C{query}\u201D";
+        bool changed = _session.ChangeQuery(query);
+        if (!changed && _session.LibraryVersion == App.TagEdits.Version)
+            return false;
 
-        var artists = App.Database.GetArtists()
-            .Where(a => Matches(a.DisplayName, query))
-            .Take(MaxArtists)
-            .Select(a => new ArtistItem(a))
-            .ToList();
+        // Enter pada kueri yang sama sesudah scan memperbarui hasil tanpa membuang Forward.
+        var position = !changed && IsLoaded ? CapturePosition() : null;
+        _invokedResult = null;
+        SongResults.SelectedItem = null;
+        ShowResults();
+        if (position is null)
+            ResultsScroller.ChangeView(null, 0, null, true);
+        else
+        {
+            ResultsScroller.UpdateLayout();
+            RestorePosition(position, returning: false);
+        }
+        return changed;
+    }
 
-        var albums = App.Database.GetAlbums()
-            .Where(a => Matches(a.Title, query) || Matches(a.DisplayArtist, query))
-            .Take(MaxAlbums)
-            .Select(a => new AlbumItem(a))
-            .ToList();
-
-        _songs = App.Database.Search(query, MaxSongs).ToList();
+    private void ShowResults()
+    {
+        var query = _session.Query;
+        HeaderText.Text = query.Length == 0 ? "Search" : $"Results for \u201C{query}\u201D";
+        NoResultsText.Text = query.Length == 0 ? "Type a title, artist, or album to search."
+            : "No results. Try another title, artist, or album.";
+        var results = _session.Results(App.Database, App.TagEdits.Version);
+        var artists = results.Artists.Select(a => new ArtistItem(a)).ToList();
+        var albums = results.Albums.Select(a => new AlbumItem(a)).ToList();
+        _songs = results.Songs.ToList();
 
         ArtistResults.ItemsSource = artists;
         AlbumResults.ItemsSource = albums;
@@ -70,19 +85,101 @@ public sealed partial class SearchPage : Page
             : Visibility.Collapsed;
     }
 
-    private static bool Matches(string text, string query) =>
-        text.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (!e.Cancel && IsLoaded)
+            _session.Position = CapturePosition();
+    }
+
+    private SearchPosition CapturePosition()
+    {
+        // Klik dan menu lagu menentukan tujuan sendiri. Forward bisa tiba sebelum event GotFocus.
+        var focused = FocusManager.GetFocusedElement(XamlRoot) as SelectorItem;
+        SearchTarget? target = (_invokedResult ?? focused?.Content) switch
+        {
+            ArtistItem artist => new SearchTarget.Artist(artist.Summary.Name),
+            AlbumItem album => new SearchTarget.Album(album.Summary.Artist, album.Summary.Title),
+            Track track => new SearchTarget.Song(track.FilePath),
+            _ => null
+        };
+        double top = 0;
+        if (Container(target) is { ActualHeight: > 0 } item)
+        {
+            top = ContentTop(item) - ResultsScroller.VerticalOffset;
+            // Pengguna mungkin sudah menggulir jauh dari hasil yang terakhir difokus.
+            if (top >= ResultsScroller.ViewportHeight || top + item.ActualHeight <= 0)
+                target = null;
+        }
+        else
+            target = null;
+        return new(ResultsScroller.VerticalOffset, (SongResults.SelectedItem as Track)?.FilePath, target, top);
+    }
+
+    private Control? Container(SearchTarget? target) => target switch
+    {
+        SearchTarget.Artist artist => FindContainer<ArtistItem>(ArtistResults, a => a.Summary.Name == artist.Name),
+        SearchTarget.Album album => FindContainer<AlbumItem>(AlbumResults,
+            a => a.Summary.Title == album.Title && a.Summary.Artist == album.ArtistName),
+        SearchTarget.Song song => FindContainer<Track>(SongResults, t => SameSong(t, song.Path)),
+        _ => null
+    };
+
+    private static Control? FindContainer<T>(ListViewBase list, Func<T, bool> matches) where T : class
+    {
+        var result = list.Items.OfType<T>().FirstOrDefault(matches);
+        return result is null ? null : list.ContainerFromItem(result) as Control;
+    }
+
+    private static bool SameSong(Track song, string path) =>
+        string.Equals(song.FilePath, path, StringComparison.OrdinalIgnoreCase);
+
+    // Saat Back langsung disusul Forward, posisi visual scroller bisa tertinggal satu frame dari VerticalOffset.
+    private double ContentTop(UIElement item) =>
+        item.TransformToVisual((UIElement)ResultsScroller.Content).TransformPoint(new Point()).Y;
+
+    private void ResultsLoaded(object sender, RoutedEventArgs args)
+    {
+        Loaded -= ResultsLoaded;
+        if (_session.Position is { } saved && ReferenceEquals(Frame?.Content, this))
+            RestorePosition(saved, returning: true);
+    }
+
+    private void RestorePosition(SearchPosition saved, bool returning)
+    {
+        if (saved.SelectedSong is { } path)
+            SongResults.SelectedItem = _songs.FirstOrDefault(t => SameSong(t, path));
+        var item = Container(saved.Target);
+        double offset = saved.Offset;
+        if (item is not null)
+        {
+            // Pertahankan juga sampul yang terlihat sebagian. Geser hanya jika jendela baru membuatnya hilang.
+            double top = saved.TargetTop;
+            if (top >= ResultsScroller.ViewportHeight || top + item.ActualHeight <= 0)
+                top = Math.Clamp(top, 0, Math.Max(0, ResultsScroller.ViewportHeight - item.ActualHeight));
+            offset = ContentTop(item) - top;
+        }
+        ResultsScroller.ChangeView(null, Math.Clamp(offset, 0, ResultsScroller.ScrollableHeight), null, true);
+        if (returning && (item is null || !item.Focus(FocusState.Programmatic)))
+            App.MainWindow.FocusSearch();
+    }
 
     private void ArtistResults_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is ArtistItem artist)
+        {
+            _invokedResult = artist;
             Frame.Navigate(typeof(ArtistPage), artist.Summary.Name, Animations.DrillIn);
+        }
     }
 
     private void AlbumResults_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is AlbumItem album)
+        {
+            _invokedResult = album;
             Frame.Navigate(typeof(AlbumDetailPage), album.Summary, AlbumCoverAnimation.Open(AlbumResults, album));
+        }
     }
 
     // Kotak membesar sedikit saat kursor di atasnya, seperti Apple Music
@@ -93,7 +190,21 @@ public sealed partial class SearchPage : Page
     private void SongResults_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is Track track)
-            TrackMenu.Show(SongResults, e.GetPosition(SongResults), _songs, _songs.IndexOf(track));
+            ShowSongMenu(track, e.GetPosition(SongResults));
+    }
+
+    internal MenuFlyout? ShowSongMenu(Track track, Point position)
+    {
+        int index = _songs.IndexOf(track);
+        if (index < 0)
+            return null;
+
+        // Fokus berpindah ke flyout. Setelah menu ditutup, Forward mengikuti fokus yang baru.
+        var menu = TrackMenu.CreateForTrack(_songs, index);
+        _invokedResult = track;
+        menu.Closed += (_, _) => _invokedResult = null;
+        menu.ShowAt(SongResults, position);
+        return menu;
     }
 
     private void SongResults_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)

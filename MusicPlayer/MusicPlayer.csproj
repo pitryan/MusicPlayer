@@ -35,6 +35,7 @@
     <Compile Include="..\tools\QueueActionsProfile.cs" Link="QueueActionsProfile.cs" />
     <Compile Include="..\tools\QueueUndoProfile.cs" Link="QueueUndoProfile.cs" />
     <Compile Include="..\tools\QueuePlaylistProfile.cs" Link="QueuePlaylistProfile.cs" />
+    <Compile Include="..\tools\SearchNavigationProfile.cs" Link="SearchNavigationProfile.cs" />
   </ItemGroup>
 
   <ItemGroup>

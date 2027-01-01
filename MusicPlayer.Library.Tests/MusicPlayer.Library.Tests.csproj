@@ -25,6 +25,7 @@
     <Compile Include="..\MusicPlayer\Services\QualityResults.cs" Link="Services\QualityResults.cs" />
     <Compile Include="..\MusicPlayer\Services\MediaControlsSync.cs" Link="Services\MediaControlsSync.cs" />
     <Compile Include="..\MusicPlayer\Services\ScanProgressReporter.cs" Link="Services\ScanProgressReporter.cs" />
+    <Compile Include="..\MusicPlayer\Services\SearchSession.cs" Link="Services\SearchSession.cs" />
     <Compile Include="..\MusicPlayer\Services\RepeatMode.cs" Link="Services\RepeatMode.cs" />
     <Compile Include="..\MusicPlayer.LibraryLab\ScanProfile.cs" Link="LibraryLab\ScanProfile.cs" />
     <Compile Include="..\MusicPlayer.LibraryLab\ScanRetention.cs" Link="LibraryLab\ScanRetention.cs" />

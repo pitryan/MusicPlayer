@@ -9,6 +9,10 @@ terjemahannya.
 - **Library**: scan folder musik (FLAC, MP3, WAV, AAC, M4A), lalu jelajahi Albums, Artists, Songs, Genres, dan Folders,
   ditambah Recently Added, Recently Played, Most Played, dan pencarian. Folder yang dipindah bisa diarahkan ke lokasi
   barunya (Settings → Change location) tanpa kehilangan riwayat putar, favorit, dan playlist.
+- **Kembali ke hasil pencarian.** Setelah membuka album, artis, atau detail lagu, tekan **Back** atau
+  **Alt+←** untuk kembali ke kata kunci terakhir dan posisi yang tadi dilihat. Fokus mengikuti hasil yang dibuka,
+  meski urutannya berubah. Jika hasil itu sudah hilang, fokus kembali ke kotak pencarian.
+  **Alt+→** membuka lagi halaman detail selama kata kunci belum diganti.
 - **Pemutaran**: WASAPI exclusive mode yang bit-perfect, gapless (lagu berikutnya menyambung tanpa jeda), dan otomatis
   pindah ke shared mode kalau perangkatnya tidak bisa dipakai. Tersedia juga pilihan perangkat output, volume aplikasi yang terpisah dari volume DAC, shuffle, repeat, Autoplay,
   antrean Playing Next dan History, MiniPlayer, layar penuh, serta tombol media Windows. Tombol Previous, Play/Pause,

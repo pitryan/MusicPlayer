@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
         // halaman, seperti browser dan File Explorer
         if (Content is UIElement root)
         {
-            PlaybackShortcuts.Attach(root, () => SearchBox.Focus(FocusState.Keyboard));
+            PlaybackShortcuts.Attach(root, FocusSearch);
             AttachNavigationShortcuts(root);
         }
 
@@ -76,12 +76,6 @@ public sealed partial class MainWindow : Window
                 xamlRoot.Changed += (_, _) => UpdateTitleBarRegions();
         };
 
-        // Tombol back hanya muncul kalau ada halaman untuk kembali, misalnya dari detail album ke Albums
-        ContentFrame.Navigated += (_, _) => UpdateBackButton();
-
-        // Kotak yang diklik tidak tetap membesar dan tersorot saat halamannya dibuka lagi dengan Back
-        ContentFrame.Navigating += (_, _) => Animations.ResetHover();
-
         // Saat jendela terbuka, fokus jatuh ke kotak pencarian (elemen pertama yang bisa difokus) sehingga garis merahnya
         // langsung menyala. Fokus dipindah ke menu yang terpilih, tanpa tanda fokus keyboard.
         NavView.Loaded += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -95,6 +89,19 @@ public sealed partial class MainWindow : Window
         _searchTimer.Interval = TimeSpan.FromMilliseconds(300);
         _searchTimer.IsRepeating = false;
         _searchTimer.Tick += (_, _) => _ = ShowSearchAsync(SearchBox.Text);
+
+        ContentFrame.Navigating += (_, _) =>
+        {
+            // Ketikan yang belum sempat tampil tidak boleh menimpa halaman yang baru dibuka.
+            _searchTimer.Stop();
+            Animations.ResetHover();
+        };
+        ContentFrame.Navigated += (_, e) =>
+        {
+            UpdateBackButton();
+            if (e.Parameter is SearchSession search && SearchBox.Text.Trim() != search.Query)
+                SearchBox.Text = search.Query;
+        };
 
         _queueUndoTimer = DispatcherQueue.CreateTimer();
         _queueUndoTimer.Interval = TimeSpan.FromSeconds(6);
@@ -802,6 +809,8 @@ public sealed partial class MainWindow : Window
 
     // ── Pencarian ────────────────────────────────────────────
 
+    internal void FocusSearch() => SearchBox.Focus(FocusState.Keyboard);
+
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         // Hanya bereaksi pada ketikan pengguna, bukan perubahan teks dari kode
@@ -821,15 +830,15 @@ public sealed partial class MainWindow : Window
     private async Task ShowSearchAsync(string text)
     {
         string query = text.Trim();
-        if (query.Length == 0)
-            return;
-
-        // Halaman hasil sudah terbuka: cukup perbarui isinya
+        // Satu entri riwayat untuk seluruh pencarian, termasuk ketikan setelah hasil pertama muncul.
         if (ContentFrame.Content is SearchPage searchPage)
         {
-            searchPage.ShowResults(query);
+            if (searchPage.UpdateQuery(query))
+                ContentFrame.ForwardStack.Clear();
             return;
         }
+        if (query.Length == 0)
+            return;
 
         // Mengetik di kotak pencarian saat mengedit: perubahan editor tidak dibuang tanpa ditanya
         if (!await ConfirmLeaveAsync())
@@ -837,7 +846,7 @@ public sealed partial class MainWindow : Window
 
         _currentSection = "search";
         NavView.SelectedItem = null; // tidak ada menu sidebar yang aktif saat melihat hasil pencarian
-        ContentFrame.Navigate(typeof(SearchPage), query);
+        ContentFrame.Navigate(typeof(SearchPage), new SearchSession(query));
         ClearHistory();
     }
 
