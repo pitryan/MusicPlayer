@@ -1346,12 +1346,14 @@ public sealed class LibraryDatabase
 
     // ── Favorit ──────────────────────────────────────────────
 
-    /// <summary>Path semua lagu favorit, termasuk yang filenya sedang tidak ada di library.</summary>
-    public IReadOnlyList<string> GetFavouritePaths()
+    /// <summary>Path favorit. Batasi ke lagu yang masih ada di library untuk tampilan folder.</summary>
+    public IReadOnlyList<string> GetFavouritePaths(bool availableOnly = false)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT path FROM favourites";
+        command.CommandText = availableOnly
+            ? "SELECT f.path FROM favourites f JOIN tracks t ON t.path = f.path"
+            : "SELECT path FROM favourites";
         using var reader = command.ExecuteReader();
 
         var paths = new List<string>();

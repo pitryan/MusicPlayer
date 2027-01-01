@@ -759,7 +759,7 @@ public sealed partial class MainWindow : Window
                 ContentFrame.Navigate(typeof(ArtistsPage), new LibraryVisit());
                 break;
             case "genres":
-                ContentFrame.Navigate(typeof(GenresPage));
+                ContentFrame.Navigate(typeof(GenresPage), new LibraryVisit());
                 break;
             case "favourites":
                 ContentFrame.Navigate(typeof(PlaylistPage), new LibraryVisit(PlaylistPage.Favourites));

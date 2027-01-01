@@ -77,9 +77,9 @@ internal static partial class ScanPlaybackProfile
         }
         async Task FocusAtAsync(Control item, double top)
         {
-            double target = Scroll().VerticalOffset + Top(item) - top;
+            double target = item.TransformToVisual((UIElement)Scroll().Content).TransformPoint(new Point()).Y - top;
             Scroll().ChangeView(null, target, null, true);
-            await WaitAsync(() => Math.Abs(Top(item) - top) < 2, "Result did not scroll into view");
+            await WaitAsync(() => Math.Abs(Top(item) - top) < 2, $"Result did not scroll into view at {target}");
             Check(item.Focus(FocusState.Keyboard), "Cannot focus search result");
         }
 
@@ -178,6 +178,37 @@ internal static partial class ScanPlaybackProfile
         Check(frame.CanGoForward, "Refresh discarded Forward");
         Write("Same query: refreshed changed data and kept Forward, search focus and offset");
 
+        // Scan selesai saat hasil tetap terbuka. Fokus dan pilihan berada pada dua baris berbeda.
+        var live = Part<ListView>("SongResults");
+        var first = (Track)live.Items[0];
+        var focusedSong = (Track)live.Items[25];
+        var selectedSong = (Track)live.Items[26];
+        live.SelectedItem = selectedSong;
+        await FocusAtAsync((ListViewItem)live.ContainerFromIndex(25), 140);
+        db.DeleteTracks(new[] { first.FilePath });
+        App.TagEdits.MarkLibraryChanged();
+        bool SameRows(int index) => live.Items[index] is Track t && t.FilePath == focusedSong.FilePath &&
+            live.SelectedItem is Track s && s.FilePath == selectedSong.FilePath &&
+            live.ContainerFromIndex(index) is ListViewItem item && Math.Abs(Top(item) - 140) < 2;
+        await WaitAsync(() => SameRows(24) && Focused((ListViewItem)live.ContainerFromIndex(24)),
+            "Live deletion lost search focus, selection or position");
+
+        window.FocusSearch();
+        await WaitAsync(InSearchBox, "Cannot focus search before refresh");
+        box.Text = "Unsubmitted draft";
+        db.UpsertTracks(new[] { first });
+        App.TagEdits.MarkLibraryChanged();
+        await WaitAsync(() => SameRows(25) && InSearchBox(), "Live insertion moved the view or stole search focus");
+        Check(box.Text == "Unsubmitted draft" && Part<TextBlock>("HeaderText").Text.Contains(query)
+            && frame.CanGoForward, "Live refresh overwrote the draft, submitted query or history");
+        box.Text = query;
+        await FocusAtAsync((ListViewItem)live.ContainerFromIndex(26), 140);
+        db.DeleteTracks(new[] { selectedSong.FilePath });
+        App.TagEdits.MarkLibraryChanged();
+        await WaitAsync(() => InSearchBox() && live.SelectedItem is null && frame.CanGoForward,
+            "Removing the focused result selected a neighbour or discarded Forward");
+        Write("Live search: deletion, insertion, separate focus and selection, draft and missing result");
+
         await window.SearchForProfileAsync("Record 01");
         await WaitAsync(() => Scroll().VerticalOffset < 1, "New query kept the old scroll");
         Check(!frame.CanGoForward && !frame.CanGoBack && Part<ListView>("SongResults").SelectedItem is null,
@@ -194,11 +225,15 @@ internal static partial class ScanPlaybackProfile
         Write("Refine, clear and restart: no stale Forward, scroll, selection or unintended playback");
 
         // Klik bagian sampul yang masih tampak di batas bawah. Jangan menggeser halaman saat fokus kembali.
+        Scroll().UpdateLayout();
         var endTile = (GridViewItem)Part<GridView>("AlbumResults").ContainerFromIndex(10);
         double bottom = Scroll().ViewportHeight - 96;
-        var edgeOffset = Scroll().VerticalOffset + Top(endTile) - bottom;
+        var edgeOffset = endTile.TransformToVisual((UIElement)Scroll().Content).TransformPoint(new Point()).Y - bottom;
         Scroll().ChangeView(null, edgeOffset, null, true);
         await WaitAsync(() => Math.Abs(Top(endTile) - bottom) < 2, "No partially visible album");
+        await Task.Delay(300); // Permintaan scroll dari hasil lama tidak boleh menyusul kueri baru.
+        Check(Math.Abs(Top(endTile) - bottom) < 2,
+            $"No partially visible album: wanted {bottom} got {Top(endTile)}, offset {Scroll().VerticalOffset}/{edgeOffset}");
         InvokeResult(endTile);
         await WaitAsync(() => frame.Content is AlbumDetailPage { IsLoaded: true }, "Edge album did not open");
         await window.BackForProfileAsync();

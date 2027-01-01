@@ -40,6 +40,22 @@ public sealed partial class PlaylistMembershipTests : IDisposable
     }
 
     [Fact]
+    public void FolderFavourites_FollowScannedFilesWithoutForgettingMissingSongs()
+    {
+        Assert.True(_favourites.Set(_song, true));
+        Assert.Equal([_song.FilePath], _db.GetFavouritePaths(availableOnly: true));
+        var moved = Path.Combine(_root, "temporarily-outside.flac");
+        File.Move(_song.FilePath, moved);
+        new LibraryScanner(_db).Scan();
+        Assert.Empty(_db.GetFavouritePaths(availableOnly: true));
+        Assert.Equal([_song.FilePath], _db.GetFavouritePaths());
+
+        File.Move(moved, _song.FilePath);
+        new LibraryScanner(_db).Scan();
+        Assert.Equal([_song.FilePath], _db.GetFavouritePaths(availableOnly: true));
+    }
+
+    [Fact]
     public void MixedSelection_LeavesNoHiddenPathsEmptyPlaylistOrFavouriteEvent()
     {
         long existing = _playlists.CreateWith("Existing", [_song])!.Value;

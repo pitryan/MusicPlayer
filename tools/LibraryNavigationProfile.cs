@@ -12,6 +12,7 @@ using MusicPlayer.Controls;
 using MusicPlayer.Helpers;
 using MusicPlayer.Library;
 using MusicPlayer.Pages;
+using MusicPlayer.Services;
 using MusicPlayer.ViewModels;
 using Windows.Foundation;
 
@@ -98,6 +99,22 @@ internal static partial class ScanPlaybackProfile
         var selected = ((TrackRow)songs.SelectedItem).Track.FilePath;
         var song = ((TrackRow)songs.Items[455]).Track;
         double songTop = Top(source, songs);
+        // Perubahan pada halaman yang tetap terbuka, tanpa Back atau Enter.
+        var earlier = tracks.Take(40).Select((t, i) => t with
+        {
+            FilePath = Path.Combine(root, $"added{i:D2}.flac"), Artist = "A", Title = $"Added {i:D2}"
+        }).ToArray();
+        db.UpsertTracks(earlier);
+        App.TagEdits.MarkLibraryChanged();
+        Check(songs.Items.Count == tracks.Length + earlier.Length, "Songs still shows the pre-scan list");
+        Check(songs.SelectedIndex == 494 && ((TrackRow)songs.SelectedItem).Track.FilePath == selected,
+            "Songs selected another row during refresh");
+        await RestoredAsync(songs, 495, songTop, "Songs after insertion");
+        db.DeleteTracks(earlier.Select(t => t.FilePath));
+        App.TagEdits.MarkLibraryChanged();
+        await Task.Delay(250); // Sertakan penyesuaian offset WinUI setelah daftar menyusut.
+        await RestoredAsync(songs, 455, songTop, "Songs after removal");
+        Write("Live Songs: selection and focus followed different files across 40 insertions and removals");
         window.ShowPage(typeof(AlbumDetailPage), db.FindAlbum(song));
         await Ready<AlbumDetailPage>();
         await window.BackForProfileAsync();
@@ -129,6 +146,21 @@ internal static partial class ScanPlaybackProfile
         Check(songs.ContainerFromIndex(454) is Control neighbour && !Focused(neighbour), "Deletion focused a neighbour");
         Write("Songs: Forward, changed order, menu and missing focus kept the other selection");
 
+        // Fokus ada di kotak pencarian, bukan di daftar. Hapus pilihan bersama baris jauh di atasnya.
+        var visible = await FocusAsync(songs, 400);
+        var anchor = ((TrackRow)songs.Items[400]).Track.FilePath;
+        double anchorTop = Top(visible, songs);
+        window.FocusSearch();
+        var typing = FocusManager.GetFocusedElement(songs.XamlRoot);
+        db.DeleteTracks(new[] { selected, ((TrackRow)songs.Items[0]).Track.FilePath });
+        App.TagEdits.MarkLibraryChanged();
+        await WaitAsync(() => songs.ContainerFromIndex(399) is Control c && Math.Abs(Top(c, songs) - anchorTop) < 2,
+            "Songs moved while typing");
+        Check(songs.SelectedItem is null && ((TrackRow)songs.Items[399]).Track.FilePath == anchor &&
+            ReferenceEquals(typing, FocusManager.GetFocusedElement(songs.XamlRoot)) && frame.CanGoForward,
+            "Removing selection stole focus, changed Forward or selected a neighbour");
+        Write("Live Songs: removed selection without stealing focus or discarding Forward");
+
         // Judul sama untuk dua artis. Paksa baca ulang setelah halaman detail.
         foreach (string tag in new[] { "albums", "recent" })
         {
@@ -146,6 +178,15 @@ internal static partial class ScanPlaybackProfile
             grid = Part<GridView>("AlbumGrid");
             await RestoredAsync(grid, 64, top, tag);
             Check(((AlbumItem)grid.Items[64]).Summary.Artist == album.Artist, "Wrong album artist");
+            db.UpsertTracks(earlier);
+            App.TagEdits.MarkLibraryChanged();
+            int moved = grid.Items.IndexOf(grid.Items.OfType<AlbumItem>().Single(a =>
+                a.Summary.Title == album.Title && a.Summary.Artist == album.Artist));
+            Check(grid.Items.Count > 100, "New albums missing");
+            await RestoredAsync(grid, moved, top, $"{tag} during scan");
+            db.DeleteTracks(earlier.Select(t => t.FilePath));
+            App.TagEdits.MarkLibraryChanged();
+            await RestoredAsync(grid, 64, top, $"{tag} after removal");
             Write($"{tag}: album focus and grid position after reload");
         }
 
@@ -176,9 +217,21 @@ internal static partial class ScanPlaybackProfile
         Check(entries.SelectedIndex == 64 && ((TrackRow)entries.SelectedItem).PlaylistItemId == duplicate.PlaylistItemId,
             "Playlist selected the wrong occurrence");
         await RestoredAsync(entries, 64, entryTop, "Duplicate");
+        var unavailable = ((TrackRow)entries.Items[0]).Track;
+        db.DeleteTracks(new[] { unavailable.FilePath });
+        App.TagEdits.MarkLibraryChanged();
+        Check(entries.SelectedIndex == 63 && ((TrackRow)entries.SelectedItem).PlaylistItemId == duplicate.PlaylistItemId,
+            "Live playlist refresh confused duplicates");
+        await RestoredAsync(entries, 63, entryTop, "Live playlist");
+        db.UpsertTracks(new[] { unavailable });
+        App.TagEdits.MarkLibraryChanged();
+        await RestoredAsync(entries, 64, entryTop, "Live playlist after file returned");
         await window.BackForProfileAsync();
         await Ready<AllPlaylistsPage>();
         await RestoredAsync(Part<GridView>("PlaylistGrid"), listIndex, listTop, "All Playlists");
+        playlists = Part<GridView>("PlaylistGrid");
+        App.TagEdits.MarkLibraryChanged();
+        await RestoredAsync(playlists, listIndex, listTop, "Live All Playlists");
         await window.ForwardForProfileAsync();
         await Ready<PlaylistPage>();
         entries = Part<ListView>("TrackList");
@@ -243,6 +296,15 @@ internal static partial class ScanPlaybackProfile
             Check(entries.SelectedIndex == index - 1 && (entries.SelectedItem as TrackRow)?.Track.FilePath == chosen.Track.FilePath,
                 "Wrong row after membership changed");
             await RestoredAsync(entries, index - 1, top, tag);
+            var missing = ((TrackRow)entries.Items[0]).Track;
+            db.DeleteTracks(new[] { missing.FilePath });
+            App.TagEdits.MarkLibraryChanged();
+            Check(entries.SelectedIndex == index - 2 && ((TrackRow)entries.SelectedItem).Track.FilePath == chosen.Track.FilePath,
+                $"Live refresh lost {tag} selection");
+            await RestoredAsync(entries, index - 2, top, $"Live {tag}");
+            db.UpsertTracks(new[] { missing });
+            App.TagEdits.MarkLibraryChanged();
+            await RestoredAsync(entries, index - 1, top, $"Live {tag} after file returned");
         }
         Write("Favourite Songs and smart playlist: followed a track after the preceding row left");
 
@@ -282,6 +344,19 @@ internal static partial class ScanPlaybackProfile
         await WaitAsync(() => artists.ContainerFromIndex(artistIndex) is Control a && Math.Abs(Top(a, artists) - artistTop) < 2
             && TitleButton() is { } b && Focused(b) && Math.Abs(Top(b, Detail()) - 95) < 2, "Artists lost either panel");
         Write("Artists: selected artist, two scroll positions and album title focus after reload");
+        var latest = extras[0] with { Album = "A new album", FilePath = Path.Combine(root, "new-album.flac") };
+        db.UpsertTracks(new[] { latest });
+        App.TagEdits.MarkLibraryChanged();
+        await WaitAsync(() => (Part<ItemsRepeater>("AlbumRepeater").TryGetElement(7) as FrameworkElement)
+            ?.FindName("AlbumTitleButton") is Button b && Focused(b) && Math.Abs(Top(b, Detail()) - 95) < 2
+            && artists.SelectedItem is ArtistItem a && a.Summary.Name == artistName, "New release moved artist detail");
+        db.DeleteTracks(new[] { latest.FilePath });
+        App.TagEdits.MarkLibraryChanged();
+        await Task.Delay(300);
+        var currentTitle = TitleButton();
+        Check(currentTitle is not null && Focused(currentTitle) && Math.Abs(Top(currentTitle, Detail()) - 95) < 2,
+            $"Removed release moved artist detail: top {(currentTitle is null ? null : Top(currentTitle, Detail()))}, " +
+            $"focused {currentTitle is not null && Focused(currentTitle)}, offset {Detail().VerticalOffset}");
 
         // Menu lagu di dalam album. Template dibangun ulang saat kembali.
         static T? Child<T>(DependencyObject root, Func<T, bool> match) where T : DependencyObject
@@ -354,6 +429,25 @@ internal static partial class ScanPlaybackProfile
         Check(Part<LibraryViewMenu>("ViewMenu").Options.OnlyFavourites && frame.BackStackDepth == 0 && !frame.CanGoForward,
             "Returning to the sidebar overwrote current defaults or kept stale history");
         Write("Folders: parent tile and child selection, independent sort/filter, fresh sidebar visit");
+        var filtered = Part<ListView>("TrackList");
+        var liked = filtered.Items.Cast<TrackRow>().Select(r => r.Track).ToArray();
+        Check(liked.Length > 20, "Expected favourite songs");
+        filtered.SelectedIndex = 18;
+        var likedRow = await FocusAsync(filtered, 18);
+        double likedTop = Top(likedRow, filtered);
+        db.DeleteTracks(new[] { liked[0].FilePath });
+        App.TagEdits.MarkLibraryChanged();
+        await RestoredAsync(filtered, 17, likedTop, "Filtered folder");
+        Check(Part<LibraryViewMenu>("ViewMenu").Options == (view with { OnlyFavourites = true })
+            && (filtered.SelectedItem as TrackRow)?.Track.FilePath == liked[18].FilePath, "Folder lost view options");
+        db.DeleteTracks(liked.Skip(1).Select(t => t.FilePath));
+        App.TagEdits.MarkLibraryChanged();
+        Check(filtered.Items.Count == 0 && filtered.SelectedItem is null &&
+            Part<TextBlock>("FilterEmptyText").Visibility == Visibility.Visible, "Folder counted missing favourites");
+        db.UpsertTracks(liked);
+        App.TagEdits.MarkLibraryChanged();
+        Check(filtered.Items.Count == liked.Length && filtered.SelectedItem is null, "Folder lost returning favourites");
+        Write("Live folders: filter, descending sort, empty state and returning favourites");
 
         // Ukuran kolom berubah saat album dibuka. Yang dipertahankan adalah kotak yang diklik.
         window.OpenScanPage("albums");
@@ -376,5 +470,52 @@ internal static partial class ScanPlaybackProfile
         window.AppWindow.ResizeClient(size);
         await WaitAsync(() => window.AppWindow.ClientSize.Width == size.Width, "Cannot reset window");
         Write("Albums: same tile and offset after changing column count");
+
+        var tagged = tracks.Skip(120).Take(90).Select((t, i) => t with { Genre = $"Genre {i:D2}" }).ToArray();
+        db.UpsertTracks(tagged);
+        window.OpenScanPage("genres");
+        await Ready<GenresPage>();
+        var genres = Part<GridView>("GenreGrid");
+        var genreTile = await FocusAsync(genres, 60);
+        double genreTop = Top(genreTile, genres);
+        db.DeleteTracks(tagged.Take(8).Select(t => t.FilePath));
+        App.TagEdits.MarkLibraryChanged();
+        await RestoredAsync(genres, 52, genreTop, "Live genres");
+        Check(((GenreItem)genres.Items[52]).Summary.Name == "Genre 60", "Genre used old index");
+
+        var playTime = DateTime.UtcNow;
+        for (int i = 0; i < 24; i++) db.RecordPlay(tagged[20 + i].FilePath, playTime.AddMinutes(-i));
+        window.OpenScanPage("mostplayed");
+        await Ready<MostPlayedPage>();
+        var ranked = Part<ListView>("TrackList");
+        ranked.SelectedIndex = 14;
+        var rankedPath = ((TrackRow)ranked.SelectedItem).Track.FilePath;
+        db.DeleteTracks(new[] { ((TrackRow)ranked.Items[0]).Track.FilePath });
+        App.TagEdits.MarkLibraryChanged();
+        Check(ranked.SelectedIndex == 13 && (ranked.SelectedItem as TrackRow)?.Track.FilePath == rankedPath,
+            "Most Played selected a different song");
+        Write("Live genres and Most Played: followed shifted tiles and ranks");
+
+        // Ujung ke ujung: scan sungguhan mengganti data simulasi dengan file WAV sementara.
+        window.OpenScanPage("songs");
+        await Ready<SongsPage>();
+        songs = Part<ListView>("SongsList");
+        var filesOnDisk = Enumerable.Range(0, 80).Select(i => Path.Combine(root, $"scan-{i:D2}.wav")).ToArray();
+        foreach (var path in filesOnDisk) WriteSilence(path, 8000, 800);
+        await LibraryScanState.ScanAsync(db);
+        Check(songs.Items.Count == filesOnDisk.Length, $"Real scan did not refresh Songs: {LibraryScanState.Status}");
+        songs.SelectedIndex = 51;
+        var target = await FocusAsync(songs, 51);
+        double targetTop = Top(target, songs);
+        foreach (var path in filesOnDisk.Take(12)) File.Move(path, Path.Combine(Folder.FullName, Path.GetFileName(path)));
+        await LibraryScanState.ScanAsync(db);
+        Check(songs.SelectedIndex == 39 && (songs.SelectedItem as TrackRow)?.Track.FilePath == filesOnDisk[51],
+            $"Scan changed selection: {LibraryScanState.Status}");
+        await RestoredAsync(songs, 39, targetTop, "Scan removed files");
+        foreach (var path in filesOnDisk.Take(12)) File.Move(Path.Combine(Folder.FullName, Path.GetFileName(path)), path);
+        await LibraryScanState.ScanAsync(db);
+        await RestoredAsync(songs, 51, targetTop, "Scan rediscovered files");
+        Check(songs.SelectedIndex == 51 && App.Playback.CurrentTrack is null, "Rescan changed selection or playback");
+        Write("Live scan: 80 silent files, 12 removed and restored, same selection, focus and scroll");
     }
 }
