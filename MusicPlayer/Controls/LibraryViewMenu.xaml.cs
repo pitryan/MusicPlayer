@@ -38,6 +38,13 @@ public sealed partial class LibraryViewMenu : UserControl
         (BrowseSort.Genre, "Genre"), (BrowseSort.Quality, "Quality"),
     ];
 
+    // Back/Forward memulihkan pilihan kunjungan itu tanpa menimpa default untuk folder berikutnya.
+    internal void Restore(BrowseOptions? options)
+    {
+        if (options is not null && _sorts.Any(s => s.Sort == options.Sort))
+            Options = options with { OnlyFavourites = _showFilter && options.OnlyFavourites };
+    }
+
     private void Change(BrowseOptions options)
     {
         Options = options;

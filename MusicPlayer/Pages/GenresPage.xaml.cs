@@ -39,7 +39,7 @@ public sealed partial class GenresPage : Page
     private void GenreGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is GenreItem genre)
-            Frame.Navigate(typeof(AlbumsPage), "genre:" + genre.Summary.Name, Animations.DrillIn);
+            Frame.Navigate(typeof(AlbumsPage), new LibraryVisit("genre:" + genre.Summary.Name), Animations.DrillIn);
     }
 
     // Kotak membesar sedikit saat kursor di atasnya, seperti Apple Music

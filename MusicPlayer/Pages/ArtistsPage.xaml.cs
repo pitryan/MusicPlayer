@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using MusicPlayer.Helpers;
 using MusicPlayer.ViewModels;
@@ -24,10 +25,13 @@ public sealed partial class ArtistsPage : Page
 
     private List<ArtistItem> _artists = [];
     private List<AlbumBlock> _blocks = [];
+    private LibraryVisit _visit = new();
+    private ArtistDetailPosition? _invoked;
 
     public ArtistsPage()
     {
         InitializeComponent();
+        Loaded += RestorePosition;
         Header.ViewMenu.Configure("Artists", [(BrowseSort.Artist, "Artist Name")]);
         Header.ViewMenu.Changed += (_, _) => LoadArtistList(_shownArtist);
     }
@@ -40,7 +44,8 @@ public sealed partial class ArtistsPage : Page
 
         // Kembali dari halaman album: artis yang dipilih dan posisi scroll dipertahankan. Favorit bisa saja berubah
         // selama di halaman lain, jadi bintangnya disamakan lagi.
-        if (e.NavigationMode == NavigationMode.Back && _artists.Count > 0 && _libraryVersion == App.TagEdits.Version
+        var visit = LibraryVisit.From(e.Parameter);
+        if (visit == _visit && _artists.Count > 0 && _libraryVersion == App.TagEdits.Version
             && !Header.ViewMenu.Options.OnlyFavourites)
         {
             MarkNowPlaying();
@@ -49,11 +54,14 @@ public sealed partial class ArtistsPage : Page
         }
 
         // Tag lagu diedit selama di halaman lain: daftar artis dan albumnya dimuat ulang
+        _visit = visit;
         _libraryVersion = App.TagEdits.Version;
-        LoadArtistList(e.Parameter as string ?? AppSettings.Get(SelectedArtistSetting, ""));
+        Header.ViewMenu.Restore(visit.Options);
+        LoadArtistList(visit.SelectedArtist ?? visit.Parameter as string ?? AppSettings.Get(SelectedArtistSetting, ""),
+            restoring: visit.SelectedArtist is not null);
     }
 
-    private void LoadArtistList(string requested)
+    private void LoadArtistList(string requested, bool restoring = false)
     {
         _artists = LibraryBrowse.Artists(App.Database.GetArtists(), Header.ViewMenu.Options,
                 Header.ViewMenu.Options.OnlyFavourites ? App.Database.GetFavouriteTracks() : [])
@@ -68,15 +76,69 @@ public sealed partial class ArtistsPage : Page
         // Artis yang diminta (Go to Artist), atau artis terakhir yang dipilih: membuka Artists dari sidebar kembali ke
         // artis yang tadi dilihat, bukan ke artis paling atas. Diingat juga setelah aplikasi ditutup.
         var selected = _artists.FirstOrDefault(a =>
-                           requested.Length > 0
+                           (requested.Length > 0 || restoring)
                            && string.Equals(a.Summary.Name, requested, StringComparison.OrdinalIgnoreCase))
                        ?? _artists.FirstOrDefault();
 
         if (selected is not null)
         {
             ArtistList.SelectedItem = selected; // memicu ArtistList_SelectionChanged
-            ArtistList.ScrollIntoView(selected);
+            if (!restoring)
+                ArtistList.ScrollIntoView(selected);
         }
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (e.Cancel || !IsLoaded) return;
+        _visit.Capture(ArtistList, Header.ViewMenu);
+        var button = FocusManager.GetFocusedElement(XamlRoot) as Button;
+        _visit.ArtistDetail = _invoked ?? DetailPosition(button?.Name, button?.Tag);
+        _invoked = null;
+    }
+
+    private ArtistDetailPosition DetailPosition(string? name, object? item)
+    {
+        var album = (item as AlbumBlock)?.Summary;
+        return new(DetailScroller.VerticalOffset, name, album?.Artist, album?.Title, (item as TrackRow)?.Track.FilePath);
+    }
+
+    private void RememberMenu(string name, object? item, MenuFlyout? menu)
+    {
+        if (menu is null) return;
+        _invoked = DetailPosition(name, item);
+        menu.Closed += (_, _) => _invoked = null;
+    }
+
+    private void RestorePosition(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(Frame?.Content, this)) return;
+        var selected = _visit.SelectedArtist;
+        _visit.Restore(ArtistList);
+        if (_visit.ArtistDetail is not { } saved ||
+            !string.Equals(selected, _shownArtist, StringComparison.OrdinalIgnoreCase)) return;
+        _visit.ArtistDetail = null;
+        DetailScroller.ChangeView(null, Math.Min(saved.Offset, DetailScroller.ScrollableHeight), null, true);
+        DetailScroller.UpdateLayout();
+        DetailButton(saved)?.Focus(FocusState.Programmatic);
+    }
+
+    private Button? DetailButton(ArtistDetailPosition saved)
+    {
+        if (saved.Button == nameof(ArtistNameButton)) return ArtistNameButton;
+        if (saved.Button == nameof(ArtistMoreButton)) return ArtistMoreButton;
+        if (saved.Button is not ("RowMoreButton" or "AlbumMoreButton" or "AlbumTitleButton")) return null;
+        bool SameRow(TrackRow row) => string.Equals(row.Track.FilePath, saved.FilePath, StringComparison.OrdinalIgnoreCase);
+        int index = _blocks.FindIndex(b => saved.FilePath is not null ? b.Rows.Any(SameRow)
+            : b.Summary.Title == saved.Album && b.Summary.Artist == saved.Artist);
+        if (index < 0 || AlbumRepeater.TryGetElement(index) is not FrameworkElement block) return null;
+        if (saved.FilePath is null) return block.FindName(saved.Button) as Button;
+        if (block.FindName("AlbumRows") is ItemsControl rows &&
+            rows.ContainerFromItem(_blocks[index].Rows.First(SameRow)) is DependencyObject container &&
+            VisualTreeHelper.GetChildrenCount(container) > 0 && VisualTreeHelper.GetChild(container, 0) is FrameworkElement root)
+            return root.FindName(saved.Button) as Button;
+        return null;
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -112,7 +174,11 @@ public sealed partial class ArtistsPage : Page
     private string _shownArtist = "";
     private int _libraryVersion;
 
-    private void ArtistName_Click(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(ArtistPage), _shownArtist, Animations.DrillIn);
+    private void ArtistName_Click(object sender, RoutedEventArgs e)
+    {
+        _invoked = DetailPosition(nameof(ArtistNameButton), null);
+        Frame.Navigate(typeof(ArtistPage), _shownArtist, Animations.DrillIn);
+    }
 
     private void ShowArtist(ArtistItem artist)
     {
@@ -165,7 +231,8 @@ public sealed partial class ArtistsPage : Page
 
         var block = _blocks.FirstOrDefault(b => b.Rows.Contains(row));
         if (block is not null)
-            TrackMenu.Show(AlbumRepeater, e.GetPosition(AlbumRepeater), block.Tracks, block.Rows.IndexOf(row), goToArtist: false);
+            RememberMenu("RowMoreButton", row, TrackMenu.Show(AlbumRepeater, e.GetPosition(AlbumRepeater),
+                block.Tracks, block.Rows.IndexOf(row), goToArtist: false));
     }
 
     /// <summary>Menu artis: semua lagu artis ini (Play Next, Add to Queue, playlist, info, dan halaman artisnya).</summary>
@@ -173,7 +240,8 @@ public sealed partial class ArtistsPage : Page
     {
         var tracks = _blocks.SelectMany(b => b.Tracks).ToList();
         if (tracks.Count > 0 && sender is FrameworkElement button)
-            TrackMenu.ShowForArtist(button, new Point(0, button.ActualHeight), tracks, _shownArtist);
+            RememberMenu(nameof(ArtistMoreButton), null,
+                TrackMenu.ShowForArtist(button, new Point(0, button.ActualHeight), tracks, _shownArtist));
     }
 
     // Bukan halaman album: Get Album Info kembali ke sini setelah disimpan. Halaman ini memuat ulang albumnya sendiri
@@ -181,7 +249,8 @@ public sealed partial class ArtistsPage : Page
     private void AlbumMore_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: AlbumBlock block } button)
-            TrackMenu.ShowForAlbum(button, new Point(0, button.ActualHeight), block.Tracks, fromAlbumPage: false);
+            RememberMenu(button.Name, block,
+                TrackMenu.ShowForAlbum(button, new Point(0, button.ActualHeight), block.Tracks, fromAlbumPage: false));
     }
 
     private void RowMore_Click(object sender, RoutedEventArgs e)
@@ -190,7 +259,8 @@ public sealed partial class ArtistsPage : Page
             return;
         var block = _blocks.FirstOrDefault(b => b.Rows.Contains(row));
         if (block is not null)
-            TrackMenu.Show(button, new Point(0, button.ActualHeight), block.Tracks, block.Rows.IndexOf(row), goToArtist: false);
+            RememberMenu(button.Name, row, TrackMenu.Show(button, new Point(0, button.ActualHeight),
+                block.Tracks, block.Rows.IndexOf(row), goToArtist: false));
     }
 
     // Cover album membesar sedikit saat kursor di atasnya
@@ -206,7 +276,10 @@ public sealed partial class ArtistsPage : Page
     private void OpenAlbum(object sender)
     {
         if ((sender as FrameworkElement)?.Tag is AlbumBlock block)
+        {
+            _invoked = DetailPosition("AlbumTitleButton", block);
             Frame.Navigate(typeof(AlbumDetailPage), block.Summary, Animations.DrillIn);
+        }
     }
 
     private void Playback_PropertyChanged(object? sender, PropertyChangedEventArgs e)

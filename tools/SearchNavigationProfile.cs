@@ -18,7 +18,7 @@ namespace MusicPlayer;
 
 public sealed partial class MainWindow
 {
-    internal Frame SearchFrameForProfile => ContentFrame;
+    internal Frame FrameForProfile => ContentFrame;
     internal AutoSuggestBox SearchBoxForProfile => SearchBox;
     internal Button SearchBackForProfile => BackButton;
     internal Task SearchForProfileAsync(string text)
@@ -40,7 +40,7 @@ internal static partial class ScanPlaybackProfile
     private static async Task VerifySearchNavigationAsync(MainWindow window)
     {
         var db = App.Database;
-        var frame = window.SearchFrameForProfile;
+        var frame = window.FrameForProfile;
         var box = window.SearchBoxForProfile;
         var root = Folder.CreateSubdirectory("Catalog").FullName;
         db.AddFolder(root);

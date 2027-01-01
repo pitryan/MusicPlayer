@@ -22,14 +22,15 @@ public static class TrackMenu
     /// menyembunyikan "Go to Artist", karena kamu sudah berada di sana. Halaman playlist mengisi
     /// <paramref name="removeFromPlaylist"/> untuk menambahkan "Remove from Playlist".
     /// </summary>
-    public static void Show(UIElement target, Point position, IReadOnlyList<Track> list, int index,
+    public static MenuFlyout? Show(UIElement target, Point position, IReadOnlyList<Track> list, int index,
         bool goToAlbum = true, bool goToArtist = true, Action? removeFromPlaylist = null)
     {
         if (index < 0 || index >= list.Count)
-            return;
+            return null;
 
         var menu = CreateForTrack(list, index, goToAlbum, goToArtist, removeFromPlaylist);
         menu.ShowAt(target, position);
+        return menu;
     }
 
     internal static MenuFlyout CreateForTrack(IReadOnlyList<Track> list, int index,
@@ -198,10 +199,10 @@ public static class TrackMenu
     /// Queue, Add to Playlist, Go to Artist, Show in File Explorer, Get Album Info, dan Change Artwork.
     /// Di luar halaman album, <paramref name="fromAlbumPage"/> false (lihat <see cref="AddInfoItem"/>).
     /// </summary>
-    public static void ShowForAlbum(UIElement target, Point position, IReadOnlyList<Track> tracks, bool fromAlbumPage = true)
+    public static MenuFlyout? ShowForAlbum(UIElement target, Point position, IReadOnlyList<Track> tracks, bool fromAlbumPage = true)
     {
         if (tracks.Count == 0)
-            return;
+            return null;
 
         var menu = new MenuFlyout();
         AddQueueItems(menu, tracks);
@@ -210,6 +211,7 @@ public static class TrackMenu
         AddInfoItem(menu, tracks, album: true, fromAlbumPage: fromAlbumPage);
         AddArtworkItem(menu, tracks, album: true);
         menu.ShowAt(target, position);
+        return menu;
     }
 
     /// <summary>
@@ -217,11 +219,11 @@ public static class TrackMenu
     /// Tanpa Change Artwork: lagu artis tersebar di banyak album, jadi satu cover tidak boleh ditanam ke semuanya.
     /// Halaman artis menyembunyikan "Go to Artist", karena kamu sudah berada di sana.
     /// </summary>
-    public static void ShowForArtist(UIElement target, Point position, IReadOnlyList<Track> tracks, string artist,
+    public static MenuFlyout? ShowForArtist(UIElement target, Point position, IReadOnlyList<Track> tracks, string artist,
         bool goToArtist = true)
     {
         if (tracks.Count == 0)
-            return;
+            return null;
 
         var menu = new MenuFlyout();
         AddQueueItems(menu, tracks);
@@ -233,6 +235,7 @@ public static class TrackMenu
         var request = new TagEditorRequest(tracks.Select(t => t.FilePath).ToList(), "Artist Info", Artist: artist);
         menu.Items.Add(CreateItem("Get Artist Info…", "\uE946", () => App.MainWindow.ShowPage(typeof(TagEditorPage), request)));
         menu.ShowAt(target, position);
+        return menu;
     }
 
     /// <summary>Antrekan satu lagu atau seluruh pilihan dari album, artis, atau playlist.</summary>

@@ -13,6 +13,9 @@ terjemahannya.
   **Alt+←** untuk kembali ke kata kunci terakhir dan posisi yang tadi dilihat. Fokus mengikuti hasil yang dibuka,
   meski urutannya berubah. Jika hasil itu sudah hilang, fokus kembali ke kotak pencarian.
   **Alt+→** membuka lagi halaman detail selama kata kunci belum diganti.
+- **Navigasi library.** Di Albums, Artists, Songs, playlist, dan folder, **Alt+←** dan **Alt+→** mengembalikan
+  posisi gulir, pilihan, dan fokus tiap kunjungan. Dua entri lagu yang sama di playlist tetap dibedakan.
+  Setiap folder di riwayat juga mengingat urutan dan filter saat ditinggalkan.
 - **Pemutaran**: WASAPI exclusive mode yang bit-perfect, gapless (lagu berikutnya menyambung tanpa jeda), dan otomatis
   pindah ke shared mode kalau perangkatnya tidak bisa dipakai. Tersedia juga pilihan perangkat output, volume aplikasi yang terpisah dari volume DAC, shuffle, repeat, Autoplay,
   antrean Playing Next dan History, MiniPlayer, layar penuh, serta tombol media Windows. Tombol Previous, Play/Pause,

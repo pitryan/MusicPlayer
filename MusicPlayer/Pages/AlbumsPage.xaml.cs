@@ -17,6 +17,7 @@ namespace MusicPlayer.Pages;
 /// </summary>
 public sealed partial class AlbumsPage : Page
 {
+    private LibraryVisit _visit = new();
     private string? _mode;
     private int _libraryVersion;
 
@@ -30,22 +31,32 @@ public sealed partial class AlbumsPage : Page
     {
         base.OnNavigatedTo(e);
         App.Favourites.Changed += Favourites_Changed;
-        string mode = e.Parameter as string ?? "albums";
-
-        // Kembali dari detail album: isi dan posisi scroll dipertahankan (halaman ini di-cache), kecuali tag lagu
-        // diedit selama di halaman lain
-        if (e.NavigationMode == NavigationMode.Back && mode == _mode && _libraryVersion == App.TagEdits.Version
+        var visit = LibraryVisit.From(e.Parameter);
+        // Frame bisa memakai ulang halaman yang sama untuk grid genre, Recent, dan Albums.
+        if (visit == _visit && _libraryVersion == App.TagEdits.Version
             && !Header.ViewMenu.Options.OnlyFavourites)
             return;
 
+        _visit = visit;
+        string mode = visit.Parameter as string ?? "albums";
         _mode = mode;
         _libraryVersion = App.TagEdits.Version;
         if (mode is "recent" or RecentlyPlayedMode)
             Header.ViewMenu.Visibility = Visibility.Collapsed;
         else
+        {
             Header.ViewMenu.Configure(mode, [(BrowseSort.Title, "Album Title"), (BrowseSort.Artist, "Artist"),
                 (BrowseSort.ReleaseYear, "Release Year"), (BrowseSort.DateAdded, "Date Added")]);
+            Header.ViewMenu.Restore(_visit.Options);
+        }
         LoadAlbums();
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        if (!e.Cancel && IsLoaded)
+            _visit.Capture(AlbumGrid, Header.ViewMenu);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -140,7 +151,10 @@ public sealed partial class AlbumsPage : Page
     private void AlbumGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is AlbumItem album)
+        {
+            _visit.Invoked(album);
             Frame.Navigate(typeof(AlbumDetailPage), album.Summary, AlbumCoverAnimation.Open(AlbumGrid, album));
+        }
     }
 
     // Kotak membesar sedikit saat kursor di atasnya, seperti Apple Music
@@ -154,6 +168,7 @@ public sealed partial class AlbumsPage : Page
     private void AlbumGrid_Loaded(object sender, RoutedEventArgs e)
     {
         TileGrid.Fit(AlbumGrid);
+        _visit.Restore(AlbumGrid);
 
         // Kembali dari halaman album (halaman ini di-cache, jadi Loaded terpicu lagi): cover-nya terbang ke kotaknya
         AlbumCoverAnimation.Return(AlbumGrid);

@@ -750,22 +750,22 @@ public sealed partial class MainWindow : Window
         switch (tag)
         {
             case "recent":
-                ContentFrame.Navigate(typeof(AlbumsPage), "recent");
+                ContentFrame.Navigate(typeof(AlbumsPage), new LibraryVisit("recent"));
                 break;
             case "albums":
-                ContentFrame.Navigate(typeof(AlbumsPage), "albums");
+                ContentFrame.Navigate(typeof(AlbumsPage), new LibraryVisit("albums"));
                 break;
             case "artists":
-                ContentFrame.Navigate(typeof(ArtistsPage));
+                ContentFrame.Navigate(typeof(ArtistsPage), new LibraryVisit());
                 break;
             case "genres":
                 ContentFrame.Navigate(typeof(GenresPage));
                 break;
             case "favourites":
-                ContentFrame.Navigate(typeof(PlaylistPage), PlaylistPage.Favourites);
+                ContentFrame.Navigate(typeof(PlaylistPage), new LibraryVisit(PlaylistPage.Favourites));
                 break;
             case AlbumsPage.RecentlyPlayedMode:
-                ContentFrame.Navigate(typeof(AlbumsPage), AlbumsPage.RecentlyPlayedMode);
+                ContentFrame.Navigate(typeof(AlbumsPage), new LibraryVisit(AlbumsPage.RecentlyPlayedMode));
                 break;
             case "mostplayed":
                 ContentFrame.Navigate(typeof(MostPlayedPage));
@@ -786,20 +786,20 @@ public sealed partial class MainWindow : Window
                 ContentFrame.Navigate(typeof(DevicePage));
                 break;
             case AllPlaylistsTag:
-                ContentFrame.Navigate(typeof(AllPlaylistsPage));
+                ContentFrame.Navigate(typeof(AllPlaylistsPage), new LibraryVisit());
                 break;
             case not null when tag.StartsWith(PlaylistTagPrefix, StringComparison.Ordinal)
                                && long.TryParse(tag[PlaylistTagPrefix.Length..], out long playlistId):
-                ContentFrame.Navigate(typeof(PlaylistPage), playlistId);
+                ContentFrame.Navigate(typeof(PlaylistPage), new LibraryVisit(playlistId));
                 break;
             case not null when tag.StartsWith(FolderTagPrefix, StringComparison.Ordinal):
-                ContentFrame.Navigate(typeof(FolderPage), tag[FolderTagPrefix.Length..]);
+                ContentFrame.Navigate(typeof(FolderPage), new LibraryVisit(tag[FolderTagPrefix.Length..]));
                 break;
             case "settings":
                 ContentFrame.Navigate(typeof(SettingsPage));
                 break;
             default:
-                ContentFrame.Navigate(typeof(SongsPage));
+                ContentFrame.Navigate(typeof(SongsPage), new LibraryVisit());
                 break;
         }
 
